@@ -1,0 +1,468 @@
+import type {
+  Prisma,
+  PrismaClient,
+  RequirementApprovalStatus,
+  RequirementClassification,
+  RequirementValidationStatus,
+  EvidenceValidationStatus,
+} from "@prisma/client";
+import type { EvidenceCandidate, RequirementRevision } from "@clarivo/contracts";
+import { AppError } from "../http/errors.js";
+import { validateEvidence } from "./evidence.js";
+
+type Tx = Prisma.TransactionClient;
+
+export async function reviseRequirement(
+  prisma: PrismaClient,
+  input: { projectId: string; requirementId: string; userId: string; revision: RequirementRevision },
+) {
+  const current = await prisma.requirement.findFirst({
+    where: { id: input.requirementId, projectId: input.projectId },
+    include: { evidence: { where: { version: { equals: input.revision.expectedVersion } } } },
+  });
+  if (!current) throw new AppError("REQUIREMENT_NOT_FOUND", "The requested requirement could not be found.", 404);
+  if (current.version !== input.revision.expectedVersion)
+    throw new AppError("REQUIREMENT_VERSION_CONFLICT", "The requirement changed before your revision was saved.", 409);
+  const messages = await prisma.sourceMessage.findMany({ where: { projectId: input.projectId } });
+  const validations = input.revision.evidence.map((evidence) =>
+    validateEvidence(
+      evidence,
+      messages.find((message) => message.id === evidence.sourceMessageId),
+      input.revision.description,
+    ),
+  );
+  const validCount = validations.filter((validation) => validation.status === "VALID").length;
+  if (input.revision.classification === "CONFIRMED" && validCount === 0)
+    throw new AppError("EVIDENCE_REQUIRED", "A confirmed requirement needs valid supporting evidence.", 422);
+  const nextVersion = current.version + 1;
+  const validationStatus =
+    validations.length === 0 ? "UNVALIDATED" : validCount === validations.length ? "VALID" : "INVALID";
+  return prisma.$transaction(async (transaction) => {
+    const updated = await transaction.requirement.updateMany({
+      where: { id: input.requirementId, projectId: input.projectId, version: input.revision.expectedVersion },
+      data: {
+        description: input.revision.description,
+        classification: input.revision.classification,
+        validationStatus,
+        approvalStatus: "PENDING",
+        clarificationStatus: input.revision.unresolvedDecisions.length > 0 ? "OPEN" : "DISMISSED",
+        unresolvedDecisions: input.revision.unresolvedDecisions,
+        version: { increment: 1 },
+      },
+    });
+    if (updated.count !== 1)
+      throw new AppError(
+        "REQUIREMENT_VERSION_CONFLICT",
+        "The requirement changed before your revision was saved.",
+        409,
+      );
+    const evidence = await writeEvidence(
+      transaction,
+      input.requirementId,
+      nextVersion,
+      input.revision.evidence,
+      validations,
+    );
+    const requirement = await transaction.requirement.findUniqueOrThrow({ where: { id: input.requirementId } });
+    await writeVersion(transaction, requirement, evidence, input.userId, "PENDING", input.revision.changeReason);
+    await transaction.auditEvent.create({
+      data: {
+        projectId: input.projectId,
+        actorId: input.userId,
+        action: "REQUIREMENT_REVISED",
+        metadata: {
+          requirementId: input.requirementId,
+          version: nextVersion,
+          changeReason: input.revision.changeReason,
+        },
+      },
+    });
+    return { requirement, evidence };
+  });
+}
+
+export async function reviewRequirement(
+  prisma: PrismaClient,
+  input: {
+    projectId: string;
+    requirementId: string;
+    userId: string;
+    expectedVersion: number;
+    decision: "APPROVED" | "REJECTED";
+    reason?: string;
+  },
+) {
+  return prisma.$transaction(async (transaction) => {
+    const current = await transaction.requirement.findFirst({
+      where: { id: input.requirementId, projectId: input.projectId },
+      include: { evidence: { where: { version: input.expectedVersion } }, conflicts: { where: { status: "OPEN" } } },
+    });
+    if (!current) throw new AppError("REQUIREMENT_NOT_FOUND", "The requested requirement could not be found.", 404);
+    if (current.version !== input.expectedVersion)
+      throw new AppError("REQUIREMENT_VERSION_CONFLICT", "The requirement changed before your review was saved.", 409);
+    if (input.decision === "APPROVED") {
+      if (
+        current.classification !== "CONFIRMED" ||
+        current.validationStatus !== "VALID" ||
+        current.evidence.length === 0 ||
+        !isEmptyJsonArray(current.unresolvedDecisions) ||
+        current.conflicts.length > 0
+      )
+        throw new AppError(
+          "REQUIREMENT_NOT_READY",
+          "This requirement still has unresolved evidence, decisions, or conflicts.",
+          422,
+        );
+    }
+    const nextVersion = current.version + 1;
+    const updated = await transaction.requirement.updateMany({
+      where: { id: input.requirementId, projectId: input.projectId, version: input.expectedVersion },
+      data: { approvalStatus: input.decision, version: { increment: 1 } },
+    });
+    if (updated.count !== 1)
+      throw new AppError("REQUIREMENT_VERSION_CONFLICT", "The requirement changed before your review was saved.", 409);
+    const evidence = await copyEvidence(transaction, input.requirementId, nextVersion, current.evidence);
+    const requirement = await transaction.requirement.findUniqueOrThrow({ where: { id: input.requirementId } });
+    await writeVersion(
+      transaction,
+      requirement,
+      evidence,
+      input.userId,
+      input.decision,
+      input.reason ?? `Requirement ${input.decision.toLowerCase()}`,
+    );
+    await transaction.auditEvent.create({
+      data: {
+        projectId: input.projectId,
+        actorId: input.userId,
+        action: `REQUIREMENT_${input.decision}`,
+        metadata: { requirementId: input.requirementId, version: nextVersion, reason: input.reason },
+      },
+    });
+    return { requirement, evidence };
+  });
+}
+
+export async function updateClarification(
+  prisma: PrismaClient,
+  input: {
+    projectId: string;
+    clarificationId: string;
+    userId: string;
+    status: "RESOLVED" | "DISMISSED";
+    answer?: string;
+    sourceMessageId?: string;
+  },
+) {
+  return prisma.$transaction(async (transaction) => {
+    const clarification = await transaction.clarification.findFirst({
+      where: { id: input.clarificationId, projectId: input.projectId },
+    });
+    if (!clarification)
+      throw new AppError("CLARIFICATION_NOT_FOUND", "The requested clarification could not be found.", 404);
+    if (clarification.status !== "OPEN")
+      throw new AppError("CLARIFICATION_ALREADY_CLOSED", "This clarification is already closed.", 409);
+    if (input.status === "RESOLVED" && (!input.answer || !input.sourceMessageId))
+      throw new AppError(
+        "CLARIFICATION_EVIDENCE_REQUIRED",
+        "A resolved clarification needs an answer and a source message.",
+        422,
+      );
+    if (input.sourceMessageId) {
+      const message = await transaction.sourceMessage.findFirst({
+        where: { id: input.sourceMessageId, projectId: input.projectId },
+      });
+      if (!message)
+        throw new AppError("SOURCE_MESSAGE_NOT_FOUND", "The source message does not belong to this project.", 404);
+    }
+    const updated = await transaction.clarification.update({
+      where: { id: input.clarificationId },
+      data: { status: input.status },
+    });
+    await transaction.auditEvent.create({
+      data: {
+        projectId: input.projectId,
+        actorId: input.userId,
+        action: `CLARIFICATION_${input.status}`,
+        metadata: {
+          clarificationId: input.clarificationId,
+          answer: input.answer,
+          sourceMessageId: input.sourceMessageId,
+        },
+      },
+    });
+    return updated;
+  });
+}
+
+export async function detectConflicts(prisma: PrismaClient, input: { projectId: string; userId: string }) {
+  const messages = await prisma.sourceMessage.findMany({
+    where: { projectId: input.projectId },
+    orderBy: { createdAt: "asc" },
+  });
+  const conflicts: Array<{ firstMessageId: string; secondMessageId: string; description: string }> = [];
+  for (let first = 0; first < messages.length; first += 1)
+    for (let second = first + 1; second < messages.length; second += 1) {
+      const description = contradictionDescription(messages[first]!.content, messages[second]!.content);
+      if (description)
+        conflicts.push({ firstMessageId: messages[first]!.id, secondMessageId: messages[second]!.id, description });
+    }
+  return prisma.$transaction(async (transaction) => {
+    const created = [];
+    for (const candidate of conflicts) {
+      const existing = await transaction.requirementConflict.findFirst({
+        where: {
+          projectId: input.projectId,
+          firstMessageId: candidate.firstMessageId,
+          secondMessageId: candidate.secondMessageId,
+        },
+      });
+      if (!existing)
+        created.push(
+          await transaction.requirementConflict.create({ data: { projectId: input.projectId, ...candidate } }),
+        );
+    }
+    if (created.length > 0)
+      await transaction.auditEvent.create({
+        data: {
+          projectId: input.projectId,
+          actorId: input.userId,
+          action: "CONFLICTS_DETECTED",
+          metadata: { count: created.length },
+        },
+      });
+    return created;
+  });
+}
+
+export async function createDependency(
+  prisma: PrismaClient,
+  input: {
+    projectId: string;
+    fromRequirementId: string;
+    toRequirementId?: string;
+    description: string;
+    status: "PROPOSED" | "VALIDATED";
+    userId: string;
+  },
+) {
+  if (input.toRequirementId === input.fromRequirementId)
+    throw new AppError("DEPENDENCY_CYCLE", "A requirement cannot depend on itself.", 422);
+  const from = await prisma.requirement.findFirst({
+    where: { id: input.fromRequirementId, projectId: input.projectId },
+  });
+  if (!from) throw new AppError("REQUIREMENT_NOT_FOUND", "The source requirement could not be found.", 404);
+  if (input.toRequirementId) {
+    const to = await prisma.requirement.findFirst({ where: { id: input.toRequirementId, projectId: input.projectId } });
+    if (!to) throw new AppError("REQUIREMENT_NOT_FOUND", "The dependency target could not be found.", 404);
+    if (
+      input.status === "VALIDATED" &&
+      (await createsCycle(prisma, input.projectId, input.fromRequirementId, input.toRequirementId))
+    )
+      throw new AppError("DEPENDENCY_CYCLE", "This dependency would create a circular relationship.", 422);
+  }
+  const dependency = await prisma.requirementDependency.create({
+    data: {
+      projectId: input.projectId,
+      fromRequirementId: input.fromRequirementId,
+      ...(input.toRequirementId ? { toRequirementId: input.toRequirementId } : {}),
+      description: input.description,
+      status: input.status,
+      source: "HUMAN",
+      createdByUserId: input.userId,
+      ...(input.status === "VALIDATED" ? { validatedAt: new Date() } : {}),
+    },
+  });
+  await prisma.auditEvent.create({
+    data: {
+      projectId: input.projectId,
+      actorId: input.userId,
+      action: "DEPENDENCY_CREATED",
+      metadata: { dependencyId: dependency.id, status: input.status },
+    },
+  });
+  return dependency;
+}
+
+export async function recomputeBlockers(prisma: PrismaClient, input: { projectId: string; userId: string }) {
+  return prisma.$transaction(async (transaction) => {
+    await transaction.projectBlocker.deleteMany({ where: { projectId: input.projectId, status: "OPEN" } });
+    const requirements = await transaction.requirement.findMany({ where: { projectId: input.projectId } });
+    const conflicts = await transaction.requirementConflict.findMany({
+      where: { projectId: input.projectId, status: "OPEN" },
+    });
+    const blockers = [];
+    for (const requirement of requirements)
+      if (
+        requirement.classification === "MISSING" ||
+        requirement.classification === "UNCLEAR" ||
+        requirement.validationStatus === "INVALID"
+      )
+        blockers.push({
+          projectId: input.projectId,
+          requirementId: requirement.id,
+          kind: "REQUIREMENT",
+          description: `Requirement ${requirement.id} is unresolved or has invalid evidence.`,
+        });
+    for (const conflict of conflicts)
+      blockers.push({
+        projectId: input.projectId,
+        conflictId: conflict.id,
+        kind: "CONFLICT",
+        description: conflict.description,
+      });
+    if (blockers.length > 0) await transaction.projectBlocker.createMany({ data: blockers });
+    await transaction.auditEvent.create({
+      data: {
+        projectId: input.projectId,
+        actorId: input.userId,
+        action: "BLOCKERS_RECOMPUTED",
+        metadata: { count: blockers.length },
+      },
+    });
+    return blockers;
+  });
+}
+
+export async function writeVersion(
+  transaction: Tx,
+  requirement: {
+    id: string;
+    version: number;
+    description: string;
+    classification: RequirementClassification;
+    validationStatus: RequirementValidationStatus;
+    approvalStatus: RequirementApprovalStatus;
+    unresolvedDecisions: unknown;
+    dependencyCandidates: unknown;
+    contradictionCandidates: unknown;
+  },
+  evidence: Array<{
+    id: string;
+    sourceMessageId: string;
+    quotation: string;
+    startOffset: number;
+    endOffset: number;
+    validationStatus: EvidenceValidationStatus;
+    semanticSupport: boolean;
+    validationReason: string | null;
+  }>,
+  userId: string | null,
+  decision: "PENDING" | "APPROVED" | "REJECTED",
+  reason: string,
+) {
+  await transaction.requirementVersion.create({
+    data: {
+      requirementId: requirement.id,
+      version: requirement.version,
+      description: requirement.description,
+      classification: requirement.classification,
+      validationStatus: requirement.validationStatus,
+      approvalStatus: requirement.approvalStatus,
+      decision,
+      createdByUserId: userId,
+      snapshot: {
+        reason,
+        unresolvedDecisions: requirement.unresolvedDecisions ?? null,
+        dependencyCandidates: requirement.dependencyCandidates ?? null,
+        contradictionCandidates: requirement.contradictionCandidates ?? null,
+        evidence,
+      } as Prisma.InputJsonValue,
+    },
+  });
+}
+
+export async function writeEvidence(
+  transaction: Tx,
+  requirementId: string,
+  version: number,
+  candidates: EvidenceCandidate[],
+  validations: ReturnType<typeof validateEvidence>[],
+) {
+  if (candidates.length === 0) return [];
+  await transaction.requirementEvidence.createMany({
+    data: candidates.map((evidence, index) => ({
+      requirementId,
+      version,
+      ...evidence,
+      validationStatus: validations[index]!.status,
+      semanticSupport: validations[index]!.semanticSupport,
+      sourceContentHash: validations[index]!.sourceContentHash,
+      ...(validations[index]!.reason ? { validationReason: validations[index]!.reason } : {}),
+    })),
+  });
+  return transaction.requirementEvidence.findMany({ where: { requirementId, version } });
+}
+
+async function copyEvidence(
+  transaction: Tx,
+  requirementId: string,
+  version: number,
+  evidence: Array<{
+    sourceMessageId: string;
+    quotation: string;
+    startOffset: number;
+    endOffset: number;
+    sourceContentHash: string;
+    validationStatus: EvidenceValidationStatus;
+    semanticSupport: boolean;
+    validationReason: string | null;
+  }>,
+) {
+  if (evidence.length === 0) return [];
+  await transaction.requirementEvidence.createMany({
+    data: evidence.map((item) => ({
+      requirementId,
+      version,
+      sourceMessageId: item.sourceMessageId,
+      quotation: item.quotation,
+      startOffset: item.startOffset,
+      endOffset: item.endOffset,
+      sourceContentHash: item.sourceContentHash,
+      validationStatus: item.validationStatus,
+      semanticSupport: item.semanticSupport,
+      validationReason: item.validationReason ?? null,
+    })),
+  });
+  return transaction.requirementEvidence.findMany({ where: { requirementId, version } });
+}
+
+async function createsCycle(prisma: PrismaClient, projectId: string, fromId: string, toId: string): Promise<boolean> {
+  const edges = await prisma.requirementDependency.findMany({
+    where: { projectId, status: "VALIDATED", toRequirementId: { not: null } },
+    select: { fromRequirementId: true, toRequirementId: true },
+  });
+  const next = new Map<string, string[]>();
+  for (const edge of edges)
+    if (edge.toRequirementId)
+      next.set(edge.fromRequirementId, [...(next.get(edge.fromRequirementId) ?? []), edge.toRequirementId]);
+  const seen = new Set<string>();
+  const visit = (node: string): boolean => {
+    if (node === fromId) return true;
+    if (seen.has(node)) return false;
+    seen.add(node);
+    return (next.get(node) ?? []).some(visit);
+  };
+  return visit(toId);
+}
+
+function contradictionDescription(first: string, second: string): string | undefined {
+  const normalize = (value: string) =>
+    new Set(
+      (value.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter(
+        (token) => token.length > 3 && !["must", "should", "will", "with", "from"].includes(token),
+      ),
+    );
+  const firstTokens = normalize(first);
+  const secondTokens = normalize(second);
+  const overlap = [...firstTokens].filter((token) => secondTokens.has(token));
+  const firstNegative = /\b(not|no|never|without|mustn't|cannot)\b/i.test(first);
+  const secondNegative = /\b(not|no|never|without|mustn't|cannot)\b/i.test(second);
+  if (overlap.length > 0 && firstNegative !== secondNegative)
+    return `Client statements conflict on: ${overlap.slice(0, 5).join(", ")}.`;
+  return undefined;
+}
+
+function isEmptyJsonArray(value: unknown): boolean {
+  return !Array.isArray(value) || value.length === 0;
+}

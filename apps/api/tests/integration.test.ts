@@ -35,6 +35,10 @@ function csrf(agent: Agent, token: string) {
 beforeAll(async () => {
   await prisma.$connect();
   await prisma.idempotencyRecord.deleteMany();
+  await prisma.projectBlocker.deleteMany();
+  await prisma.requirementDependency.deleteMany();
+  await prisma.requirementConflict.deleteMany();
+  await prisma.requirementVersion.deleteMany();
   await prisma.requirementEvidence.deleteMany();
   await prisma.requirement.deleteMany();
   await prisma.clarification.deleteMany();

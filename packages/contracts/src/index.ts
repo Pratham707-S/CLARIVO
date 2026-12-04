@@ -71,6 +71,7 @@ export const RequirementViewSchema = z.object({
   approvalStatus: z.enum(["PENDING", "APPROVED", "REJECTED"]),
   validationStatus: z.enum(["UNVALIDATED", "VALID", "INVALID"]),
   clarificationStatus: z.enum(["OPEN", "RESOLVED", "DISMISSED"]),
+  version: z.number().int().positive(),
   evidence: z.array(
     z.object({
       id: z.string(),
@@ -86,6 +87,74 @@ export const RequirementViewSchema = z.object({
   dependencyCandidates: z.array(DependencyCandidateSchema),
   contradictionCandidates: z.array(z.string()),
 });
+export const RequirementRevisionSchema = z.object({
+  description: z.string().min(1).max(2000),
+  classification: RequirementClassificationSchema,
+  evidence: z.array(EvidenceCandidateSchema).default([]),
+  unresolvedDecisions: z.array(z.string().max(500)).default([]),
+  changeReason: z.string().min(1).max(1000),
+  expectedVersion: z.number().int().positive(),
+});
+export const RequirementReviewSchema = z.object({
+  expectedVersion: z.number().int().positive(),
+  reason: z.string().max(1000).optional(),
+});
+export const ClarificationUpdateSchema = z.object({
+  status: z.enum(["RESOLVED", "DISMISSED"]),
+  answer: z.string().max(2000).optional(),
+  sourceMessageId: z.string().optional(),
+});
+export const DependencyCreateSchema = z.object({
+  toRequirementId: z.string().optional(),
+  description: z.string().min(1).max(500),
+  status: z.enum(["PROPOSED", "VALIDATED"]).default("PROPOSED"),
+});
+export const DependencyEdgeSchema = z.object({
+  id: z.string(),
+  projectId: z.string(),
+  fromRequirementId: z.string(),
+  toRequirementId: z.string().nullable(),
+  description: z.string(),
+  status: z.enum(["PROPOSED", "VALIDATED", "REJECTED"]),
+  source: z.enum(["AI", "HUMAN"]),
+});
+export const ConflictIndicatorSchema = z.object({
+  id: z.string(),
+  projectId: z.string(),
+  requirementId: z.string().nullable(),
+  firstMessageId: z.string(),
+  secondMessageId: z.string(),
+  description: z.string(),
+  status: z.enum(["OPEN", "RESOLVED", "DISMISSED"]),
+});
+export const BlockerIndicatorSchema = z.object({
+  id: z.string(),
+  projectId: z.string(),
+  requirementId: z.string().nullable(),
+  conflictId: z.string().nullable(),
+  kind: z.string(),
+  description: z.string(),
+  status: z.enum(["OPEN", "RESOLVED"]),
+});
+export const RequirementVersionViewSchema = z.object({
+  id: z.string(),
+  requirementId: z.string(),
+  version: z.number().int().positive(),
+  description: z.string(),
+  classification: RequirementClassificationSchema,
+  validationStatus: z.enum(["UNVALIDATED", "VALID", "INVALID"]),
+  approvalStatus: z.enum(["PENDING", "APPROVED", "REJECTED"]),
+  decision: z.enum(["PENDING", "APPROVED", "REJECTED"]),
+  createdAt: z.string().or(z.date()),
+});
+export const ActivityEventSchema = z.object({
+  id: z.string(),
+  projectId: z.string(),
+  action: z.string(),
+  actorId: z.string().nullable(),
+  metadata: z.unknown().nullable(),
+  createdAt: z.string().or(z.date()),
+});
 
 export type ApiError = z.infer<typeof ApiErrorSchema>;
 export type HealthResponse = z.infer<typeof HealthResponseSchema>;
@@ -97,3 +166,12 @@ export type AddProjectMember = z.infer<typeof AddProjectMemberSchema>;
 export type EvidenceCandidate = z.infer<typeof EvidenceCandidateSchema>;
 export type AnalysisOutput = z.infer<typeof AnalysisOutputSchema>;
 export type RequirementView = z.infer<typeof RequirementViewSchema>;
+export type RequirementRevision = z.infer<typeof RequirementRevisionSchema>;
+export type RequirementReview = z.infer<typeof RequirementReviewSchema>;
+export type ClarificationUpdate = z.infer<typeof ClarificationUpdateSchema>;
+export type DependencyCreate = z.infer<typeof DependencyCreateSchema>;
+export type DependencyEdge = z.infer<typeof DependencyEdgeSchema>;
+export type ConflictIndicator = z.infer<typeof ConflictIndicatorSchema>;
+export type BlockerIndicator = z.infer<typeof BlockerIndicatorSchema>;
+export type RequirementVersionView = z.infer<typeof RequirementVersionViewSchema>;
+export type ActivityEvent = z.infer<typeof ActivityEventSchema>;

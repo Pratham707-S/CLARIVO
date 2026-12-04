@@ -62,6 +62,34 @@ enum EvidenceValidationStatus {
   INVALID
 }
 
+enum ReviewDecision {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum DependencyStatus {
+  PROPOSED
+  VALIDATED
+  REJECTED
+}
+
+enum DependencySource {
+  AI
+  HUMAN
+}
+
+enum ConflictStatus {
+  OPEN
+  RESOLVED
+  DISMISSED
+}
+
+enum BlockerStatus {
+  OPEN
+  RESOLVED
+}
+
 model User {
   id          String          @id @default(cuid())
   email       String          @unique
@@ -93,6 +121,9 @@ model Project {
   requirements Requirement[]
   clarifications Clarification[]
   briefDraft BriefDraft?
+  conflicts RequirementConflict[]
+  dependencies RequirementDependency[]
+  blockers ProjectBlocker[]
 }
 
 model ProjectMember {
@@ -112,6 +143,8 @@ model SourceMessage {
   createdAt DateTime @default(now())
   project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
   evidence  RequirementEvidence[]
+  conflictsAsFirst RequirementConflict[] @relation("ConflictFirst")
+  conflictsAsSecond RequirementConflict[] @relation("ConflictSecond")
   @@index([projectId, createdAt])
 }
 
@@ -167,6 +200,7 @@ model Requirement {
   approvalStatus        RequirementApprovalStatus  @default(PENDING)
   validationStatus      RequirementValidationStatus @default(UNVALIDATED)
   clarificationStatus   ClarificationStatus       @default(OPEN)
+  version               Int                        @default(1)
   unresolvedDecisions   Json?
   dependencyCandidates  Json?
   contradictionCandidates Json?
@@ -174,6 +208,11 @@ model Requirement {
   project               Project                    @relation(fields: [projectId], references: [id], onDelete: Cascade)
   analysisRun           AnalysisRun                @relation(fields: [analysisRunId], references: [id], onDelete: Cascade)
   evidence              RequirementEvidence[]
+  versions              RequirementVersion[]
+  conflicts             RequirementConflict[]
+  outgoingDependencies  RequirementDependency[]  @relation("DependencyFrom")
+  incomingDependencies  RequirementDependency[]  @relation("DependencyTo")
+  clarifications        Clarification[]
   @@index([projectId, createdAt])
   @@index([analysisRunId])
 }
@@ -183,6 +222,7 @@ model RequirementEvidence {
   requirementId      String
   sourceMessageId    String
   quotation          String
+  version            Int                      @default(1)
   startOffset        Int
   endOffset          Int
   sourceContentHash   String
@@ -191,7 +231,7 @@ model RequirementEvidence {
   validationReason   String?
   requirement        Requirement              @relation(fields: [requirementId], references: [id], onDelete: Cascade)
   sourceMessage      SourceMessage             @relation(fields: [sourceMessageId], references: [id], onDelete: Restrict)
-  @@index([requirementId])
+  @@index([requirementId, version])
   @@index([sourceMessageId])
 }
 
@@ -199,12 +239,14 @@ model Clarification {
   id             String              @id @default(cuid())
   projectId      String
   analysisRunId  String
+  requirementId  String?
   question       String
   priority       ClarificationPriority
   status         ClarificationStatus @default(OPEN)
   createdAt      DateTime            @default(now())
   project        Project             @relation(fields: [projectId], references: [id], onDelete: Cascade)
   analysisRun    AnalysisRun         @relation(fields: [analysisRunId], references: [id], onDelete: Cascade)
+  requirement    Requirement?       @relation(fields: [requirementId], references: [id], onDelete: SetNull)
   @@index([projectId, status, priority])
 }
 
@@ -219,4 +261,71 @@ model BriefDraft {
   updatedAt      DateTime    @updatedAt
   project        Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
   analysisRun    AnalysisRun? @relation(fields: [analysisRunId], references: [id], onDelete: SetNull)
+}
+
+model RequirementVersion {
+  id               String          @id @default(cuid())
+  requirementId    String
+  version          Int
+  description      String
+  classification   RequirementClassification
+  validationStatus RequirementValidationStatus
+  approvalStatus   RequirementApprovalStatus
+  snapshot         Json
+  decision         ReviewDecision  @default(PENDING)
+  createdByUserId  String?
+  createdAt        DateTime        @default(now())
+  requirement      Requirement     @relation(fields: [requirementId], references: [id], onDelete: Cascade)
+  @@unique([requirementId, version])
+  @@index([requirementId, createdAt])
+}
+
+model RequirementConflict {
+  id                String          @id @default(cuid())
+  projectId         String
+  requirementId     String?
+  firstMessageId    String
+  secondMessageId   String
+  description       String
+  status            ConflictStatus  @default(OPEN)
+  createdAt         DateTime        @default(now())
+  resolvedAt        DateTime?
+  project           Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  requirement       Requirement?    @relation(fields: [requirementId], references: [id], onDelete: SetNull)
+  firstMessage      SourceMessage   @relation("ConflictFirst", fields: [firstMessageId], references: [id], onDelete: Restrict)
+  secondMessage     SourceMessage   @relation("ConflictSecond", fields: [secondMessageId], references: [id], onDelete: Restrict)
+  @@index([projectId, status])
+}
+
+model RequirementDependency {
+  id                String             @id @default(cuid())
+  projectId         String
+  fromRequirementId String
+  toRequirementId   String?
+  description       String
+  status            DependencyStatus   @default(PROPOSED)
+  source            DependencySource
+  createdByUserId   String?
+  createdAt         DateTime           @default(now())
+  validatedAt       DateTime?
+  project           Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  fromRequirement   Requirement        @relation("DependencyFrom", fields: [fromRequirementId], references: [id], onDelete: Cascade)
+  toRequirement     Requirement?       @relation("DependencyTo", fields: [toRequirementId], references: [id], onDelete: Cascade)
+  @@index([projectId, status])
+  @@index([fromRequirementId])
+  @@index([toRequirementId])
+}
+
+model ProjectBlocker {
+  id             String        @id @default(cuid())
+  projectId      String
+  requirementId  String?
+  conflictId     String?
+  kind           String
+  description    String
+  status         BlockerStatus @default(OPEN)
+  createdAt      DateTime      @default(now())
+  resolvedAt     DateTime?
+  project        Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  @@index([projectId, status])
 }

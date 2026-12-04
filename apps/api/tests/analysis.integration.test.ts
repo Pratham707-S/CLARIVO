@@ -108,6 +108,10 @@ async function projectWithMessage(agent: Agent, csrf: string, name: string, cont
 beforeAll(async () => {
   await prisma.$connect();
   await prisma.requirementEvidence.deleteMany();
+  await prisma.projectBlocker.deleteMany();
+  await prisma.requirementDependency.deleteMany();
+  await prisma.requirementConflict.deleteMany();
+  await prisma.requirementVersion.deleteMany();
   await prisma.requirement.deleteMany();
   await prisma.clarification.deleteMany();
   await prisma.briefDraft.deleteMany();

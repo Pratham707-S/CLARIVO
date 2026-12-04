@@ -68,7 +68,10 @@ export function analysisRouter(dependencies: { prisma: PrismaClient; provider: A
       });
       if (!requirement)
         throw new AppError("REQUIREMENT_NOT_FOUND", "The requested requirement could not be found.", 404);
-      response.json({ requirementId: requirement.id, evidence: requirement.evidence });
+      response.json({
+        requirementId: requirement.id,
+        evidence: requirement.evidence.filter((item) => item.version === requirement.version),
+      });
     } catch (error) {
       next(error);
     }
@@ -134,7 +137,8 @@ function toRequirementView(requirement: RequirementWithEvidence) {
     approvalStatus: requirement.approvalStatus,
     validationStatus: requirement.validationStatus,
     clarificationStatus: requirement.clarificationStatus,
-    evidence: requirement.evidence,
+    version: requirement.version,
+    evidence: requirement.evidence.filter((item) => item.version === requirement.version),
     dependencyCandidates: requirement.dependencyCandidates ?? [],
     contradictionCandidates: requirement.contradictionCandidates ?? [],
   };

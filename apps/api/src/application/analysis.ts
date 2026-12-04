@@ -4,6 +4,7 @@ import { AnalysisOutputSchema, type AnalysisOutput } from "@clarivo/contracts";
 import { AppError } from "../http/errors.js";
 import { validateEvidence } from "./evidence.js";
 import { AIProviderError, type AIProvider } from "../integrations/ai/provider.js";
+import { writeVersion } from "./egrr.js";
 
 type Dependencies = { prisma: PrismaClient; provider: AIProvider; model: string };
 
@@ -163,6 +164,10 @@ async function persistAnalysis(
           ...(validations[index]!.reason ? { validationReason: validations[index]!.reason } : {}),
         })),
       });
+      const currentEvidence = await transaction.requirementEvidence.findMany({
+        where: { requirementId: requirement.id, version: 1 },
+      });
+      await writeVersion(transaction, requirement, currentEvidence, null, "PENDING", "Initial AI analysis");
       createdRequirements.push(requirement);
     }
     await transaction.clarification.createMany({

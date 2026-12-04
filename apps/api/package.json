@@ -12,7 +12,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "prisma:validate": "prisma validate",
     "prisma:generate": "prisma generate",
-    "db:migrate": "prisma migrate deploy"
+    "db:migrate": "prisma migrate deploy",
+    "db:migrate:recovered": "prisma migrate deploy --config=./prisma.recovery.config.ts"
   },
   "dependencies": {
     "@google/genai": "^2.32.0",

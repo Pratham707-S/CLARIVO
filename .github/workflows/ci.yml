@@ -36,6 +36,6 @@ jobs:
       - run: pnpm format:check
       - run: pnpm lint
       - run: pnpm typecheck
-      - run: pnpm --filter @clarivo/api db:migrate
+      - run: pnpm --filter @clarivo/api db:migrate:recovered
       - run: pnpm test
       - run: pnpm build

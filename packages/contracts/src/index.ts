@@ -197,6 +197,61 @@ export const InterviewSummarySchema = z.object({
   remainingCriticalBlockers: z.number().int().nonnegative(),
   summary: z.unknown().nullable(),
 });
+
+export const ReadinessStatusSchema = z.enum(["READY", "NEEDS_REVIEW", "BLOCKED"]);
+export const ReadinessCheckSchema = z.object({
+  code: z.string(),
+  label: z.string(),
+  passed: z.boolean(),
+  blocking: z.boolean(),
+  details: z.string(),
+  requirementIds: z.array(z.string()),
+  evidenceIds: z.array(z.string()),
+  recommendedAction: z.string().nullable(),
+});
+export const ReadinessEvaluationSchema = z.object({
+  id: z.string(),
+  projectId: z.string(),
+  status: ReadinessStatusSchema,
+  checks: z.array(ReadinessCheckSchema),
+  blockingRequirementIds: z.array(z.string()),
+  recommendedActions: z.array(z.string()),
+  createdAt: z.string().or(z.date()),
+});
+export const SnapshotApprovalSchema = z.object({
+  snapshotVersion: z.number().int().positive(),
+  decision: z.enum(["APPROVED", "REJECTED"]),
+  reason: z.string().max(1000).optional(),
+});
+export const SnapshotGenerateSchema = z.object({});
+export const BriefSnapshotSchema = z.object({
+  id: z.string(),
+  projectId: z.string(),
+  version: z.number().int().positive(),
+  content: z.unknown(),
+  contentHash: z.string(),
+  createdByUserId: z.string(),
+  createdAt: z.string().or(z.date()),
+});
+export const AgreementDecisionSchema = z.object({
+  id: z.string(),
+  party: z.enum(["CLIENT", "DEVELOPER"]),
+  decision: z.enum(["APPROVED", "REJECTED"]),
+  snapshotVersion: z.number().int().positive(),
+  reason: z.string().nullable(),
+  actorId: z.string(),
+  createdAt: z.string().or(z.date()),
+});
+export const AgreementStatusSchema = z.enum(["PENDING", "PARTIALLY_APPROVED", "APPROVED", "REJECTED", "INVALIDATED"]);
+export const AgreementSchema = z.object({
+  id: z.string(),
+  projectId: z.string(),
+  snapshotId: z.string(),
+  status: AgreementStatusSchema,
+  clientUserId: z.string().nullable(),
+  developerUserId: z.string().nullable(),
+  decisions: z.array(AgreementDecisionSchema),
+});
 export const ConflictIndicatorSchema = z.object({
   id: z.string(),
   projectId: z.string(),
@@ -254,3 +309,8 @@ export type ConflictIndicator = z.infer<typeof ConflictIndicatorSchema>;
 export type BlockerIndicator = z.infer<typeof BlockerIndicatorSchema>;
 export type RequirementVersionView = z.infer<typeof RequirementVersionViewSchema>;
 export type ActivityEvent = z.infer<typeof ActivityEventSchema>;
+export type ReadinessCheck = z.infer<typeof ReadinessCheckSchema>;
+export type ReadinessEvaluation = z.infer<typeof ReadinessEvaluationSchema>;
+export type BriefSnapshot = z.infer<typeof BriefSnapshotSchema>;
+export type Agreement = z.infer<typeof AgreementSchema>;
+export type AgreementDecision = z.infer<typeof AgreementDecisionSchema>;

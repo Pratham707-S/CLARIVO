@@ -1,0 +1,228 @@
+import type { PrismaClient } from "@prisma/client";
+import type { ReadinessCheck } from "@clarivo/contracts";
+import { AppError } from "../http/errors.js";
+
+type ReadinessInput = { projectId: string; actorId: string };
+
+export async function evaluateReadiness(prisma: PrismaClient, input: ReadinessInput) {
+  const project = await prisma.project.findUnique({
+    where: { id: input.projectId },
+    include: {
+      requirements: { include: { evidence: true, conflicts: { where: { status: "OPEN" } } } },
+      clarifications: { where: { status: "OPEN" } },
+      dependencies: { where: { status: "VALIDATED" } },
+      blockers: { where: { status: "OPEN" } },
+      briefDraft: true,
+    },
+  });
+  if (!project) throw new AppError("PROJECT_NOT_FOUND", "The requested project could not be found.", 404);
+
+  const content = asRecord(project.briefDraft?.content);
+  const checks: ReadinessCheck[] = [];
+  const blockingRequirementIds = new Set<string>();
+  const recommendedActions = new Set<string>();
+  const addCheck = (check: ReadinessCheck) => {
+    checks.push(check);
+    if (!check.passed && check.recommendedAction) recommendedActions.add(check.recommendedAction);
+    if (!check.passed && check.blocking) check.requirementIds.forEach((id) => blockingRequirementIds.add(id));
+  };
+
+  const objective = typeof content.objective === "string" ? content.objective.trim() : "";
+  addCheck({
+    code: "OBJECTIVE_COMPLETE",
+    label: "Project objective",
+    passed: objective.length > 0,
+    blocking: true,
+    details: objective.length > 0 ? "An objective is recorded." : "The project objective is missing.",
+    requirementIds: [],
+    evidenceIds: [],
+    recommendedAction: objective.length > 0 ? null : "Define the project objective in the brief.",
+  });
+
+  addCheck({
+    code: "REQUIREMENTS_PRESENT",
+    label: "Requirements extracted",
+    passed: project.requirements.length > 0,
+    blocking: true,
+    details:
+      project.requirements.length > 0
+        ? `${project.requirements.length} requirement(s) are recorded.`
+        : "No requirements are recorded.",
+    requirementIds: [],
+    evidenceIds: [],
+    recommendedAction:
+      project.requirements.length > 0 ? null : "Analyze the client source before requesting agreement.",
+  });
+
+  for (const requirement of project.requirements) {
+    const validEvidence = requirement.evidence.filter(
+      (evidence) =>
+        evidence.version === requirement.version && evidence.validationStatus === "VALID" && evidence.semanticSupport,
+    );
+    const unresolved =
+      requirement.classification === "MISSING" ||
+      requirement.classification === "UNCLEAR" ||
+      requirement.validationStatus === "INVALID";
+    const suggested = requirement.classification === "SUGGESTED";
+    const approved = requirement.approvalStatus === "APPROVED";
+    addCheck({
+      code: `REQUIREMENT_${requirement.id}`,
+      label: `Requirement ${requirement.id}`,
+      passed: suggested || (!unresolved && approved && validEvidence.length > 0),
+      blocking: !suggested,
+      details: suggested
+        ? "This is an optional AI suggestion and is not treated as a confirmed requirement."
+        : unresolved
+          ? "The requirement has unresolved classification or evidence."
+          : !approved
+            ? "The requirement still needs authorized human approval."
+            : validEvidence.length === 0
+              ? "The approved requirement has no valid current-version evidence."
+              : "The requirement is approved and evidence-backed.",
+      requirementIds: [requirement.id],
+      evidenceIds: validEvidence.map((evidence) => evidence.id),
+      recommendedAction: suggested
+        ? "Keep this suggestion outside the confirmed scope or resolve it explicitly."
+        : approved && !unresolved && validEvidence.length > 0
+          ? null
+          : `Review requirement ${requirement.id}.`,
+    });
+  }
+
+  const highClarifications = project.clarifications.filter((clarification) => clarification.priority === "HIGH");
+  addCheck({
+    code: "CRITICAL_CLARIFICATIONS",
+    label: "Critical clarifications",
+    passed: highClarifications.length === 0,
+    blocking: true,
+    details:
+      highClarifications.length === 0
+        ? "No high-priority clarification remains open."
+        : `${highClarifications.length} high-priority clarification(s) remain open.`,
+    requirementIds: highClarifications.flatMap((item) => (item.requirementId ? [item.requirementId] : [])),
+    evidenceIds: [],
+    recommendedAction:
+      highClarifications.length === 0 ? null : "Resolve every high-priority clarification with source evidence.",
+  });
+
+  const openConflicts = project.requirements.flatMap((requirement) => requirement.conflicts);
+  addCheck({
+    code: "CONTRADICTIONS_RESOLVED",
+    label: "Contradictions",
+    passed: openConflicts.length === 0,
+    blocking: true,
+    details:
+      openConflicts.length === 0
+        ? "No open requirement contradictions remain."
+        : `${openConflicts.length} contradiction(s) remain open.`,
+    requirementIds: openConflicts.flatMap((conflict) => (conflict.requirementId ? [conflict.requirementId] : [])),
+    evidenceIds: [],
+    recommendedAction: openConflicts.length === 0 ? null : "Review conflicting client statements before agreement.",
+  });
+
+  const dependencyBlockers = project.dependencies.filter((dependency) => !dependency.toRequirementId);
+  addCheck({
+    code: "VALIDATED_DEPENDENCIES",
+    label: "Validated dependencies",
+    passed: dependencyBlockers.length === 0,
+    blocking: true,
+    details:
+      dependencyBlockers.length === 0
+        ? "Validated dependencies have resolvable targets."
+        : `${dependencyBlockers.length} validated dependency blocker(s) have no target.`,
+    requirementIds: dependencyBlockers.map((dependency) => dependency.fromRequirementId),
+    evidenceIds: [],
+    recommendedAction: dependencyBlockers.length === 0 ? null : "Resolve every validated dependency target.",
+  });
+
+  addCheck({
+    code: "SCOPE_BOUNDARIES",
+    label: "Scope boundaries",
+    passed: hasArray(content.scope) || hasArray(content.scopeBoundaries),
+    blocking: false,
+    details:
+      hasArray(content.scope) || hasArray(content.scopeBoundaries)
+        ? "Scope information is present."
+        : "Scope boundaries are not yet recorded.",
+    requirementIds: [],
+    evidenceIds: [],
+    recommendedAction:
+      hasArray(content.scope) || hasArray(content.scopeBoundaries)
+        ? null
+        : "Add scope boundaries if the project needs explicit exclusions.",
+  });
+  addCheck({
+    code: "ACCEPTANCE_CRITERIA",
+    label: "Acceptance criteria",
+    passed: hasArray(content.acceptanceCriteria),
+    blocking: false,
+    details: hasArray(content.acceptanceCriteria)
+      ? "Acceptance criteria are present."
+      : "Acceptance criteria are not recorded.",
+    requirementIds: [],
+    evidenceIds: [],
+    recommendedAction: hasArray(content.acceptanceCriteria)
+      ? null
+      : "Add acceptance criteria when the client can define them.",
+  });
+  addCheck({
+    code: "CLIENT_RESPONSIBILITIES",
+    label: "Client responsibilities",
+    passed: hasArray(content.clientResponsibilities),
+    blocking: false,
+    details: hasArray(content.clientResponsibilities)
+      ? "Client responsibilities are present."
+      : "Client responsibilities are not recorded.",
+    requirementIds: [],
+    evidenceIds: [],
+    recommendedAction: hasArray(content.clientResponsibilities)
+      ? null
+      : "Record client responsibilities where applicable.",
+  });
+
+  for (const blocker of project.blockers) {
+    if (blocker.requirementId) blockingRequirementIds.add(blocker.requirementId);
+    addCheck({
+      code: `PROJECT_BLOCKER_${blocker.id}`,
+      label: "Existing project blocker",
+      passed: false,
+      blocking: true,
+      details: blocker.description,
+      requirementIds: blocker.requirementId ? [blocker.requirementId] : [],
+      evidenceIds: [],
+      recommendedAction: "Resolve the existing project blocker before agreement.",
+    });
+  }
+
+  const hasBlockingFailure = checks.some((check) => !check.passed && check.blocking);
+  const hasRecommendation = checks.some((check) => !check.passed && !check.blocking);
+  const status = hasBlockingFailure ? "BLOCKED" : hasRecommendation ? "NEEDS_REVIEW" : "READY";
+  const evaluation = await prisma.readinessEvaluation.create({
+    data: {
+      projectId: input.projectId,
+      status,
+      checks: checks as unknown as object,
+      blockingRequirementIds: [...blockingRequirementIds],
+      recommendedActions: [...recommendedActions],
+    },
+  });
+  void input.actorId;
+  return {
+    ...evaluation,
+    checks,
+    blockingRequirementIds: [...blockingRequirementIds],
+    recommendedActions: [...recommendedActions],
+  };
+}
+
+export async function latestReadiness(prisma: PrismaClient, projectId: string) {
+  return prisma.readinessEvaluation.findFirst({ where: { projectId }, orderBy: { createdAt: "desc" } });
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+}
+
+function hasArray(value: unknown): boolean {
+  return Array.isArray(value) && value.length > 0;
+}

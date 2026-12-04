@@ -117,6 +117,30 @@ enum InterviewResponseStatus {
   FAILED
 }
 
+enum ReadinessStatus {
+  READY
+  NEEDS_REVIEW
+  BLOCKED
+}
+
+enum AgreementStatus {
+  PENDING
+  PARTIALLY_APPROVED
+  APPROVED
+  REJECTED
+  INVALIDATED
+}
+
+enum AgreementParty {
+  CLIENT
+  DEVELOPER
+}
+
+enum AgreementDecision {
+  APPROVED
+  REJECTED
+}
+
 model User {
   id          String          @id @default(cuid())
   email       String          @unique
@@ -153,6 +177,9 @@ model Project {
   dependencies RequirementDependency[]
   blockers ProjectBlocker[]
   interviewSessions InterviewSession[]
+  readinessEvaluations ReadinessEvaluation[]
+  briefSnapshots BriefSnapshot[]
+  agreements ProjectAgreement[]
 }
 
 model ProjectMember {
@@ -361,6 +388,62 @@ model ProjectBlocker {
   resolvedAt     DateTime?
   project        Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
   @@index([projectId, status])
+}
+
+model ReadinessEvaluation {
+  id                    String          @id @default(cuid())
+  projectId             String
+  status                ReadinessStatus
+  checks                Json
+  blockingRequirementIds Json
+  recommendedActions    Json
+  createdAt             DateTime        @default(now())
+  project               Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  @@index([projectId, createdAt])
+}
+
+model BriefSnapshot {
+  id            String   @id @default(cuid())
+  projectId     String
+  version       Int
+  content       Json
+  contentHash   String
+  createdByUserId String
+  createdAt     DateTime @default(now())
+  project       Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  agreement     ProjectAgreement?
+  @@unique([projectId, version])
+  @@unique([projectId, contentHash])
+  @@index([projectId, createdAt])
+}
+
+model ProjectAgreement {
+  id             String          @id @default(cuid())
+  projectId      String
+  snapshotId     String          @unique
+  status         AgreementStatus @default(PENDING)
+  clientUserId   String?
+  developerUserId String?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  project        Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  snapshot       BriefSnapshot   @relation(fields: [snapshotId], references: [id], onDelete: Restrict)
+  decisions      AgreementDecisionRecord[]
+  @@unique([projectId, snapshotId])
+  @@index([projectId, status])
+}
+
+model AgreementDecisionRecord {
+  id            String          @id @default(cuid())
+  agreementId   String
+  party         AgreementParty
+  decision      AgreementDecision
+  snapshotVersion Int
+  reason        String?
+  actorId       String
+  createdAt     DateTime        @default(now())
+  agreement     ProjectAgreement @relation(fields: [agreementId], references: [id], onDelete: Cascade)
+  @@index([agreementId, party, createdAt])
 }
 
 model InterviewSession {

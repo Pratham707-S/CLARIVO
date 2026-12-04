@@ -7,6 +7,7 @@ import { requireAuth, requireCsrf } from "../auth.js";
 import { AppError } from "../errors.js";
 import { parseBody } from "../validation.js";
 import type { PrismaClient } from "@prisma/client";
+import { assertLoginAllowed, clearLoginFailures, recordLoginFailure } from "../login-rate-limit.js";
 
 export function authRouter(dependencies: { prisma: PrismaClient; secureCookies: boolean }): Router {
   const router = Router();
@@ -23,12 +24,22 @@ export function authRouter(dependencies: { prisma: PrismaClient; secureCookies: 
   });
 
   router.post("/api/v1/auth/login", async (request, response, next) => {
+    const key = `${request.ip}:${String(request.body?.email ?? "")
+      .trim()
+      .toLowerCase()}`;
     try {
+      try {
+        assertLoginAllowed(key);
+      } catch {
+        throw new AppError("LOGIN_RATE_LIMITED", "Too many login attempts. Try again later.", 429);
+      }
       const body = parseBody(CredentialsSchema, request.body);
       const user = await loginUser(dependencies.prisma, body.email, body.password);
+      clearLoginFailures(key);
       setAuthCookies(response, user.token, randomBytes(32).toString("base64url"), dependencies.secureCookies);
       response.json({ user: { id: user.id, email: user.email } });
     } catch (error) {
+      if (error instanceof AppError && error.code === "INVALID_CREDENTIALS") recordLoginFailure(key);
       next(error);
     }
   });

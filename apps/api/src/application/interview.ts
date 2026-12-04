@@ -71,7 +71,14 @@ export async function getInterviewSummary(prisma: PrismaClient, sessionId: strin
 
 export async function submitInterviewResponse(
   dependencies: InterviewDependencies,
-  input: { sessionId: string; userId: string; content: string; expectedStateVersion: number; idempotencyKey: string },
+  input: {
+    sessionId: string;
+    userId: string;
+    content: string;
+    expectedStateVersion: number;
+    idempotencyKey: string;
+    sourceChannel?: string;
+  },
 ) {
   const requestHash = createHash("sha256")
     .update(JSON.stringify({ content: input.content, expectedStateVersion: input.expectedStateVersion }))
@@ -199,6 +206,7 @@ async function claimResponse(
     content: string;
     expectedStateVersion: number;
     idempotencyKey: string;
+    sourceChannel?: string;
     scope: string;
     requestHash: string;
   },
@@ -242,7 +250,7 @@ async function claimResponse(
         _max: { sequence: true },
       });
       const source = await transaction.sourceMessage.create({
-        data: { projectId: session.projectId, content: input.content, channel: "interview" },
+        data: { projectId: session.projectId, content: input.content, channel: input.sourceChannel ?? "interview" },
       });
       const turn = await transaction.interviewTurn.create({
         data: {

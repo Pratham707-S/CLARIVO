@@ -1,0 +1,113 @@
+import "dotenv/config";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createPrismaClient } from "../src/infrastructure/prisma.js";
+import {
+  createTelegramLinkToken,
+  processTelegramUpdate,
+  revokeTelegramConnection,
+  type TelegramBotClient,
+} from "../src/integrations/telegram.js";
+import { MockAIProvider } from "../src/integrations/ai/mock.js";
+
+const prisma = createPrismaClient();
+
+class FakeTelegramBot implements TelegramBotClient {
+  messages: Array<{ chatId: string; text: string }> = [];
+  async sendMessage(chatId: string, text: string) {
+    this.messages.push({ chatId, text });
+  }
+}
+
+describe("Telegram interview integration", () => {
+  beforeAll(async () => {
+    await prisma.$connect();
+    await prisma.idempotencyRecord.deleteMany();
+    await prisma.telegramDelivery.deleteMany();
+    await prisma.telegramUpdate.deleteMany();
+    await prisma.telegramConnection.deleteMany();
+    await prisma.telegramLinkToken.deleteMany();
+    await prisma.interviewResponse.deleteMany();
+    await prisma.interviewTurn.deleteMany();
+    await prisma.interviewQuestion.deleteMany();
+    await prisma.interviewSession.deleteMany();
+    await prisma.sourceMessage.deleteMany();
+    await prisma.projectMember.deleteMany();
+    await prisma.project.deleteMany();
+    await prisma.session.deleteMany();
+    await prisma.user.deleteMany();
+  });
+  afterAll(async () => prisma.$disconnect());
+
+  it("links an authorized client, deduplicates updates, and persists Telegram responses as source messages", async () => {
+    const owner = await prisma.user.create({
+      data: { email: `telegram-owner-${Date.now()}@example.com`, passwordHash: "test" },
+    });
+    const client = await prisma.user.create({
+      data: { email: `telegram-client-${Date.now()}@example.com`, passwordHash: "test" },
+    });
+    const project = await prisma.project.create({
+      data: {
+        name: "Telegram project",
+        members: {
+          create: [
+            { userId: owner.id, role: "OWNER" },
+            { userId: client.id, role: "CLIENT" },
+          ],
+        },
+      },
+    });
+    const link = await createTelegramLinkToken(prisma, {
+      projectId: project.id,
+      actorId: owner.id,
+      clientUserId: client.id,
+    });
+    const bot = new FakeTelegramBot();
+    const provider = new MockAIProvider({
+      projectObjective: "A contact form",
+      requirements: [],
+      clarificationQuestions: [],
+      clientResponsibilities: [],
+      scopeAmbiguities: [],
+      briefDraft: {
+        objective: "A contact form",
+        scope: [],
+        deliverables: [],
+        nonFunctionalRequirements: [],
+        clientResponsibilities: [],
+        unresolvedDecisions: [],
+      },
+    });
+    const first = await processTelegramUpdate(prisma, bot, provider, {
+      update_id: 701,
+      message: { message_id: 1, text: `/start ${link.token}`, chat: { id: 8844 }, from: { id: 99 } },
+    });
+    expect(first.duplicate).toBe(false);
+    expect(bot.messages).toHaveLength(1);
+    const session = await prisma.interviewSession.findFirstOrThrow({ where: { projectId: project.id } });
+    await prisma.interviewQuestion.create({
+      data: { sessionId: session.id, sequence: 1, question: "Which fields should the form collect?", priority: "HIGH" },
+    });
+    const duplicate = await processTelegramUpdate(prisma, bot, provider, {
+      update_id: 701,
+      message: { message_id: 1, text: `/start ${link.token}`, chat: { id: 8844 }, from: { id: 99 } },
+    });
+    expect(duplicate.duplicate).toBe(true);
+    const response = await processTelegramUpdate(prisma, bot, provider, {
+      update_id: 702,
+      message: { message_id: 2, text: "The form should collect name and email.", chat: { id: 8844 }, from: { id: 99 } },
+    });
+    expect(response.duplicate).toBe(false);
+    expect(
+      await prisma.sourceMessage.findFirst({
+        where: { projectId: project.id, channel: "telegram", content: "The form should collect name and email." },
+      }),
+    ).not.toBeNull();
+    expect(await prisma.telegramUpdate.count({ where: { status: "PROCESSED" } })).toBe(2);
+    const connection = await prisma.telegramConnection.findFirstOrThrow({ where: { projectId: project.id } });
+    await revokeTelegramConnection(prisma, { projectId: project.id, connectionId: connection.id, actorId: owner.id });
+    expect((await prisma.telegramConnection.findUniqueOrThrow({ where: { id: connection.id } })).status).toBe(
+      "REVOKED",
+    );
+    expect(session.stateVersion).toBeGreaterThan(0);
+  });
+});

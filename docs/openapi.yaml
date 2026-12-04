@@ -20,3 +20,60 @@ paths:
       summary: API version
       responses:
         "200": { description: Current API version }
+  /api/v1/projects/{projectId}/readiness:
+    get:
+      summary: Evaluate backend-owned project readiness
+      parameters:
+        - { name: projectId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Readiness evaluation }
+        "401": { description: Authentication required }
+        "404": { description: Project not found or inaccessible }
+  /api/v1/projects/{projectId}/brief-snapshots:
+    post:
+      summary: Generate an immutable brief snapshot
+      parameters:
+        - { name: projectId, in: path, required: true, schema: { type: string } }
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string } }
+      responses:
+        "201": { description: Immutable brief snapshot }
+        "409": { description: Idempotency or readiness conflict }
+    get:
+      summary: List brief snapshots
+      parameters:
+        - { name: projectId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Snapshot history }
+  /api/v1/projects/{projectId}/agreement:
+    get:
+      summary: Retrieve the current two-party agreement
+      parameters:
+        - { name: projectId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Agreement status and decisions }
+  /api/v1/projects/{projectId}/telegram/link-tokens:
+    post:
+      summary: Create a single-use Telegram link token for an authorized client
+      parameters:
+        - { name: projectId, in: path, required: true, schema: { type: string } }
+        - { name: Idempotency-Key, in: header, required: false, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [clientUserId]
+              properties:
+                clientUserId: { type: string }
+      responses:
+        "201": { description: Token returned once to the authorized project operator }
+        "403": { description: Forbidden }
+  /api/v1/telegram/webhook:
+    post:
+      summary: Receive authenticated Telegram updates
+      parameters:
+        - { name: X-Telegram-Bot-Api-Secret-Token, in: header, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Update accepted or deduplicated }
+        "401": { description: Invalid Telegram webhook secret }

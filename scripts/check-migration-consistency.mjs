@@ -14,6 +14,7 @@ const pairs = [
   ["20261204140000_sprint04_egrr_core", "20261204140000_sprint04_egrr_core"],
   ["20261204160000_sprint05_adaptive_interviews", "20261204160000_sprint05_adaptive_interviews"],
   ["20261204180000_sprint06_readiness_agreements", "20261204180000_sprint06_readiness_agreements"],
+  ["20261204220000_sprint07_telegram", "20261204220000_sprint07_telegram"],
 ];
 
 for (const [legacyName, recoveredName] of pairs) {

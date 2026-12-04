@@ -12,6 +12,11 @@ const EnvSchema = z.object({
   GEMINI_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(3).default(2),
   GEMINI_MAX_OUTPUT_TOKENS: z.coerce.number().int().min(256).max(8192).default(4096),
   AI_MAX_INPUT_CHARS: z.coerce.number().int().min(1000).max(1_000_000).default(100_000),
+  TELEGRAM_BOT_TOKEN: z.string().optional(),
+  TELEGRAM_WEBHOOK_SECRET: z.string().min(16).optional(),
+  TELEGRAM_API_TIMEOUT_MS: z.coerce.number().int().min(1000).max(30000).default(10000),
+  TELEGRAM_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(3).default(2),
+  CORS_ORIGINS: z.string().default(""),
 });
 
 export type Env = z.infer<typeof EnvSchema>;

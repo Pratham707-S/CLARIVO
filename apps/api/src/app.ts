@@ -12,6 +12,7 @@ import { loadEnv } from "./config/env.js";
 import { egrrRouter } from "./http/routes/egrr.js";
 import { interviewRouter } from "./http/routes/interview.js";
 import { agreementRouter } from "./http/routes/agreement.js";
+import { telegramRouter } from "./http/routes/telegram.js";
 
 export function createApp(
   options: { prisma?: ReturnType<typeof createPrismaClient>; aiProvider?: AIProvider } = {},
@@ -24,6 +25,21 @@ export function createApp(
   app.disable("x-powered-by");
   app.use(requestId);
   app.use(express.json({ limit: "256kb" }));
+  const origins = env.CORS_ORIGINS.split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+  app.use((request, response, next) => {
+    const origin = request.header("origin");
+    if (origin && origins.includes(origin)) {
+      response.setHeader("Access-Control-Allow-Origin", origin);
+      response.setHeader("Access-Control-Allow-Credentials", "true");
+      response.setHeader("Vary", "Origin");
+      response.setHeader("Access-Control-Allow-Headers", "Content-Type, X-CSRF-Token, Idempotency-Key");
+      response.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS");
+    }
+    if (request.method === "OPTIONS") return response.status(204).send();
+    next();
+  });
   app.use(healthRouter({ prisma }));
   app.use(authRouter({ prisma, secureCookies: process.env.NODE_ENV === "production" }));
   app.use(projectsRouter({ prisma }));
@@ -31,6 +47,7 @@ export function createApp(
   app.use(egrrRouter({ prisma }));
   app.use(interviewRouter({ prisma, provider, model: env.GEMINI_MODEL }));
   app.use(agreementRouter({ prisma }));
+  app.use(telegramRouter({ prisma, env, provider }));
   app.use((_request, response) =>
     response.status(404).json({
       error: { code: "NOT_FOUND", message: "Route not found.", requestId: response.getHeader("x-request-id") },

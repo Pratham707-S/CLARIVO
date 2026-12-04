@@ -1,0 +1,333 @@
+import { createHash, randomBytes } from "node:crypto";
+import type { PrismaClient } from "@prisma/client";
+import { TelegramWebhookUpdateSchema } from "@clarivo/contracts";
+import type { Env } from "../config/env.js";
+import { AppError } from "../http/errors.js";
+import { createInterviewSession, getInterviewView, submitInterviewResponse } from "../application/interview.js";
+import type { AIProvider } from "./ai/provider.js";
+
+type TelegramUpdate = ReturnType<typeof TelegramWebhookUpdateSchema.parse>;
+
+export interface TelegramBotClient {
+  sendMessage(chatId: string, text: string): Promise<void>;
+}
+
+export class TelegramApiClient implements TelegramBotClient {
+  constructor(
+    private readonly token: string,
+    private readonly timeoutMs: number,
+    private readonly maxAttempts: number,
+  ) {}
+
+  async sendMessage(chatId: string, text: string): Promise<void> {
+    let lastError: unknown;
+    for (let attempt = 1; attempt <= this.maxAttempts; attempt += 1) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+      try {
+        const response = await fetch(`https://api.telegram.org/bot${this.token}/sendMessage`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ chat_id: chatId, text }),
+          signal: controller.signal,
+        });
+        const payload = (await response.json()) as { ok?: boolean };
+        if (response.ok && payload.ok) return;
+        throw new Error("TELEGRAM_API_ERROR");
+      } catch (error) {
+        lastError = error;
+        if (attempt < this.maxAttempts) await new Promise((resolve) => setTimeout(resolve, 100 * attempt));
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    void lastError;
+    throw new AppError("TELEGRAM_DELIVERY_FAILED", "Telegram could not receive the message.", 503);
+  }
+}
+
+export function createTelegramClient(
+  env: Pick<Env, "TELEGRAM_BOT_TOKEN" | "TELEGRAM_API_TIMEOUT_MS" | "TELEGRAM_MAX_ATTEMPTS">,
+): TelegramBotClient | undefined {
+  return env.TELEGRAM_BOT_TOKEN
+    ? new TelegramApiClient(env.TELEGRAM_BOT_TOKEN, env.TELEGRAM_API_TIMEOUT_MS, env.TELEGRAM_MAX_ATTEMPTS)
+    : undefined;
+}
+
+export async function createTelegramLinkToken(
+  prisma: PrismaClient,
+  input: { projectId: string; actorId: string; clientUserId: string },
+) {
+  const membership = await prisma.projectMember.findUnique({
+    where: { projectId_userId: { projectId: input.projectId, userId: input.clientUserId } },
+  });
+  if (!membership || membership.role !== "CLIENT")
+    throw new AppError("INVALID_TELEGRAM_CLIENT", "The Telegram link must target an authorized client member.", 422);
+  const rawToken = randomBytes(32).toString("base64url");
+  const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
+  const tokenHash = hashToken(rawToken);
+  const token = await prisma.$transaction(async (transaction) => {
+    await transaction.telegramLinkToken.updateMany({
+      where: { projectId: input.projectId, clientUserId: input.clientUserId, usedAt: null, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+    const created = await transaction.telegramLinkToken.create({
+      data: { projectId: input.projectId, clientUserId: input.clientUserId, tokenHash, expiresAt },
+    });
+    await transaction.auditEvent.create({
+      data: {
+        projectId: input.projectId,
+        actorId: input.actorId,
+        action: "TELEGRAM_LINK_TOKEN_CREATED",
+        metadata: { clientUserId: input.clientUserId },
+      },
+    });
+    return created;
+  });
+  return { token: rawToken, expiresAt: token.expiresAt };
+}
+
+export async function listTelegramConnections(prisma: PrismaClient, projectId: string) {
+  return prisma.telegramConnection.findMany({
+    where: { projectId },
+    select: {
+      id: true,
+      projectId: true,
+      clientUserId: true,
+      telegramChatId: true,
+      status: true,
+      createdAt: true,
+      revokedAt: true,
+    },
+    orderBy: { createdAt: "desc" },
+  });
+}
+
+export async function revokeTelegramConnection(
+  prisma: PrismaClient,
+  input: { projectId: string; connectionId: string; actorId: string },
+) {
+  const connection = await prisma.telegramConnection.findFirst({
+    where: { id: input.connectionId, projectId: input.projectId },
+  });
+  if (!connection) throw new AppError("TELEGRAM_CONNECTION_NOT_FOUND", "The Telegram connection was not found.", 404);
+  const result = await prisma.$transaction(async (transaction) => {
+    const updated = await transaction.telegramConnection.update({
+      where: { id: connection.id },
+      data: { status: "REVOKED", revokedAt: new Date() },
+    });
+    await transaction.auditEvent.create({
+      data: {
+        projectId: input.projectId,
+        actorId: input.actorId,
+        action: "TELEGRAM_CONNECTION_REVOKED",
+        metadata: { connectionId: connection.id },
+      },
+    });
+    return updated;
+  });
+  return result;
+}
+
+export async function processTelegramUpdate(
+  prisma: PrismaClient,
+  bot: TelegramBotClient,
+  provider: AIProvider,
+  raw: unknown,
+) {
+  const parsed = TelegramWebhookUpdateSchema.safeParse(raw);
+  if (!parsed.success) throw new AppError("TELEGRAM_UPDATE_INVALID", "The Telegram update format is invalid.", 400);
+  const update = parsed.data;
+  const existing = await prisma.telegramUpdate.findUnique({ where: { updateId: update.update_id } });
+  if (existing?.status === "PROCESSED" || existing?.status === "PROCESSING") return { duplicate: true };
+  if (existing?.status === "FAILED")
+    await prisma.telegramUpdate.update({
+      where: { updateId: update.update_id },
+      data: { status: "PROCESSING", errorCode: null, payload: raw as object },
+    });
+  else {
+    try {
+      await prisma.telegramUpdate.create({ data: { updateId: update.update_id, payload: raw as object } });
+    } catch (error) {
+      if (isUnique(error)) return { duplicate: true };
+      throw error;
+    }
+  }
+  try {
+    const result = await processNewUpdate(prisma, bot, provider, update);
+    await prisma.telegramUpdate.update({
+      where: { updateId: update.update_id },
+      data: {
+        status: "PROCESSED",
+        processedAt: new Date(),
+        ...(result.connectionId ? { connectionId: result.connectionId } : {}),
+      },
+    });
+    return { duplicate: false, ...result };
+  } catch (error) {
+    await prisma.telegramUpdate
+      .update({
+        where: { updateId: update.update_id },
+        data: { status: "FAILED", errorCode: error instanceof AppError ? error.code : "TELEGRAM_PROCESSING_FAILED" },
+      })
+      .catch(() => undefined);
+    throw error;
+  }
+}
+
+async function processNewUpdate(
+  prisma: PrismaClient,
+  bot: TelegramBotClient,
+  provider: AIProvider,
+  update: TelegramUpdate,
+) {
+  const message = update.message;
+  if (!message?.text) return { connectionId: undefined };
+  const chatId = String(message.chat.id);
+  const text = message.text.trim();
+  if (text.startsWith("/start ")) {
+    const connection = await linkChat(prisma, update.update_id, chatId, message.from?.id, text.slice(7).trim());
+    const session = await activeInterview(prisma, connection.projectId, connection.clientUserId);
+    await deliver(
+      prisma,
+      bot,
+      connection.id,
+      chatId,
+      session.currentQuestion?.question ?? "Your project interview is ready.",
+    );
+    return { connectionId: connection.id };
+  }
+  const connection = await prisma.telegramConnection.findFirst({ where: { telegramChatId: chatId, status: "ACTIVE" } });
+  if (!connection) {
+    await bot.sendMessage(
+      chatId,
+      "This Telegram chat is not linked to a CLARIVO project. Ask the project owner for a new link.",
+    );
+    return { connectionId: undefined };
+  }
+  if (text === "/stop") {
+    await revokeTelegramConnection(prisma, {
+      projectId: connection.projectId,
+      connectionId: connection.id,
+      actorId: connection.clientUserId,
+    });
+    await bot.sendMessage(chatId, "Telegram access has been revoked for this project.");
+    return { connectionId: connection.id };
+  }
+  const session = await activeInterview(prisma, connection.projectId, connection.clientUserId);
+  if (!session.currentQuestion) {
+    await deliver(prisma, bot, connection.id, chatId, "There are no open clarification questions right now.");
+    return { connectionId: connection.id };
+  }
+  try {
+    const result = (await submitInterviewResponse(
+      { prisma, provider, model: "telegram" },
+      {
+        sessionId: session.id,
+        userId: connection.clientUserId,
+        content: text,
+        expectedStateVersion: session.stateVersion,
+        idempotencyKey: `telegram-update-${update.update_id}`,
+        sourceChannel: "telegram",
+      },
+    )) as { session: { status: string; currentQuestion: { question: string } | null } };
+    const reply =
+      result.session.status === "NEEDS_HUMAN_REVIEW"
+        ? "Your response was recorded. A project analyst will review it."
+        : (result.session.currentQuestion?.question ?? "Your response was recorded. No further question is open.");
+    await deliver(prisma, bot, connection.id, chatId, reply);
+  } catch (error) {
+    const message =
+      error instanceof AppError && error.code === "INTERVIEW_STATE_CONFLICT"
+        ? "This interview changed. Please send your answer again."
+        : "Your response could not be processed yet. Please try again later.";
+    await deliver(prisma, bot, connection.id, chatId, message);
+  }
+  return { connectionId: connection.id };
+}
+
+async function linkChat(
+  prisma: PrismaClient,
+  updateId: number,
+  chatId: string,
+  telegramUserId: number | undefined,
+  token: string,
+) {
+  const linked = await prisma.$transaction(async (transaction) => {
+    const link = await transaction.telegramLinkToken.findUnique({ where: { tokenHash: hashToken(token) } });
+    if (!link || link.usedAt || link.revokedAt || link.expiresAt <= new Date())
+      throw new AppError("TELEGRAM_LINK_INVALID", "This Telegram link is invalid or expired.", 403);
+    const existingChat = await transaction.telegramConnection.findUnique({
+      where: { projectId_telegramChatId: { projectId: link.projectId, telegramChatId: chatId } },
+    });
+    if (existingChat && existingChat.clientUserId !== link.clientUserId)
+      throw new AppError(
+        "TELEGRAM_CHAT_ALREADY_LINKED",
+        "This Telegram chat is linked to another project member.",
+        409,
+      );
+    const connection = await transaction.telegramConnection.upsert({
+      where: { projectId_clientUserId: { projectId: link.projectId, clientUserId: link.clientUserId } },
+      create: {
+        projectId: link.projectId,
+        clientUserId: link.clientUserId,
+        telegramChatId: chatId,
+        telegramUserId: telegramUserId?.toString() ?? null,
+      },
+      update: {
+        telegramChatId: chatId,
+        telegramUserId: telegramUserId?.toString() ?? null,
+        status: "ACTIVE",
+        revokedAt: null,
+      },
+    });
+    await transaction.telegramLinkToken.update({ where: { id: link.id }, data: { usedAt: new Date() } });
+    await transaction.auditEvent.create({
+      data: {
+        projectId: link.projectId,
+        actorId: link.clientUserId,
+        action: "TELEGRAM_CHAT_LINKED",
+        metadata: { connectionId: connection.id, updateId },
+      },
+    });
+    return connection;
+  });
+  return linked;
+}
+
+async function activeInterview(prisma: PrismaClient, projectId: string, clientUserId: string) {
+  const existing = await prisma.interviewSession.findFirst({
+    where: { projectId, clientUserId, status: { in: ["ACTIVE", "PAUSED", "NEEDS_HUMAN_REVIEW"] } },
+    orderBy: { updatedAt: "desc" },
+  });
+  if (existing) return getInterviewView(prisma, existing.id);
+  return createInterviewSession(prisma, { projectId, userId: clientUserId, role: "CLIENT" });
+}
+
+async function deliver(
+  prisma: PrismaClient,
+  bot: TelegramBotClient,
+  connectionId: string,
+  chatId: string,
+  content: string,
+) {
+  const delivery = await prisma.telegramDelivery.create({
+    data: { connectionId, telegramChatId: chatId, content, status: "FAILED", attempts: 1 },
+  });
+  try {
+    await bot.sendMessage(chatId, content);
+    await prisma.telegramDelivery.update({ where: { id: delivery.id }, data: { status: "SENT", sentAt: new Date() } });
+  } catch {
+    await prisma.telegramDelivery
+      .update({ where: { id: delivery.id }, data: { lastError: "TELEGRAM_DELIVERY_FAILED" } })
+      .catch(() => undefined);
+    throw new AppError("TELEGRAM_DELIVERY_FAILED", "Telegram could not receive the message.", 503);
+  }
+}
+
+function hashToken(token: string): string {
+  return createHash("sha256").update(token).digest("hex");
+}
+function isUnique(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "code" in error && error.code === "P2002";
+}

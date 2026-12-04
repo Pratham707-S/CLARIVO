@@ -197,6 +197,25 @@ export const InterviewSummarySchema = z.object({
   remainingCriticalBlockers: z.number().int().nonnegative(),
   summary: z.unknown().nullable(),
 });
+export const TelegramLinkTokenSchema = z.object({ clientUserId: z.string().min(1) });
+export const TelegramWebhookUpdateSchema = z.object({
+  update_id: z.number().int().nonnegative(),
+  message: z
+    .object({
+      message_id: z.number().int().positive(),
+      text: z.string().max(4096).optional(),
+      chat: z.object({ id: z.union([z.number().int(), z.string()]) }),
+      from: z.object({ id: z.number().int() }).optional(),
+    })
+    .optional(),
+});
+export const TelegramConnectionSchema = z.object({
+  id: z.string(),
+  projectId: z.string(),
+  clientUserId: z.string(),
+  telegramChatId: z.string(),
+  status: z.enum(["ACTIVE", "REVOKED"]),
+});
 
 export const ReadinessStatusSchema = z.enum(["READY", "NEEDS_REVIEW", "BLOCKED"]);
 export const ReadinessCheckSchema = z.object({

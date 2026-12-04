@@ -141,6 +141,22 @@ enum AgreementDecision {
   REJECTED
 }
 
+enum TelegramConnectionStatus {
+  ACTIVE
+  REVOKED
+}
+
+enum TelegramUpdateStatus {
+  PROCESSING
+  PROCESSED
+  FAILED
+}
+
+enum TelegramDeliveryStatus {
+  SENT
+  FAILED
+}
+
 model User {
   id          String          @id @default(cuid())
   email       String          @unique
@@ -149,6 +165,8 @@ model User {
   memberships ProjectMember[]
   sessions  Session[]
   interviewClients InterviewSession[] @relation("InterviewClient")
+  telegramLinkTokens TelegramLinkToken[]
+  telegramConnections TelegramConnection[]
 }
 
 model Session {
@@ -180,6 +198,8 @@ model Project {
   readinessEvaluations ReadinessEvaluation[]
   briefSnapshots BriefSnapshot[]
   agreements ProjectAgreement[]
+  telegramLinkTokens TelegramLinkToken[]
+  telegramConnections TelegramConnection[]
 }
 
 model ProjectMember {
@@ -520,4 +540,65 @@ model InterviewResponse {
   sourceMessage   SourceMessage           @relation(fields: [sourceMessageId], references: [id], onDelete: Restrict)
   @@unique([sessionId, idempotencyKey])
   @@index([sessionId, status, createdAt])
+}
+
+model TelegramLinkToken {
+  id           String   @id @default(cuid())
+  projectId    String
+  clientUserId String
+  tokenHash    String   @unique
+  expiresAt    DateTime
+  usedAt       DateTime?
+  revokedAt    DateTime?
+  createdAt    DateTime @default(now())
+  project      Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  client       User     @relation(fields: [clientUserId], references: [id], onDelete: Cascade)
+  @@index([projectId, expiresAt])
+  @@index([clientUserId, expiresAt])
+}
+
+model TelegramConnection {
+  id             String                   @id @default(cuid())
+  projectId      String
+  clientUserId   String
+  telegramChatId String
+  telegramUserId String?
+  status         TelegramConnectionStatus @default(ACTIVE)
+  createdAt      DateTime                 @default(now())
+  updatedAt      DateTime                 @updatedAt
+  revokedAt      DateTime?
+  project        Project                  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  client         User                     @relation(fields: [clientUserId], references: [id], onDelete: Cascade)
+  updates        TelegramUpdate[]
+  deliveries     TelegramDelivery[]
+  @@unique([projectId, clientUserId])
+  @@unique([projectId, telegramChatId])
+  @@index([telegramChatId, status])
+}
+
+model TelegramUpdate {
+  id           String                 @id @default(cuid())
+  updateId     Int                    @unique
+  connectionId String?
+  payload      Json
+  status       TelegramUpdateStatus   @default(PROCESSING)
+  errorCode    String?
+  receivedAt   DateTime               @default(now())
+  processedAt  DateTime?
+  connection   TelegramConnection?    @relation(fields: [connectionId], references: [id], onDelete: SetNull)
+  @@index([status, receivedAt])
+}
+
+model TelegramDelivery {
+  id             String                  @id @default(cuid())
+  connectionId   String
+  telegramChatId String
+  content        String
+  status         TelegramDeliveryStatus
+  attempts       Int                     @default(0)
+  lastError      String?
+  sentAt         DateTime?
+  createdAt      DateTime                @default(now())
+  connection     TelegramConnection      @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  @@index([connectionId, createdAt])
 }

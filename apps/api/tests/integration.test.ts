@@ -45,6 +45,10 @@ beforeAll(async () => {
   await prisma.briefDraft.deleteMany();
   await prisma.analysisRun.deleteMany();
   await prisma.auditEvent.deleteMany();
+  await prisma.interviewResponse.deleteMany();
+  await prisma.interviewTurn.deleteMany();
+  await prisma.interviewQuestion.deleteMany();
+  await prisma.interviewSession.deleteMany();
   await prisma.sourceMessage.deleteMany();
   await prisma.projectMember.deleteMany();
   await prisma.session.deleteMany();

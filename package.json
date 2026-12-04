@@ -10,6 +10,7 @@
     "format:check": "prettier --check .",
     "lint": "eslint .",
     "test": "pnpm --filter @clarivo/contracts build && pnpm --filter @clarivo/api test",
+    "migrations:check": "node scripts/check-migration-consistency.mjs",
     "typecheck": "pnpm --filter @clarivo/contracts build && pnpm -r typecheck"
   },
   "devDependencies": {

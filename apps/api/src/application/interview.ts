@@ -1,0 +1,542 @@
+import { createHash } from "node:crypto";
+import type { Prisma, PrismaClient, ProjectRole } from "@prisma/client";
+import { InterviewInterpretationSchema, type InterviewInterpretation } from "@clarivo/contracts";
+import { AppError } from "../http/errors.js";
+import { detectConflicts, recomputeBlockers, reviseRequirement } from "./egrr.js";
+import { projectMembership } from "./projects.js";
+import type { AIProvider } from "../integrations/ai/provider.js";
+import { AIProviderError } from "../integrations/ai/provider.js";
+
+type InterviewDependencies = { prisma: PrismaClient; provider: AIProvider; model: string };
+
+const priorityRank: Record<"HIGH" | "MEDIUM" | "LOW", number> = { HIGH: 0, MEDIUM: 1, LOW: 2 };
+
+export async function createInterviewSession(
+  prisma: PrismaClient,
+  input: { projectId: string; userId: string; role: ProjectRole; clientUserId?: string },
+) {
+  const clientUserId = input.role === "CLIENT" ? input.userId : input.clientUserId;
+  if (input.role === "CLIENT" && input.clientUserId && input.clientUserId !== input.userId)
+    throw new AppError("FORBIDDEN", "A client can only start an interview assigned to that client.", 403);
+  if (clientUserId) {
+    const membership = await projectMembership(prisma, input.projectId, clientUserId);
+    if (membership.role !== "CLIENT")
+      throw new AppError("INVALID_INTERVIEW_CLIENT", "The assigned interview user must have the client role.", 422);
+  }
+  const session = await prisma.$transaction(async (transaction) => {
+    const created = await transaction.interviewSession.create({
+      data: { projectId: input.projectId, ...(clientUserId ? { clientUserId } : {}) },
+    });
+    await transaction.auditEvent.create({
+      data: {
+        projectId: input.projectId,
+        actorId: input.userId,
+        action: "INTERVIEW_SESSION_CREATED",
+        metadata: { sessionId: created.id },
+      },
+    });
+    return created;
+  });
+  await ensureNextQuestion(prisma, session.id);
+  return getInterviewView(prisma, session.id);
+}
+
+export async function getInterviewView(prisma: PrismaClient, sessionId: string) {
+  const session = await prisma.interviewSession.findUnique({
+    where: { id: sessionId },
+    include: { questions: { orderBy: { sequence: "desc" } } },
+  });
+  if (!session) throw new AppError("INTERVIEW_NOT_FOUND", "The requested interview could not be found.", 404);
+  const blockers = await prisma.projectBlocker.count({ where: { projectId: session.projectId, status: "OPEN" } });
+  const currentQuestion = session.questions.find((question) => question.status === "OPEN") ?? null;
+  return { ...session, currentQuestion, remainingCriticalBlockers: blockers };
+}
+
+export async function getInterviewSummary(prisma: PrismaClient, sessionId: string) {
+  const session = await prisma.interviewSession.findUnique({
+    where: { id: sessionId },
+    include: { turns: { orderBy: { sequence: "asc" } }, questions: { orderBy: { sequence: "asc" } } },
+  });
+  if (!session) throw new AppError("INTERVIEW_NOT_FOUND", "The requested interview could not be found.", 404);
+  const blockers = await prisma.projectBlocker.count({ where: { projectId: session.projectId, status: "OPEN" } });
+  return {
+    sessionId,
+    status: session.status,
+    turns: session.turns,
+    questions: session.questions,
+    remainingCriticalBlockers: blockers,
+    summary: session.summary,
+  };
+}
+
+export async function submitInterviewResponse(
+  dependencies: InterviewDependencies,
+  input: { sessionId: string; userId: string; content: string; expectedStateVersion: number; idempotencyKey: string },
+) {
+  const requestHash = createHash("sha256")
+    .update(JSON.stringify({ content: input.content, expectedStateVersion: input.expectedStateVersion }))
+    .digest("hex");
+  const scope = `interview:response:${input.sessionId}`;
+  const claimed = await claimResponse(dependencies.prisma, { ...input, scope, requestHash });
+  if (claimed.completed) return claimed.response;
+  const response = claimed.response as { id: string; questionId: string | null; sourceMessageId: string };
+  try {
+    const context = await dependencies.prisma.interviewSession.findUnique({
+      where: { id: input.sessionId },
+      include: { turns: { orderBy: { sequence: "asc" }, take: 20 } },
+    });
+    if (!context) throw new AppError("INTERVIEW_NOT_FOUND", "The requested interview could not be found.", 404);
+    const questionRecord = response.questionId
+      ? await dependencies.prisma.interviewQuestion.findUnique({ where: { id: response.questionId } })
+      : null;
+    const question = questionRecord?.question ?? "Please tell us more about this project requirement.";
+    const requirements = await dependencies.prisma.requirement.findMany({
+      where: { projectId: context.projectId },
+      select: { id: true, description: true, classification: true, unresolvedDecisions: true },
+    });
+    const provider = dependencies.provider.interpretInterview;
+    const interpretation = provider
+      ? await provider({
+          projectId: context.projectId,
+          sessionId: input.sessionId,
+          question,
+          response: input.content,
+          responseSourceMessageId: response.sourceMessageId,
+          requirements,
+          previousTurns: context.turns.map((turn) => ({ role: turn.role, content: turn.content })),
+        })
+      : fallbackInterpretation();
+    const parsed = InterviewInterpretationSchema.safeParse(interpretation);
+    if (!parsed.success) throw new AIProviderError("INVALID_AI_OUTPUT", "The AI interview response was invalid.");
+    await applyInterpretation(dependencies.prisma, input, response.id, response.sourceMessageId, parsed.data);
+    return finalizeResponse(dependencies.prisma, { ...input, scope, requestHash }, parsed.data, response.id);
+  } catch (error) {
+    await markResponseFailed(dependencies.prisma, response.id, scope, input.idempotencyKey, error);
+    if (error instanceof AppError) throw error;
+    if (error instanceof AIProviderError)
+      throw new AppError(
+        error.code,
+        error.message,
+        error.code === "AI_TIMEOUT" || error.code === "AI_UNAVAILABLE" || error.code === "AI_QUOTA_EXCEEDED"
+          ? 503
+          : 502,
+      );
+    throw error;
+  }
+}
+
+export async function pauseInterview(
+  prisma: PrismaClient,
+  input: { sessionId: string; userId: string; expectedStateVersion: number; reason: string },
+) {
+  return updateInterviewState(prisma, {
+    ...input,
+    status: "PAUSED",
+    pausedReason: input.reason,
+    action: "INTERVIEW_PAUSED",
+  });
+}
+
+export async function resumeInterview(
+  prisma: PrismaClient,
+  input: { sessionId: string; userId: string; expectedStateVersion: number },
+) {
+  return updateInterviewState(prisma, { ...input, status: "ACTIVE", pausedReason: null, action: "INTERVIEW_RESUMED" });
+}
+
+export async function requestHumanReview(
+  prisma: PrismaClient,
+  input: { sessionId: string; userId: string; expectedStateVersion: number; reason: string },
+) {
+  return updateInterviewState(prisma, {
+    ...input,
+    status: "NEEDS_HUMAN_REVIEW",
+    pausedReason: input.reason,
+    action: "INTERVIEW_HUMAN_REVIEW_REQUESTED",
+  });
+}
+
+export async function skipInterviewQuestion(
+  prisma: PrismaClient,
+  input: { sessionId: string; userId: string; expectedStateVersion: number; reason: string },
+) {
+  await prisma.$transaction(async (transaction) => {
+    const session = await transaction.interviewSession.findUnique({ where: { id: input.sessionId } });
+    if (!session) throw new AppError("INTERVIEW_NOT_FOUND", "The requested interview could not be found.", 404);
+    ensureStateVersion(session.stateVersion, input.expectedStateVersion);
+    const question = await transaction.interviewQuestion.findFirst({
+      where: { sessionId: input.sessionId, status: "OPEN" },
+      orderBy: { sequence: "asc" },
+    });
+    if (!question) throw new AppError("INTERVIEW_QUESTION_NOT_FOUND", "There is no open interview question.", 409);
+    await transaction.interviewQuestion.update({
+      where: { id: question.id },
+      data: { status: "SKIPPED", skipReason: input.reason },
+    });
+    await transaction.interviewSession.update({
+      where: { id: input.sessionId },
+      data: { stateVersion: { increment: 1 } },
+    });
+    await transaction.auditEvent.create({
+      data: {
+        projectId: session.projectId,
+        actorId: input.userId,
+        action: "INTERVIEW_QUESTION_SKIPPED",
+        metadata: { sessionId: input.sessionId, questionId: question.id, reason: input.reason },
+      },
+    });
+    return session.projectId;
+  });
+  await ensureNextQuestion(prisma, input.sessionId);
+  return getInterviewView(prisma, input.sessionId);
+}
+
+async function claimResponse(
+  prisma: PrismaClient,
+  input: {
+    sessionId: string;
+    userId: string;
+    content: string;
+    expectedStateVersion: number;
+    idempotencyKey: string;
+    scope: string;
+    requestHash: string;
+  },
+) {
+  const existing = await prisma.idempotencyRecord.findUnique({
+    where: { scope_key: { scope: input.scope, key: input.idempotencyKey } },
+  });
+  if (existing) {
+    if (existing.requestHash !== input.requestHash)
+      throw new AppError(
+        "IDEMPOTENCY_KEY_CONFLICT",
+        "The idempotency key was already used for different response content.",
+        409,
+      );
+    const response = await prisma.interviewResponse.findUnique({
+      where: { sessionId_idempotencyKey: { sessionId: input.sessionId, idempotencyKey: input.idempotencyKey } },
+    });
+    if (existing.status === "completed" && existing.response) return { completed: true, response: existing.response };
+    if (response?.status === "FAILED") {
+      await prisma.interviewResponse.update({
+        where: { id: response.id },
+        data: { status: "PROCESSING", errorCode: null },
+      });
+      return { completed: false, response };
+    }
+    throw new AppError("INTERVIEW_RESPONSE_IN_PROGRESS", "This interview response is already being processed.", 409);
+  }
+  try {
+    return await prisma.$transaction(async (transaction) => {
+      const session = await transaction.interviewSession.findUnique({ where: { id: input.sessionId } });
+      if (!session) throw new AppError("INTERVIEW_NOT_FOUND", "The requested interview could not be found.", 404);
+      ensureStateVersion(session.stateVersion, input.expectedStateVersion);
+      if (session.status !== "ACTIVE")
+        throw new AppError("INTERVIEW_NOT_ACTIVE", "This interview is not accepting responses.", 409);
+      const question = await transaction.interviewQuestion.findFirst({
+        where: { sessionId: input.sessionId, status: "OPEN" },
+        orderBy: { sequence: "asc" },
+      });
+      const maxTurn = await transaction.interviewTurn.aggregate({
+        where: { sessionId: input.sessionId },
+        _max: { sequence: true },
+      });
+      const source = await transaction.sourceMessage.create({
+        data: { projectId: session.projectId, content: input.content, channel: "interview" },
+      });
+      const turn = await transaction.interviewTurn.create({
+        data: {
+          sessionId: input.sessionId,
+          sequence: (maxTurn._max.sequence ?? 0) + 1,
+          role: "CLIENT",
+          content: input.content,
+          sourceMessageId: source.id,
+        },
+      });
+      await transaction.idempotencyRecord.create({
+        data: { key: input.idempotencyKey, scope: input.scope, requestHash: input.requestHash, status: "pending" },
+      });
+      const response = await transaction.interviewResponse.create({
+        data: {
+          sessionId: input.sessionId,
+          ...(question ? { questionId: question.id } : {}),
+          turnId: turn.id,
+          sourceMessageId: source.id,
+          idempotencyKey: input.idempotencyKey,
+          requestHash: input.requestHash,
+          content: input.content,
+          status: "PROCESSING",
+        },
+      });
+      await transaction.interviewSession.update({
+        where: { id: input.sessionId },
+        data: { stateVersion: { increment: 1 } },
+      });
+      return { completed: false, response };
+    });
+  } catch (error) {
+    if (isUniqueConstraint(error))
+      throw new AppError("INTERVIEW_RESPONSE_IN_PROGRESS", "This interview response is already being processed.", 409);
+    throw error;
+  }
+}
+
+async function applyInterpretation(
+  prisma: PrismaClient,
+  input: { sessionId: string; userId: string },
+  responseId: string,
+  sourceMessageId: string,
+  interpretation: InterviewInterpretation,
+) {
+  for (const proposal of interpretation.requirementProposals) {
+    const current = await prisma.requirement.findFirst({
+      where: {
+        id: proposal.requirementId,
+        projectId: (await prisma.interviewSession.findUniqueOrThrow({ where: { id: input.sessionId } })).projectId,
+      },
+    });
+    if (!current) continue;
+    await reviseRequirement(prisma, {
+      projectId: current.projectId,
+      requirementId: current.id,
+      userId: input.userId,
+      revision: { ...proposal, expectedVersion: current.version },
+    });
+  }
+  const session = await prisma.interviewSession.findUniqueOrThrow({ where: { id: input.sessionId } });
+  if (interpretation.intent === "CONTRADICTORY")
+    await detectConflicts(prisma, { projectId: session.projectId, userId: input.userId });
+  await recomputeBlockers(prisma, { projectId: session.projectId, userId: input.userId });
+  void responseId;
+  void sourceMessageId;
+}
+
+async function finalizeResponse(
+  prisma: PrismaClient,
+  input: { sessionId: string; userId: string; idempotencyKey: string; scope: string; requestHash: string },
+  interpretation: InterviewInterpretation,
+  responseId: string,
+) {
+  const result = await prisma.$transaction(async (transaction) => {
+    const response = await transaction.interviewResponse.findUniqueOrThrow({ where: { id: responseId } });
+    const session = await transaction.interviewSession.findUniqueOrThrow({ where: { id: input.sessionId } });
+    if (response.questionId)
+      await transaction.interviewQuestion.update({
+        where: { id: response.questionId },
+        data: { status: "ANSWERED", answeredAt: new Date() },
+      });
+    const status: "ACTIVE" | "NEEDS_HUMAN_REVIEW" =
+      interpretation.requiresHumanReview || interpretation.intent === "CONTRADICTORY" ? "NEEDS_HUMAN_REVIEW" : "ACTIVE";
+    await transaction.interviewResponse.update({
+      where: { id: responseId },
+      data: {
+        status: "PROCESSED",
+        interpretation: interpretation as unknown as Prisma.InputJsonValue,
+        processedAt: new Date(),
+      },
+    });
+    await transaction.interviewSession.update({
+      where: { id: input.sessionId },
+      data: {
+        status,
+        pausedReason: status === "NEEDS_HUMAN_REVIEW" ? "Human review is required for this response." : null,
+        summary: { lastInterpretation: interpretation } as Prisma.InputJsonValue,
+      },
+    });
+    await transaction.idempotencyRecord.update({
+      where: { scope_key: { scope: input.scope, key: input.idempotencyKey } },
+      data: { status: "completed", response: { responseId, status: "PROCESSED" } },
+    });
+    await transaction.auditEvent.create({
+      data: {
+        projectId: session.projectId,
+        actorId: input.userId,
+        action: "INTERVIEW_RESPONSE_PROCESSED",
+        metadata: { sessionId: input.sessionId, responseId, intent: interpretation.intent },
+      },
+    });
+    return { projectId: session.projectId };
+  });
+  if (
+    interpretation.nextQuestion &&
+    result.projectId &&
+    interpretation.intent !== "CONTRADICTORY" &&
+    !interpretation.requiresHumanReview
+  )
+    await createQuestionIfRelevant(
+      prisma,
+      input.sessionId,
+      interpretation.nextQuestion.question,
+      interpretation.nextQuestion.priority,
+      interpretation.nextQuestion.requirementIds[0],
+    );
+  else if (interpretation.intent !== "CONTRADICTORY" && !interpretation.requiresHumanReview)
+    await ensureNextQuestion(prisma, input.sessionId);
+  const session = await getInterviewView(prisma, input.sessionId);
+  const requirements = await prisma.requirement.findMany({
+    where: { projectId: result.projectId },
+    orderBy: { createdAt: "asc" },
+    include: { evidence: true },
+  });
+  return { session, response: { id: responseId, status: "PROCESSED", interpretation }, requirements };
+}
+
+export async function ensureNextQuestion(prisma: PrismaClient, sessionId: string) {
+  const session = await prisma.interviewSession.findUnique({ where: { id: sessionId } });
+  if (!session || session.status !== "ACTIVE") return;
+  const open = await prisma.interviewQuestion.findFirst({ where: { sessionId, status: "OPEN" } });
+  if (open) return;
+  const candidate = await chooseQuestion(prisma, session.projectId, sessionId);
+  if (candidate)
+    await createQuestionIfRelevant(
+      prisma,
+      sessionId,
+      candidate.question,
+      candidate.priority,
+      candidate.requirementId,
+      candidate.clarificationId,
+    );
+}
+
+async function chooseQuestion(prisma: PrismaClient, projectId: string, sessionId: string) {
+  const [clarifications, requirements, questions] = await Promise.all([
+    prisma.clarification.findMany({ where: { projectId, status: "OPEN" }, orderBy: { createdAt: "asc" } }),
+    prisma.requirement.findMany({ where: { projectId }, orderBy: { createdAt: "asc" } }),
+    prisma.interviewQuestion.findMany({
+      where: { sessionId },
+      select: { clarificationId: true, requirementId: true, question: true },
+    }),
+  ]);
+  const usedClarifications = new Set(questions.map((question) => question.clarificationId).filter(Boolean));
+  const clarification = clarifications
+    .filter((item) => !usedClarifications.has(item.id))
+    .sort((a, b) => priorityRank[a.priority] - priorityRank[b.priority])[0];
+  if (clarification)
+    return { question: clarification.question, priority: clarification.priority, clarificationId: clarification.id };
+  const usedRequirements = new Set(questions.map((question) => question.requirementId).filter(Boolean));
+  const unresolved = requirements.find(
+    (item) =>
+      !usedRequirements.has(item.id) &&
+      (item.classification !== "CONFIRMED" ||
+        item.validationStatus !== "VALID" ||
+        (Array.isArray(item.unresolvedDecisions) && item.unresolvedDecisions.length > 0)),
+  );
+  if (!unresolved) return undefined;
+  const decision = Array.isArray(unresolved.unresolvedDecisions) ? unresolved.unresolvedDecisions[0] : undefined;
+  return {
+    question: typeof decision === "string" ? decision : `Please clarify the requirement: ${unresolved.description}`,
+    priority: "HIGH" as const,
+    requirementId: unresolved.id,
+  };
+}
+
+async function createQuestionIfRelevant(
+  prisma: PrismaClient,
+  sessionId: string,
+  question: string,
+  priority: "HIGH" | "MEDIUM" | "LOW",
+  requirementId?: string,
+  clarificationId?: string,
+) {
+  const existingOpen = await prisma.interviewQuestion.findFirst({ where: { sessionId, status: "OPEN" } });
+  if (existingOpen) return existingOpen;
+  const duplicate = await prisma.interviewQuestion.findFirst({
+    where: { sessionId, question, status: { not: "SKIPPED" } },
+  });
+  if (duplicate) return duplicate;
+  return prisma.$transaction(async (transaction) => {
+    const maxQuestion = await transaction.interviewQuestion.aggregate({
+      where: { sessionId },
+      _max: { sequence: true },
+    });
+    const maxTurn = await transaction.interviewTurn.aggregate({ where: { sessionId }, _max: { sequence: true } });
+    const created = await transaction.interviewQuestion.create({
+      data: {
+        sessionId,
+        sequence: (maxQuestion._max.sequence ?? 0) + 1,
+        question,
+        priority,
+        ...(requirementId ? { requirementId } : {}),
+        ...(clarificationId ? { clarificationId } : {}),
+      },
+    });
+    await transaction.interviewTurn.create({
+      data: { sessionId, sequence: (maxTurn._max.sequence ?? 0) + 1, role: "ASSISTANT", content: question },
+    });
+    return created;
+  });
+}
+
+async function updateInterviewState(
+  prisma: PrismaClient,
+  input: {
+    sessionId: string;
+    userId: string;
+    expectedStateVersion: number;
+    status: "ACTIVE" | "PAUSED" | "NEEDS_HUMAN_REVIEW";
+    pausedReason: string | null;
+    action: string;
+  },
+) {
+  await prisma.$transaction(async (transaction) => {
+    const session = await transaction.interviewSession.findUnique({ where: { id: input.sessionId } });
+    if (!session) throw new AppError("INTERVIEW_NOT_FOUND", "The requested interview could not be found.", 404);
+    ensureStateVersion(session.stateVersion, input.expectedStateVersion);
+    await transaction.interviewSession.update({
+      where: { id: input.sessionId },
+      data: { status: input.status, pausedReason: input.pausedReason, stateVersion: { increment: 1 } },
+    });
+    await transaction.auditEvent.create({
+      data: {
+        projectId: session.projectId,
+        actorId: input.userId,
+        action: input.action,
+        metadata: { sessionId: input.sessionId },
+      },
+    });
+  });
+  return getInterviewView(prisma, input.sessionId);
+}
+
+async function markResponseFailed(
+  prisma: PrismaClient,
+  responseId: string,
+  scope: string,
+  key: string,
+  error: unknown,
+) {
+  const code =
+    error instanceof AIProviderError
+      ? error.code
+      : error instanceof AppError
+        ? error.code
+        : "INTERVIEW_PROCESSING_FAILED";
+  await prisma
+    .$transaction([
+      prisma.interviewResponse.update({ where: { id: responseId }, data: { status: "FAILED", errorCode: code } }),
+      prisma.idempotencyRecord.update({
+        where: { scope_key: { scope, key } },
+        data: { status: "failed", response: { responseId, status: "FAILED", errorCode: code } },
+      }),
+    ])
+    .catch(() => undefined);
+}
+
+function ensureStateVersion(actual: number, expected: number) {
+  if (actual !== expected)
+    throw new AppError("INTERVIEW_STATE_CONFLICT", "The interview changed before this action was saved.", 409);
+}
+
+function fallbackInterpretation(): InterviewInterpretation {
+  return {
+    intent: "UNCLEAR",
+    summary: "The response needs clarification.",
+    requirementProposals: [],
+    nextQuestion: null,
+    requiresHumanReview: false,
+  };
+}
+
+function isUniqueConstraint(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "code" in error && error.code === "P2002";
+}

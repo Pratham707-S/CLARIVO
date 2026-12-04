@@ -118,6 +118,85 @@ export const DependencyEdgeSchema = z.object({
   status: z.enum(["PROPOSED", "VALIDATED", "REJECTED"]),
   source: z.enum(["AI", "HUMAN"]),
 });
+
+export const InterviewStatusSchema = z.enum(["ACTIVE", "PAUSED", "NEEDS_HUMAN_REVIEW", "COMPLETED"]);
+export const InterviewQuestionStatusSchema = z.enum(["OPEN", "ANSWERED", "SKIPPED", "SUPERSEDED"]);
+export const InterviewPrioritySchema = z.enum(["HIGH", "MEDIUM", "LOW"]);
+export const CreateInterviewSessionSchema = z.object({
+  clientUserId: z.string().min(1).optional(),
+});
+export const SubmitInterviewResponseSchema = z.object({
+  content: z.string().trim().min(1).max(100_000),
+  expectedStateVersion: z.number().int().positive(),
+});
+export const SkipInterviewQuestionSchema = z.object({
+  reason: z.string().trim().min(1).max(500),
+  expectedStateVersion: z.number().int().positive(),
+});
+export const PauseInterviewSchema = z.object({
+  reason: z.string().trim().min(1).max(500),
+  expectedStateVersion: z.number().int().positive(),
+});
+export const InterviewRequirementProposalSchema = z.object({
+  requirementId: z.string().min(1),
+  description: z.string().min(1).max(2000),
+  classification: RequirementClassificationSchema,
+  evidence: z.array(EvidenceCandidateSchema).default([]),
+  unresolvedDecisions: z.array(z.string().max(500)).default([]),
+  changeReason: z.string().min(1).max(1000),
+});
+export const InterviewInterpretationSchema = z.object({
+  intent: z.enum(["ANSWER", "UNCLEAR", "UNRELATED", "CONTRADICTORY"]),
+  summary: z.string().max(2000),
+  requirementProposals: z.array(InterviewRequirementProposalSchema).max(20),
+  nextQuestion: z
+    .object({
+      question: z.string().min(1).max(1000),
+      priority: InterviewPrioritySchema,
+      requirementIds: z.array(z.string()).max(20),
+    })
+    .nullable(),
+  requiresHumanReview: z.boolean(),
+});
+export type InterviewInterpretation = z.infer<typeof InterviewInterpretationSchema>;
+export type InterviewRequirementProposal = z.infer<typeof InterviewRequirementProposalSchema>;
+
+export const InterviewQuestionViewSchema = z.object({
+  id: z.string(),
+  sessionId: z.string(),
+  requirementId: z.string().nullable(),
+  clarificationId: z.string().nullable(),
+  sequence: z.number().int().positive(),
+  question: z.string(),
+  priority: InterviewPrioritySchema,
+  status: InterviewQuestionStatusSchema,
+  skipReason: z.string().nullable(),
+});
+export const InterviewTurnViewSchema = z.object({
+  id: z.string(),
+  sequence: z.number().int().positive(),
+  role: z.enum(["CLIENT", "ASSISTANT", "SYSTEM"]),
+  content: z.string(),
+  sourceMessageId: z.string().nullable(),
+});
+export const InterviewSessionViewSchema = z.object({
+  id: z.string(),
+  projectId: z.string(),
+  clientUserId: z.string().nullable(),
+  status: InterviewStatusSchema,
+  stateVersion: z.number().int().positive(),
+  pausedReason: z.string().nullable(),
+  currentQuestion: InterviewQuestionViewSchema.nullable(),
+  remainingCriticalBlockers: z.number().int().nonnegative(),
+});
+export const InterviewSummarySchema = z.object({
+  sessionId: z.string(),
+  status: InterviewStatusSchema,
+  turns: z.array(InterviewTurnViewSchema),
+  questions: z.array(InterviewQuestionViewSchema),
+  remainingCriticalBlockers: z.number().int().nonnegative(),
+  summary: z.unknown().nullable(),
+});
 export const ConflictIndicatorSchema = z.object({
   id: z.string(),
   projectId: z.string(),

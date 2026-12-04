@@ -90,6 +90,33 @@ enum BlockerStatus {
   RESOLVED
 }
 
+enum InterviewStatus {
+  ACTIVE
+  PAUSED
+  NEEDS_HUMAN_REVIEW
+  COMPLETED
+}
+
+enum InterviewTurnRole {
+  CLIENT
+  ASSISTANT
+  SYSTEM
+}
+
+enum InterviewQuestionStatus {
+  OPEN
+  ANSWERED
+  SKIPPED
+  SUPERSEDED
+}
+
+enum InterviewResponseStatus {
+  PENDING
+  PROCESSING
+  PROCESSED
+  FAILED
+}
+
 model User {
   id          String          @id @default(cuid())
   email       String          @unique
@@ -97,6 +124,7 @@ model User {
   createdAt   DateTime        @default(now())
   memberships ProjectMember[]
   sessions  Session[]
+  interviewClients InterviewSession[] @relation("InterviewClient")
 }
 
 model Session {
@@ -124,6 +152,7 @@ model Project {
   conflicts RequirementConflict[]
   dependencies RequirementDependency[]
   blockers ProjectBlocker[]
+  interviewSessions InterviewSession[]
 }
 
 model ProjectMember {
@@ -145,6 +174,8 @@ model SourceMessage {
   evidence  RequirementEvidence[]
   conflictsAsFirst RequirementConflict[] @relation("ConflictFirst")
   conflictsAsSecond RequirementConflict[] @relation("ConflictSecond")
+  interviewTurns InterviewTurn[]
+  interviewResponse InterviewResponse?
   @@index([projectId, createdAt])
 }
 
@@ -213,6 +244,7 @@ model Requirement {
   outgoingDependencies  RequirementDependency[]  @relation("DependencyFrom")
   incomingDependencies  RequirementDependency[]  @relation("DependencyTo")
   clarifications        Clarification[]
+  interviewQuestions    InterviewQuestion[]
   @@index([projectId, createdAt])
   @@index([analysisRunId])
 }
@@ -247,6 +279,7 @@ model Clarification {
   project        Project             @relation(fields: [projectId], references: [id], onDelete: Cascade)
   analysisRun    AnalysisRun         @relation(fields: [analysisRunId], references: [id], onDelete: Cascade)
   requirement    Requirement?       @relation(fields: [requirementId], references: [id], onDelete: SetNull)
+  interviewQuestions InterviewQuestion[]
   @@index([projectId, status, priority])
 }
 
@@ -328,4 +361,80 @@ model ProjectBlocker {
   resolvedAt     DateTime?
   project        Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
   @@index([projectId, status])
+}
+
+model InterviewSession {
+  id              String          @id @default(cuid())
+  projectId       String
+  clientUserId    String?
+  status          InterviewStatus @default(ACTIVE)
+  stateVersion    Int             @default(1)
+  pausedReason    String?
+  summary         Json?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  project         Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  client          User?           @relation("InterviewClient", fields: [clientUserId], references: [id], onDelete: SetNull)
+  turns           InterviewTurn[]
+  questions       InterviewQuestion[]
+  responses       InterviewResponse[]
+  @@index([projectId, status])
+  @@index([clientUserId, status])
+}
+
+model InterviewTurn {
+  id          String            @id @default(cuid())
+  sessionId   String
+  sequence    Int
+  role        InterviewTurnRole
+  content     String
+  sourceMessageId String?
+  createdAt   DateTime          @default(now())
+  session     InterviewSession  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  sourceMessage SourceMessage?  @relation(fields: [sourceMessageId], references: [id], onDelete: SetNull)
+  responses   InterviewResponse[]
+  @@unique([sessionId, sequence])
+  @@index([sessionId, createdAt])
+}
+
+model InterviewQuestion {
+  id             String                   @id @default(cuid())
+  sessionId      String
+  requirementId  String?
+  clarificationId String?
+  sequence       Int
+  question       String
+  priority       ClarificationPriority
+  status         InterviewQuestionStatus  @default(OPEN)
+  skipReason     String?
+  createdAt      DateTime                 @default(now())
+  answeredAt     DateTime?
+  session        InterviewSession         @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  requirement    Requirement?             @relation(fields: [requirementId], references: [id], onDelete: SetNull)
+  clarification  Clarification?          @relation(fields: [clarificationId], references: [id], onDelete: SetNull)
+  responses      InterviewResponse[]
+  @@unique([sessionId, sequence])
+  @@index([sessionId, status, priority])
+}
+
+model InterviewResponse {
+  id              String                  @id @default(cuid())
+  sessionId       String
+  questionId      String?
+  turnId          String
+  sourceMessageId String                  @unique
+  idempotencyKey  String
+  requestHash     String
+  content         String
+  status          InterviewResponseStatus @default(PENDING)
+  interpretation  Json?
+  errorCode       String?
+  createdAt       DateTime                @default(now())
+  processedAt     DateTime?
+  session         InterviewSession        @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  question        InterviewQuestion?     @relation(fields: [questionId], references: [id], onDelete: SetNull)
+  turn            InterviewTurn          @relation(fields: [turnId], references: [id], onDelete: Cascade)
+  sourceMessage   SourceMessage           @relation(fields: [sourceMessageId], references: [id], onDelete: Restrict)
+  @@unique([sessionId, idempotencyKey])
+  @@index([sessionId, status, createdAt])
 }

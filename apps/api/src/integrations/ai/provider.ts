@@ -1,4 +1,4 @@
-import type { AnalysisOutput } from "@clarivo/contracts";
+import type { AnalysisOutput, InterviewInterpretation } from "@clarivo/contracts";
 
 export type AnalysisSourceMessage = { id: string; content: string; channel: string; createdAt: Date };
 
@@ -7,8 +7,24 @@ export type AIAnalysisInput = {
   messages: AnalysisSourceMessage[];
 };
 
+export type AIInterviewInput = {
+  projectId: string;
+  sessionId: string;
+  question: string;
+  response: string;
+  responseSourceMessageId: string;
+  requirements: Array<{
+    id: string;
+    description: string;
+    classification: string;
+    unresolvedDecisions: unknown;
+  }>;
+  previousTurns: Array<{ role: string; content: string }>;
+};
+
 export interface AIProvider {
   analyze(input: AIAnalysisInput): Promise<AnalysisOutput>;
+  interpretInterview?(input: AIInterviewInput): Promise<InterviewInterpretation>;
 }
 
 export class AIProviderError extends Error {

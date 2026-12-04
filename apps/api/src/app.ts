@@ -10,6 +10,7 @@ import type { AIProvider } from "./integrations/ai/provider.js";
 import { GeminiProvider } from "./integrations/ai/gemini.js";
 import { loadEnv } from "./config/env.js";
 import { egrrRouter } from "./http/routes/egrr.js";
+import { interviewRouter } from "./http/routes/interview.js";
 
 export function createApp(
   options: { prisma?: ReturnType<typeof createPrismaClient>; aiProvider?: AIProvider } = {},
@@ -27,6 +28,7 @@ export function createApp(
   app.use(projectsRouter({ prisma }));
   app.use(analysisRouter({ prisma, provider, model: env.GEMINI_MODEL }));
   app.use(egrrRouter({ prisma }));
+  app.use(interviewRouter({ prisma, provider, model: env.GEMINI_MODEL }));
   app.use((_request, response) =>
     response.status(404).json({
       error: { code: "NOT_FOUND", message: "Route not found.", requestId: response.getHeader("x-request-id") },

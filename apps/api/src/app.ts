@@ -5,9 +5,17 @@ import { healthRouter } from "./http/routes/health.js";
 import { authRouter } from "./http/routes/auth.js";
 import { projectsRouter } from "./http/routes/projects.js";
 import { createPrismaClient } from "./infrastructure/prisma.js";
+import { analysisRouter } from "./http/routes/analysis.js";
+import type { AIProvider } from "./integrations/ai/provider.js";
+import { GeminiProvider } from "./integrations/ai/gemini.js";
+import { loadEnv } from "./config/env.js";
 
-export function createApp(options: { prisma?: ReturnType<typeof createPrismaClient> } = {}): Express {
+export function createApp(
+  options: { prisma?: ReturnType<typeof createPrismaClient>; aiProvider?: AIProvider } = {},
+): Express {
   const prisma = options.prisma ?? createPrismaClient();
+  const env = loadEnv();
+  const provider = options.aiProvider ?? new GeminiProvider(env);
   const app = express();
   app.locals.prisma = prisma;
   app.disable("x-powered-by");
@@ -16,6 +24,7 @@ export function createApp(options: { prisma?: ReturnType<typeof createPrismaClie
   app.use(healthRouter({ prisma }));
   app.use(authRouter({ prisma, secureCookies: process.env.NODE_ENV === "production" }));
   app.use(projectsRouter({ prisma }));
+  app.use(analysisRouter({ prisma, provider, model: env.GEMINI_MODEL }));
   app.use((_request, response) =>
     response.status(404).json({
       error: { code: "NOT_FOUND", message: "Route not found.", requestId: response.getHeader("x-request-id") },

@@ -1,0 +1,147 @@
+import { Router } from "express";
+import type { PrismaClient, Prisma } from "@prisma/client";
+import { z } from "zod";
+import { runProjectAnalysis } from "../../application/analysis.js";
+import { projectMembership, requireRole } from "../../application/projects.js";
+import { type AIProvider } from "../../integrations/ai/provider.js";
+import { requireAuth, requireCsrf } from "../auth.js";
+import { AppError } from "../errors.js";
+import { parseBody } from "../validation.js";
+
+const briefUpdateSchema = z.object({ content: z.record(z.unknown()), version: z.number().int().positive() });
+
+export function analysisRouter(dependencies: { prisma: PrismaClient; provider: AIProvider; model: string }): Router {
+  const router = Router();
+  router.use("/api/v1/projects", requireAuth());
+
+  router.post("/api/v1/projects/:projectId/analysis", requireCsrf, async (request, response, next) => {
+    try {
+      const projectId = readParam(request.params.projectId);
+      const membership = await projectMembership(dependencies.prisma, projectId, request.user!.id);
+      requireRole(membership.role, ["OWNER", "COLLABORATOR"]);
+      const key = request.header("idempotency-key");
+      if (!key) throw new AppError("IDEMPOTENCY_KEY_REQUIRED", "An Idempotency-Key header is required.", 400);
+      const result = await runProjectAnalysis(dependencies, { projectId, idempotencyKey: key });
+      response.status(201).json(result);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get("/api/v1/projects/:projectId/analysis/:analysisId", async (request, response, next) => {
+    try {
+      const projectId = readParam(request.params.projectId);
+      await projectMembership(dependencies.prisma, projectId, request.user!.id);
+      const analysis = await dependencies.prisma.analysisRun.findFirst({
+        where: { id: readParam(request.params.analysisId), projectId },
+        include: { requirements: { include: { evidence: true } }, clarifications: true, briefDrafts: true },
+      });
+      if (!analysis) throw new AppError("ANALYSIS_NOT_FOUND", "The requested analysis could not be found.", 404);
+      response.json({ analysis });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get("/api/v1/projects/:projectId/requirements", async (request, response, next) => {
+    try {
+      const projectId = readParam(request.params.projectId);
+      await projectMembership(dependencies.prisma, projectId, request.user!.id);
+      const requirements = await dependencies.prisma.requirement.findMany({
+        where: { projectId },
+        orderBy: { createdAt: "asc" },
+        include: { evidence: true },
+      });
+      response.json({ requirements: requirements.map(toRequirementView) });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get("/api/v1/projects/:projectId/requirements/:requirementId/evidence", async (request, response, next) => {
+    try {
+      const projectId = readParam(request.params.projectId);
+      await projectMembership(dependencies.prisma, projectId, request.user!.id);
+      const requirement = await dependencies.prisma.requirement.findFirst({
+        where: { id: readParam(request.params.requirementId), projectId },
+        include: { evidence: true },
+      });
+      if (!requirement)
+        throw new AppError("REQUIREMENT_NOT_FOUND", "The requested requirement could not be found.", 404);
+      response.json({ requirementId: requirement.id, evidence: requirement.evidence });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get("/api/v1/projects/:projectId/clarifications", async (request, response, next) => {
+    try {
+      const projectId = readParam(request.params.projectId);
+      await projectMembership(dependencies.prisma, projectId, request.user!.id);
+      const clarifications = await dependencies.prisma.clarification.findMany({
+        where: { projectId },
+        orderBy: [{ priority: "asc" }, { createdAt: "asc" }],
+      });
+      response.json({ clarifications });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get("/api/v1/projects/:projectId/brief", async (request, response, next) => {
+    try {
+      const projectId = readParam(request.params.projectId);
+      await projectMembership(dependencies.prisma, projectId, request.user!.id);
+      const brief = await dependencies.prisma.briefDraft.findUnique({ where: { projectId } });
+      if (!brief) throw new AppError("BRIEF_NOT_FOUND", "A project brief has not been generated yet.", 404);
+      response.json({ brief });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.put("/api/v1/projects/:projectId/brief", requireCsrf, async (request, response, next) => {
+    try {
+      const projectId = readParam(request.params.projectId);
+      const membership = await projectMembership(dependencies.prisma, projectId, request.user!.id);
+      requireRole(membership.role, ["OWNER", "COLLABORATOR"]);
+      const body = parseBody(briefUpdateSchema, request.body);
+      const updated = await dependencies.prisma.briefDraft.updateMany({
+        where: { projectId, version: body.version },
+        data: { content: body.content as Prisma.InputJsonValue, manuallyEdited: true, version: { increment: 1 } },
+      });
+      if (updated.count !== 1)
+        throw new AppError("BRIEF_VERSION_CONFLICT", "The brief changed before your edit was saved.", 409);
+      const brief = await dependencies.prisma.briefDraft.findUniqueOrThrow({ where: { projectId } });
+      response.json({ brief });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  return router;
+}
+
+type RequirementWithEvidence = Prisma.RequirementGetPayload<{ include: { evidence: true } }>;
+
+function toRequirementView(requirement: RequirementWithEvidence) {
+  return {
+    id: requirement.id,
+    projectId: requirement.projectId,
+    description: requirement.description,
+    category: requirement.category,
+    classification: requirement.classification,
+    approvalStatus: requirement.approvalStatus,
+    validationStatus: requirement.validationStatus,
+    clarificationStatus: requirement.clarificationStatus,
+    evidence: requirement.evidence,
+    dependencyCandidates: requirement.dependencyCandidates ?? [],
+    contradictionCandidates: requirement.contradictionCandidates ?? [],
+  };
+}
+
+function readParam(value: string | string[] | undefined): string {
+  if (!value || Array.isArray(value))
+    throw new AppError("INVALID_PARAMETER", "The requested identifier is invalid.", 400);
+  return value;
+}

@@ -13,6 +13,55 @@ enum ProjectRole {
   CLIENT
 }
 
+enum AnalysisStatus {
+  PENDING
+  RUNNING
+  SUCCEEDED
+  FAILED
+}
+
+enum RequirementCategory {
+  FUNCTIONAL
+  NON_FUNCTIONAL
+  DELIVERABLE
+}
+
+enum RequirementClassification {
+  CONFIRMED
+  UNCLEAR
+  MISSING
+  SUGGESTED
+}
+
+enum RequirementApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum RequirementValidationStatus {
+  UNVALIDATED
+  VALID
+  INVALID
+}
+
+enum ClarificationStatus {
+  OPEN
+  RESOLVED
+  DISMISSED
+}
+
+enum ClarificationPriority {
+  HIGH
+  MEDIUM
+  LOW
+}
+
+enum EvidenceValidationStatus {
+  VALID
+  INVALID
+}
+
 model User {
   id          String          @id @default(cuid())
   email       String          @unique
@@ -40,6 +89,10 @@ model Project {
   members   ProjectMember[]
   messages  SourceMessage[]
   audits    AuditEvent[]
+  analysisRuns AnalysisRun[]
+  requirements Requirement[]
+  clarifications Clarification[]
+  briefDraft BriefDraft?
 }
 
 model ProjectMember {
@@ -58,6 +111,7 @@ model SourceMessage {
   channel   String   @default("website")
   createdAt DateTime @default(now())
   project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  evidence  RequirementEvidence[]
   @@index([projectId, createdAt])
 }
 
@@ -75,9 +129,94 @@ model AuditEvent {
 model IdempotencyRecord {
   key       String   @id
   scope     String
+  requestHash String?
   status    String
   response  Json?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   @@unique([scope, key])
+}
+
+model AnalysisRun {
+  id              String        @id @default(cuid())
+  projectId       String
+  status          AnalysisStatus @default(PENDING)
+  model           String
+  requestHash     String
+  idempotencyKey  String
+  activeProjectId String?       @unique
+  errorCode       String?
+  createdAt       DateTime      @default(now())
+  startedAt       DateTime?
+  completedAt     DateTime?
+  project         Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  requirements    Requirement[]
+  clarifications  Clarification[]
+  briefDrafts     BriefDraft[]
+  @@index([projectId, createdAt])
+  @@unique([projectId, idempotencyKey])
+}
+
+model Requirement {
+  id                    String                     @id @default(cuid())
+  projectId             String
+  analysisRunId         String
+  description           String
+  category              RequirementCategory
+  classification        RequirementClassification
+  approvalStatus        RequirementApprovalStatus  @default(PENDING)
+  validationStatus      RequirementValidationStatus @default(UNVALIDATED)
+  clarificationStatus   ClarificationStatus       @default(OPEN)
+  unresolvedDecisions   Json?
+  dependencyCandidates  Json?
+  contradictionCandidates Json?
+  createdAt             DateTime                   @default(now())
+  project               Project                    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  analysisRun           AnalysisRun                @relation(fields: [analysisRunId], references: [id], onDelete: Cascade)
+  evidence              RequirementEvidence[]
+  @@index([projectId, createdAt])
+  @@index([analysisRunId])
+}
+
+model RequirementEvidence {
+  id                 String                   @id @default(cuid())
+  requirementId      String
+  sourceMessageId    String
+  quotation          String
+  startOffset        Int
+  endOffset          Int
+  sourceContentHash   String
+  validationStatus   EvidenceValidationStatus
+  semanticSupport    Boolean
+  validationReason   String?
+  requirement        Requirement              @relation(fields: [requirementId], references: [id], onDelete: Cascade)
+  sourceMessage      SourceMessage             @relation(fields: [sourceMessageId], references: [id], onDelete: Restrict)
+  @@index([requirementId])
+  @@index([sourceMessageId])
+}
+
+model Clarification {
+  id             String              @id @default(cuid())
+  projectId      String
+  analysisRunId  String
+  question       String
+  priority       ClarificationPriority
+  status         ClarificationStatus @default(OPEN)
+  createdAt      DateTime            @default(now())
+  project        Project             @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  analysisRun    AnalysisRun         @relation(fields: [analysisRunId], references: [id], onDelete: Cascade)
+  @@index([projectId, status, priority])
+}
+
+model BriefDraft {
+  id             String      @id @default(cuid())
+  projectId      String      @unique
+  analysisRunId  String?
+  content        Json
+  version        Int         @default(1)
+  manuallyEdited Boolean     @default(false)
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+  project        Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  analysisRun    AnalysisRun? @relation(fields: [analysisRunId], references: [id], onDelete: SetNull)
 }

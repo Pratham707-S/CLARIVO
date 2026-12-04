@@ -8,6 +8,7 @@
     "dev": "tsx src/server.ts",
     "start": "node dist/server.js",
     "test": "vitest run",
+    "test:integration": "vitest run tests/integration.test.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "prisma:validate": "prisma validate",
     "prisma:generate": "prisma generate",
@@ -17,6 +18,8 @@
     "@clarivo/contracts": "workspace:*",
     "@clarivo/domain": "workspace:*",
     "@prisma/client": "^6.1.0",
+    "argon2": "^0.41.1",
+    "cookie": "^1.0.2",
     "dotenv": "^16.4.7",
     "express": "^5.0.1",
     "zod": "^3.24.1"

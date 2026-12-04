@@ -1,0 +1,52 @@
+import { randomBytes } from "node:crypto";
+import { Router } from "express";
+import { CredentialsSchema } from "@clarivo/contracts";
+import { loginUser, registerUser, revokeSession } from "../../application/auth.js";
+import { readCookie, sessionCookieName, clearAuthCookies, setAuthCookies } from "../cookies.js";
+import { requireAuth, requireCsrf } from "../auth.js";
+import { AppError } from "../errors.js";
+import { parseBody } from "../validation.js";
+import type { PrismaClient } from "@prisma/client";
+
+export function authRouter(dependencies: { prisma: PrismaClient; secureCookies: boolean }): Router {
+  const router = Router();
+
+  router.post("/api/v1/auth/register", async (request, response, next) => {
+    try {
+      const body = parseBody(CredentialsSchema, request.body);
+      const user = await registerUser(dependencies.prisma, body.email, body.password);
+      setAuthCookies(response, user.token, randomBytes(32).toString("base64url"), dependencies.secureCookies);
+      response.status(201).json({ user: { id: user.id, email: user.email } });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post("/api/v1/auth/login", async (request, response, next) => {
+    try {
+      const body = parseBody(CredentialsSchema, request.body);
+      const user = await loginUser(dependencies.prisma, body.email, body.password);
+      setAuthCookies(response, user.token, randomBytes(32).toString("base64url"), dependencies.secureCookies);
+      response.json({ user: { id: user.id, email: user.email } });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post("/api/v1/auth/logout", requireAuth(), requireCsrf, async (request, response, next) => {
+    try {
+      await revokeSession(dependencies.prisma, readCookie(request.header("cookie"), sessionCookieName));
+      clearAuthCookies(response, dependencies.secureCookies);
+      response.status(204).send();
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get("/api/v1/auth/me", requireAuth(), (request, response) => {
+    if (!request.user) throw new AppError("UNAUTHENTICATED", "Authentication is required.", 401);
+    response.json({ user: request.user });
+  });
+
+  return router;
+}

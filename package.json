@@ -9,8 +9,8 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "lint": "eslint .",
-    "test": "pnpm --filter @clarivo/api test",
-    "typecheck": "pnpm -r typecheck"
+    "test": "pnpm --filter @clarivo/contracts build && pnpm --filter @clarivo/api test",
+    "typecheck": "pnpm --filter @clarivo/contracts build && pnpm -r typecheck"
   },
   "devDependencies": {
     "@eslint/js": "^9.17.0",

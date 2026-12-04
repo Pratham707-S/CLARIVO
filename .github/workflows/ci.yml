@@ -7,6 +7,22 @@ on:
 jobs:
   quality:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: clarivo
+          POSTGRES_PASSWORD: clarivo
+          POSTGRES_DB: clarivo
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U clarivo -d clarivo"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://clarivo:clarivo@localhost:5432/clarivo
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -20,5 +36,6 @@ jobs:
       - run: pnpm format:check
       - run: pnpm lint
       - run: pnpm typecheck
+      - run: pnpm --filter @clarivo/api db:migrate
       - run: pnpm test
       - run: pnpm build

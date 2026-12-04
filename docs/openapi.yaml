@@ -1,0 +1,22 @@
+openapi: 3.0.3
+info:
+  title: CLARIVO API
+  version: 0.1.0
+paths:
+  /health/live:
+    get:
+      summary: Process liveness
+      responses:
+        "200":
+          description: Process is running
+  /health/ready:
+    get:
+      summary: Dependency readiness
+      responses:
+        "200": { description: Dependencies ready }
+        "503": { description: Dependency unavailable }
+  /api/v1/version:
+    get:
+      summary: API version
+      responses:
+        "200": { description: Current API version }

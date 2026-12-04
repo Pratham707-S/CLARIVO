@@ -1,0 +1,19 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: clarivo
+      POSTGRES_PASSWORD: clarivo
+      POSTGRES_DB: clarivo
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U clarivo -d clarivo"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    volumes:
+      - clarivo-postgres:/var/lib/postgresql/data
+
+volumes:
+  clarivo-postgres:

@@ -65,6 +65,64 @@ describe("Telegram interview integration", () => {
     expect(processed).toEqual([9901]);
     expect(client.calls).toBe(1);
   });
+
+  it("keeps an authorized Telegram connection after a fresh Prisma client", async () => {
+    const owner = await prisma.user.create({
+      data: { email: `telegram-persistence-owner-${Date.now()}@example.com`, passwordHash: "test" },
+    });
+    const client = await prisma.user.create({
+      data: { email: `telegram-persistence-client-${Date.now()}@example.com`, passwordHash: "test" },
+    });
+    const project = await prisma.project.create({
+      data: {
+        name: "Telegram persistence project",
+        members: {
+          create: [
+            { userId: owner.id, role: "OWNER" },
+            { userId: client.id, role: "CLIENT" },
+          ],
+        },
+      },
+    });
+    const link = await createTelegramLinkToken(prisma, {
+      projectId: project.id,
+      actorId: owner.id,
+      clientUserId: client.id,
+    });
+    await processTelegramUpdate(
+      prisma,
+      new FakeTelegramBot(),
+      new MockAIProvider({
+        projectObjective: "Persistence test",
+        requirements: [],
+        clarificationQuestions: [],
+        clientResponsibilities: [],
+        scopeAmbiguities: [],
+        briefDraft: {
+          objective: "Persistence test",
+          scope: [],
+          deliverables: [],
+          nonFunctionalRequirements: [],
+          clientResponsibilities: [],
+          unresolvedDecisions: [],
+        },
+      }),
+      {
+        update_id: 9902,
+        message: { message_id: 1, text: `/start ${link.token}`, chat: { id: 9902 }, from: { id: 9903 } },
+      },
+    );
+    const firstClient = prisma;
+    await firstClient.$disconnect();
+    const restartedClient = createPrismaClient();
+    const connection = await restartedClient.telegramConnection.findUnique({
+      where: { projectId_clientUserId: { projectId: project.id, clientUserId: client.id } },
+    });
+    expect(connection?.status).toBe("ACTIVE");
+    expect(connection?.telegramChatId).toBe("9902");
+    await restartedClient.$disconnect();
+    await prisma.$connect();
+  });
   afterAll(async () => prisma.$disconnect());
 
   it("links an authorized client, deduplicates updates, and persists Telegram responses as source messages", async () => {

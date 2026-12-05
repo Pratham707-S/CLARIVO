@@ -6,6 +6,7 @@ import { detectConflicts, recomputeBlockers, reviseRequirement } from "./egrr.js
 import { projectMembership } from "./projects.js";
 import type { AIProvider, AIProviderInvocationTelemetry } from "../integrations/ai/provider.js";
 import { AIProviderError } from "../integrations/ai/provider.js";
+import { refreshDraftReport } from "./report.js";
 
 type InterviewDependencies = { prisma: PrismaClient; provider: AIProvider; model: string };
 
@@ -180,6 +181,33 @@ export async function requestHumanReview(
     pausedReason: input.reason,
     action: "INTERVIEW_HUMAN_REVIEW_REQUESTED",
   });
+}
+
+export async function completeInterview(
+  prisma: PrismaClient,
+  input: { sessionId: string; userId: string; expectedStateVersion: number },
+) {
+  const projectId = await prisma.$transaction(async (transaction) => {
+    const session = await transaction.interviewSession.findUnique({ where: { id: input.sessionId } });
+    if (!session) throw new AppError("INTERVIEW_NOT_FOUND", "The requested interview could not be found.", 404);
+    ensureStateVersion(session.stateVersion, input.expectedStateVersion);
+    if (session.status !== "ACTIVE") throw new AppError("INTERVIEW_NOT_ACTIVE", "This interview is not active.", 409);
+    await transaction.interviewSession.update({
+      where: { id: input.sessionId },
+      data: { status: "COMPLETED", stateVersion: { increment: 1 } },
+    });
+    await transaction.auditEvent.create({
+      data: {
+        projectId: session.projectId,
+        actorId: input.userId,
+        action: "INTERVIEW_COMPLETED",
+        metadata: { sessionId: input.sessionId },
+      },
+    });
+    return session.projectId;
+  });
+  const report = await refreshDraftReport(prisma, projectId);
+  return { session: await getInterviewView(prisma, input.sessionId), report };
 }
 
 export async function skipInterviewQuestion(
@@ -430,12 +458,13 @@ async function finalizeResponse(
   )
     await ensureNextQuestion(prisma, input.sessionId);
   const session = await getInterviewView(prisma, input.sessionId);
+  const report = await refreshDraftReport(prisma, result.projectId);
   const requirements = await prisma.requirement.findMany({
     where: { projectId: result.projectId },
     orderBy: { createdAt: "asc" },
     include: { evidence: true },
   });
-  return { session, response: { id: responseId, status: "PROCESSED", interpretation }, requirements };
+  return { session, response: { id: responseId, status: "PROCESSED", interpretation }, requirements, report };
 }
 
 export function withAssistantMessage(interpretation: InterviewInterpretation): InterviewInterpretation {

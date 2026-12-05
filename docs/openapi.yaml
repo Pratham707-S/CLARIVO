@@ -8,6 +8,11 @@ servers:
   - url: https://api.example.com
     description: Replace with the authorized deployment URL
 components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: clarivo_session
   schemas:
     ApiError:
       type: object
@@ -128,6 +133,83 @@ paths:
         "429": { description: Guest rate limit or concurrency limit }
         "502": { description: Invalid AI provider output }
         "503": { description: Provider timeout, quota, or unavailable service }
+  /api/v1/intake-links:
+    post:
+      summary: Create a reusable capability-bound public intake link
+      security: [{ sessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                projectId: { type: string }
+                expiresInHours: { type: integer, minimum: 1, maximum: 720, default: 168 }
+      responses:
+        "201": { description: Intake token returned once }
+        "401": { description: Authentication required }
+        "403": { description: CSRF or role authorization failure }
+  /api/v1/projects/{projectId}/intake-links:
+    post:
+      summary: Create an intake link for an existing project
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: projectId, in: path, required: true, schema: { type: string } }
+      responses:
+        "201": { description: Intake token returned once }
+        "401": { description: Authentication required }
+        "404": { description: Project not found or inaccessible }
+  /api/v1/public/intake/{token}/start:
+    post:
+      summary: Start a capability-bound client discovery session
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string } }
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [projectName, content]
+              properties:
+                projectName: { type: string, minLength: 1, maxLength: 200 }
+                content: { type: string, minLength: 20, maxLength: 100000 }
+      responses:
+        "201": { description: Interview session and first AI response }
+        "403": { description: Intake link invalid, expired or revoked }
+        "409": { description: Duplicate or conflicting initialization request }
+  /api/v1/public/intake/sessions/{sessionId}:
+    get:
+      summary: Retrieve an authorized public intake session
+      parameters:
+        - { name: sessionId, in: path, required: true, schema: { type: string } }
+        - { name: X-Clarivo-Intake-Session, in: header, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Interview state and current question }
+        "401": { description: Session capability token required }
+        "403": { description: Session invalid or revoked }
+  /api/v1/public/intake/sessions/{sessionId}/messages:
+    post:
+      summary: Submit one client message to the autonomous interview
+      parameters:
+        - { name: sessionId, in: path, required: true, schema: { type: string } }
+        - { name: X-Clarivo-Intake-Session, in: header, required: true, schema: { type: string } }
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string } }
+      responses:
+        "201": { description: AI response, updated requirements and draft report state }
+        "409": { description: Duplicate, stale or concurrent response }
+        "503": { description: Provider or processing failure }
+  /api/v1/public/intake/sessions/{sessionId}/complete:
+    post:
+      summary: Complete an authorized public discovery interview
+      parameters:
+        - { name: sessionId, in: path, required: true, schema: { type: string } }
+        - { name: X-Clarivo-Intake-Session, in: header, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Completed interview and refreshed draft report }
+        "409": { description: Stale state or interview is not active }
   /api/v1/projects/{projectId}/readiness:
     get:
       summary: Evaluate backend-owned project readiness

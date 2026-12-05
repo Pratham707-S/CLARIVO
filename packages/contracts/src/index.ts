@@ -58,6 +58,24 @@ export const AddProjectMemberSchema = z.object({
   email: z.string().email().max(320),
   role: z.enum(["COLLABORATOR", "CLIENT"]),
 });
+export const CreateIntakeLinkSchema = z.object({
+  projectId: z.string().min(1).optional(),
+  expiresInHours: z
+    .number()
+    .int()
+    .min(1)
+    .max(24 * 30)
+    .default(168),
+});
+export const PublicIntakeStartSchema = z.object({
+  projectName: z.string().trim().min(1).max(200),
+  content: z.string().trim().min(20).max(100_000),
+});
+export const PublicIntakeMessageSchema = z.object({
+  content: z.string().trim().min(1).max(100_000),
+  expectedStateVersion: z.number().int().positive(),
+});
+export const CompleteInterviewSchema = z.object({ expectedStateVersion: z.number().int().positive() });
 export const RequirementCategorySchema = z.enum(["FUNCTIONAL", "NON_FUNCTIONAL", "DELIVERABLE"]);
 export const RequirementClassificationSchema = z.enum(["CONFIRMED", "UNCLEAR", "MISSING", "SUGGESTED"]);
 export const EvidenceCandidateSchema = z.object({
@@ -367,6 +385,10 @@ export type Credentials = z.infer<typeof CredentialsSchema>;
 export type CreateProject = z.infer<typeof CreateProjectSchema>;
 export type CreateSourceMessage = z.infer<typeof CreateSourceMessageSchema>;
 export type AddProjectMember = z.infer<typeof AddProjectMemberSchema>;
+export type CreateIntakeLink = z.infer<typeof CreateIntakeLinkSchema>;
+export type PublicIntakeStart = z.infer<typeof PublicIntakeStartSchema>;
+export type PublicIntakeMessage = z.infer<typeof PublicIntakeMessageSchema>;
+export type CompleteInterview = z.infer<typeof CompleteInterviewSchema>;
 export type EvidenceCandidate = z.infer<typeof EvidenceCandidateSchema>;
 export type AnalysisOutput = z.infer<typeof AnalysisOutputSchema>;
 export type RequirementView = z.infer<typeof RequirementViewSchema>;

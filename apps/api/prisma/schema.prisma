@@ -167,6 +167,7 @@ model User {
   interviewClients InterviewSession[] @relation("InterviewClient")
   telegramLinkTokens TelegramLinkToken[]
   telegramConnections TelegramConnection[]
+  ownedIntakeLinks IntakeLink[] @relation("IntakeLinkOwner")
 }
 
 model Session {
@@ -200,6 +201,8 @@ model Project {
   agreements ProjectAgreement[]
   telegramLinkTokens TelegramLinkToken[]
   telegramConnections TelegramConnection[]
+  intakeLinks IntakeLink[]
+  intakeSessions IntakeSession[]
 }
 
 model ProjectMember {
@@ -481,8 +484,42 @@ model InterviewSession {
   turns           InterviewTurn[]
   questions       InterviewQuestion[]
   responses       InterviewResponse[]
+  intakeSession   IntakeSession?
   @@index([projectId, status])
   @@index([clientUserId, status])
+}
+
+model IntakeLink {
+  id          String   @id @default(cuid())
+  ownerUserId String
+  projectId   String?
+  tokenHash   String   @unique
+  expiresAt   DateTime?
+  revokedAt   DateTime?
+  createdAt   DateTime @default(now())
+  owner       User     @relation("IntakeLinkOwner", fields: [ownerUserId], references: [id], onDelete: Cascade)
+  project     Project? @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  sessions    IntakeSession[]
+  @@index([ownerUserId, revokedAt])
+  @@index([projectId, revokedAt])
+}
+
+model IntakeSession {
+  id                 String          @id @default(cuid())
+  intakeLinkId       String
+  projectId          String
+  interviewSessionId String          @unique
+  sessionTokenHash   String          @unique
+  idempotencyKey     String
+  requestHash        String
+  revokedAt          DateTime?
+  createdAt          DateTime        @default(now())
+  intakeLink         IntakeLink      @relation(fields: [intakeLinkId], references: [id], onDelete: Cascade)
+  project            Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  interviewSession   InterviewSession @relation(fields: [interviewSessionId], references: [id], onDelete: Cascade)
+  @@index([projectId, createdAt])
+  @@index([intakeLinkId, createdAt])
+  @@unique([intakeLinkId, idempotencyKey])
 }
 
 model InterviewTurn {

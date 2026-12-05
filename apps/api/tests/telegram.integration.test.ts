@@ -1,6 +1,7 @@
 import "dotenv/config";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createPrismaClient } from "../src/infrastructure/prisma.js";
+import { assertSafeDestructiveTestDatabase } from "./test-database-safety.js";
 import {
   createTelegramLinkToken,
   processTelegramUpdate,
@@ -12,6 +13,7 @@ import {
 import { MockAIProvider } from "../src/integrations/ai/mock.js";
 
 const prisma = createPrismaClient();
+assertSafeDestructiveTestDatabase();
 
 class FakeTelegramBot implements TelegramBotClient {
   messages: Array<{ chatId: string; text: string }> = [];

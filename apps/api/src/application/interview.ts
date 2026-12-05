@@ -4,7 +4,7 @@ import { InterviewInterpretationSchema, type InterviewInterpretation } from "@cl
 import { AppError } from "../http/errors.js";
 import { detectConflicts, recomputeBlockers, reviseRequirement } from "./egrr.js";
 import { projectMembership } from "./projects.js";
-import type { AIProvider } from "../integrations/ai/provider.js";
+import type { AIProvider, AIProviderInvocationTelemetry } from "../integrations/ai/provider.js";
 import { AIProviderError } from "../integrations/ai/provider.js";
 
 type InterviewDependencies = { prisma: PrismaClient; provider: AIProvider; model: string };
@@ -130,9 +130,11 @@ export async function submitInterviewResponse(
     if (!parsed.success) throw new AIProviderError("INVALID_AI_OUTPUT", "The AI interview response was invalid.");
     const conversational = withAssistantMessage(parsed.data);
     await applyInterpretation(dependencies.prisma, input, response.id, response.sourceMessageId, conversational);
+    const providerTelemetry = dependencies.provider.getLastInvocationTelemetry?.();
     return finalizeResponse(dependencies.prisma, { ...input, scope, requestHash }, conversational, response.id, {
       providerMs,
       contextMessages: recentSourceMessages.length,
+      ...(providerTelemetry ? { providerTelemetry } : {}),
     });
   } catch (error) {
     await markResponseFailed(dependencies.prisma, response.id, scope, input.idempotencyKey, error);
@@ -341,7 +343,7 @@ async function finalizeResponse(
   input: { sessionId: string; userId: string; idempotencyKey: string; scope: string; requestHash: string },
   interpretation: InterviewInterpretation,
   responseId: string,
-  telemetry: { providerMs: number; contextMessages: number },
+  telemetry: { providerMs: number; contextMessages: number; providerTelemetry?: AIProviderInvocationTelemetry },
 ) {
   const result = await prisma.$transaction(async (transaction) => {
     const response = await transaction.interviewResponse.findUniqueOrThrow({ where: { id: responseId } });
@@ -399,6 +401,9 @@ async function finalizeResponse(
           sessionId: input.sessionId,
           providerMs: telemetry.providerMs,
           contextMessages: telemetry.contextMessages,
+          attempts: telemetry.providerTelemetry?.attempts,
+          providerOutcome: telemetry.providerTelemetry?.outcome,
+          usage: telemetry.providerTelemetry?.usage,
         },
       },
     });

@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { parseInterviewInterpretation } from "../src/integrations/ai/gemini.js";
+import {
+  adaptProviderInterviewResponse,
+  parseInterviewInterpretation,
+  parseProviderInterviewResponse,
+} from "../src/integrations/ai/gemini.js";
 import { AIProviderError } from "../src/integrations/ai/provider.js";
 
 const actions = ["ASK_QUESTION", "ANSWER_ONLY", "ACKNOWLEDGE_ONLY", "DEFER_QUESTION", "PAUSE", "HUMAN_REVIEW"] as const;
@@ -51,5 +55,103 @@ describe("Gemini interview contract boundary", () => {
       expect(error).toBeInstanceOf(AIProviderError);
       expect((error as AIProviderError).code).toBe("INVALID_AI_OUTPUT");
     }
+  });
+
+  it("rejects provider evidence with missing source offsets", () => {
+    expect(() =>
+      parseProviderInterviewResponse({
+        intent: "ANSWER",
+        summary: "Synthetic invalid evidence.",
+        assistantMessage: "I’ll keep this unresolved.",
+        proposals: [
+          {
+            requirementDescription: "Known requirement.",
+            description: "Known requirement.",
+            classification: "CONFIRMED",
+            evidence: [{ sourceMessageId: "source-1", quotation: "known text" }],
+            unresolvedDecisions: [],
+            changeReason: "Synthetic invalid evidence.",
+          },
+        ],
+        nextQuestion: null,
+        conversationAction: "ANSWER_ONLY",
+        answersCurrentQuestion: true,
+        requiresHumanReview: false,
+      }),
+    ).toThrowError("provider structure");
+  });
+
+  it("resolves a provider proposal to an authorized backend requirement", () => {
+    const provider = parseProviderInterviewResponse({
+      intent: "ANSWER",
+      summary: "The client confirmed the store scope.",
+      assistantMessage: "Got it — I’ve captured that.",
+      proposals: [
+        {
+          requirementDescription: "The store sells the owner's products only.",
+          description: "The store is single-vendor.",
+          classification: "CONFIRMED",
+          evidence: [{ sourceMessageId: "source-1", quotation: "only my own products", startOffset: 0, endOffset: 22 }],
+          unresolvedDecisions: [],
+          changeReason: "The client clarified the seller model.",
+        },
+      ],
+      nextQuestion: null,
+      conversationAction: "ANSWER_ONLY",
+      answersCurrentQuestion: true,
+      requiresHumanReview: false,
+    });
+    const adapted = adaptProviderInterviewResponse(provider, {
+      projectId: "project-1",
+      sessionId: "session-1",
+      question: "Who will sell products?",
+      response: "Only my own products.",
+      responseSourceMessageId: "source-1",
+      requirements: [
+        {
+          id: "requirement-1",
+          description: "The store sells the owner's products only.",
+          classification: "UNCLEAR",
+          unresolvedDecisions: [],
+        },
+      ],
+      previousTurns: [],
+      recentSourceMessages: [{ id: "source-1", channel: "telegram", content: "Only my own products." }],
+    });
+    expect(adapted.requirementProposals[0]?.requirementId).toBe("requirement-1");
+  });
+
+  it("rejects an unsupported provider proposal instead of inventing an ID", () => {
+    const provider = parseProviderInterviewResponse({
+      intent: "ANSWER",
+      summary: "Synthetic unsupported proposal.",
+      assistantMessage: "I’ll keep this unresolved.",
+      proposals: [
+        {
+          requirementDescription: "A requirement not in the authorized context.",
+          description: "Unsupported.",
+          classification: "SUGGESTED",
+          evidence: [],
+          unresolvedDecisions: [],
+          changeReason: "Synthetic test.",
+        },
+      ],
+      nextQuestion: null,
+      conversationAction: "ANSWER_ONLY",
+      answersCurrentQuestion: false,
+      requiresHumanReview: false,
+    });
+    expect(() =>
+      adaptProviderInterviewResponse(provider, {
+        projectId: "project-1",
+        sessionId: "session-1",
+        question: "What is needed?",
+        response: "Something else.",
+        responseSourceMessageId: "source-1",
+        requirements: [],
+        previousTurns: [],
+        recentSourceMessages: [],
+      }),
+    ).toThrowError("unsupported or ambiguous");
   });
 });

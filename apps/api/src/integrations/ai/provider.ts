@@ -23,15 +23,29 @@ export type AIInterviewInput = {
   recentSourceMessages: Array<{ id: string; channel: string; content: string }>;
 };
 
+export type AIProviderInvocationTelemetry = {
+  operation: "analyze" | "interview";
+  attempts: number;
+  latencyMs: number;
+  outcome: "success" | "invalid_output" | "quota" | "timeout" | "unavailable" | "not_configured";
+  usage: { promptTokenCount?: number; candidatesTokenCount?: number; totalTokenCount?: number } | null;
+};
+
 export interface AIProvider {
   analyze(input: AIAnalysisInput): Promise<AnalysisOutput>;
   interpretInterview?(input: AIInterviewInput): Promise<InterviewInterpretation>;
+  getLastInvocationTelemetry?(): AIProviderInvocationTelemetry | undefined;
 }
 
 export class AIProviderError extends Error {
   constructor(
     public readonly code:
-      "AI_NOT_CONFIGURED" | "AI_TIMEOUT" | "AI_QUOTA_EXCEEDED" | "AI_UNAVAILABLE" | "INVALID_AI_OUTPUT",
+      | "AI_NOT_CONFIGURED"
+      | "AI_TIMEOUT"
+      | "AI_QUOTA_EXCEEDED"
+      | "AI_UNAVAILABLE"
+      | "AI_PROVIDER_REJECTED"
+      | "INVALID_AI_OUTPUT",
     message: string,
     public readonly retryable = false,
   ) {

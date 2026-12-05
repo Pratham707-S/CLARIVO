@@ -57,28 +57,84 @@ describe("Gemini interview contract boundary", () => {
     }
   });
 
-  it("rejects provider evidence with missing source offsets", () => {
+  it("derives evidence offsets from a valid source quotation", () => {
+    const provider = parseProviderInterviewResponse({
+      intent: "ANSWER",
+      summary: "Synthetic invalid evidence.",
+      assistantMessage: "I’ll keep this unresolved.",
+      proposals: [
+        {
+          candidateReference: "candidate-1",
+          description: "Known requirement.",
+          classification: "CONFIRMED",
+          evidenceQuotations: ["known text"],
+          unresolvedDecisions: [],
+          changeReason: "Synthetic invalid evidence.",
+        },
+      ],
+      nextQuestion: null,
+      conversationAction: "ANSWER_ONLY",
+      answersCurrentQuestion: true,
+      requiresHumanReview: false,
+    });
+    const adapted = adaptProviderInterviewResponse(provider, {
+      projectId: "project-1",
+      sessionId: "session-1",
+      question: "What is needed?",
+      response: "known text",
+      responseSourceMessageId: "source-1",
+      requirements: [
+        { id: "requirement-1", description: "Known requirement.", classification: "UNCLEAR", unresolvedDecisions: [] },
+      ],
+      previousTurns: [],
+      recentSourceMessages: [{ id: "source-1", channel: "telegram", content: "known text" }],
+    });
+    expect(adapted.requirementProposals[0]?.evidence[0]).toMatchObject({
+      sourceMessageId: "source-1",
+      startOffset: 0,
+      endOffset: 10,
+    });
+  });
+
+  it("rejects evidence that is not present in the authorized source", () => {
+    const provider = parseProviderInterviewResponse({
+      intent: "ANSWER",
+      summary: "Synthetic invalid evidence.",
+      assistantMessage: "I’ll keep this unresolved.",
+      proposals: [
+        {
+          candidateReference: "candidate-1",
+          description: "Known requirement.",
+          classification: "CONFIRMED",
+          evidenceQuotations: ["not in source"],
+          unresolvedDecisions: [],
+          changeReason: "Synthetic invalid evidence.",
+        },
+      ],
+      nextQuestion: null,
+      conversationAction: "ANSWER_ONLY",
+      answersCurrentQuestion: true,
+      requiresHumanReview: false,
+    });
     expect(() =>
-      parseProviderInterviewResponse({
-        intent: "ANSWER",
-        summary: "Synthetic invalid evidence.",
-        assistantMessage: "I’ll keep this unresolved.",
-        proposals: [
+      adaptProviderInterviewResponse(provider, {
+        projectId: "project-1",
+        sessionId: "session-1",
+        question: "What is needed?",
+        response: "known text",
+        responseSourceMessageId: "source-1",
+        requirements: [
           {
-            requirementDescription: "Known requirement.",
+            id: "requirement-1",
             description: "Known requirement.",
-            classification: "CONFIRMED",
-            evidence: [{ sourceMessageId: "source-1", quotation: "known text" }],
+            classification: "UNCLEAR",
             unresolvedDecisions: [],
-            changeReason: "Synthetic invalid evidence.",
           },
         ],
-        nextQuestion: null,
-        conversationAction: "ANSWER_ONLY",
-        answersCurrentQuestion: true,
-        requiresHumanReview: false,
+        previousTurns: [],
+        recentSourceMessages: [{ id: "source-1", channel: "telegram", content: "known text" }],
       }),
-    ).toThrowError("provider structure");
+    ).toThrowError("missing or ambiguous");
   });
 
   it("resolves a provider proposal to an authorized backend requirement", () => {
@@ -88,10 +144,10 @@ describe("Gemini interview contract boundary", () => {
       assistantMessage: "Got it — I’ve captured that.",
       proposals: [
         {
-          requirementDescription: "The store sells the owner's products only.",
+          candidateReference: "candidate-1",
           description: "The store is single-vendor.",
           classification: "CONFIRMED",
-          evidence: [{ sourceMessageId: "source-1", quotation: "only my own products", startOffset: 0, endOffset: 22 }],
+          evidenceQuotations: ["Only my own products."],
           unresolvedDecisions: [],
           changeReason: "The client clarified the seller model.",
         },
@@ -128,7 +184,7 @@ describe("Gemini interview contract boundary", () => {
       assistantMessage: "I’ll keep this unresolved.",
       proposals: [
         {
-          requirementDescription: "A requirement not in the authorized context.",
+          candidateReference: "candidate-2",
           description: "Unsupported.",
           classification: "SUGGESTED",
           evidence: [],
@@ -152,6 +208,53 @@ describe("Gemini interview contract boundary", () => {
         previousTurns: [],
         recentSourceMessages: [],
       }),
-    ).toThrowError("unsupported or ambiguous");
+    ).toThrowError("unknown or cross-project");
+  });
+
+  it("maps multiple candidate revisions deterministically", () => {
+    const provider = parseProviderInterviewResponse({
+      intent: "MIXED",
+      summary: "Two authorized requirements changed.",
+      assistantMessage: "I’ve captured both updates.",
+      proposals: [
+        {
+          candidateReference: "candidate-1",
+          description: "Wholesale and retail audience.",
+          classification: "CONFIRMED",
+          evidenceQuotations: [],
+          unresolvedDecisions: [],
+          changeReason: "The client expanded the audience.",
+        },
+        {
+          candidateReference: "candidate-2",
+          description: "Budget is INR 20,000.",
+          classification: "CONFIRMED",
+          evidenceQuotations: [],
+          unresolvedDecisions: [],
+          changeReason: "The client revised the budget.",
+        },
+      ],
+      nextQuestion: null,
+      conversationAction: "ANSWER_ONLY",
+      answersCurrentQuestion: true,
+      requiresHumanReview: false,
+    });
+    const adapted = adaptProviderInterviewResponse(provider, {
+      projectId: "project-1",
+      sessionId: "session-1",
+      question: "What changed?",
+      response: "Wholesale and retail; budget is INR 20,000.",
+      responseSourceMessageId: "source-1",
+      requirements: [
+        { id: "requirement-a", description: "Audience.", classification: "UNCLEAR", unresolvedDecisions: [] },
+        { id: "requirement-b", description: "Budget.", classification: "UNCLEAR", unresolvedDecisions: [] },
+      ],
+      previousTurns: [],
+      recentSourceMessages: [],
+    });
+    expect(adapted.requirementProposals.map((proposal) => proposal.requirementId)).toEqual([
+      "requirement-a",
+      "requirement-b",
+    ]);
   });
 });

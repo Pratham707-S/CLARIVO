@@ -346,13 +346,17 @@ async function finalizeResponse(
   const result = await prisma.$transaction(async (transaction) => {
     const response = await transaction.interviewResponse.findUniqueOrThrow({ where: { id: responseId } });
     const session = await transaction.interviewSession.findUniqueOrThrow({ where: { id: input.sessionId } });
-    if (response.questionId)
+    if (response.questionId && interpretation.answersCurrentQuestion)
       await transaction.interviewQuestion.update({
         where: { id: response.questionId },
         data: { status: "ANSWERED", answeredAt: new Date() },
       });
-    const status: "ACTIVE" | "NEEDS_HUMAN_REVIEW" =
-      interpretation.requiresHumanReview || interpretation.intent === "CONTRADICTORY" ? "NEEDS_HUMAN_REVIEW" : "ACTIVE";
+    const status: "ACTIVE" | "PAUSED" | "NEEDS_HUMAN_REVIEW" =
+      interpretation.conversationAction === "PAUSE"
+        ? "PAUSED"
+        : interpretation.requiresHumanReview || interpretation.intent === "CONTRADICTORY"
+          ? "NEEDS_HUMAN_REVIEW"
+          : "ACTIVE";
     await transaction.interviewResponse.update({
       where: { id: responseId },
       data: {
@@ -365,7 +369,12 @@ async function finalizeResponse(
       where: { id: input.sessionId },
       data: {
         status,
-        pausedReason: status === "NEEDS_HUMAN_REVIEW" ? "Human review is required for this response." : null,
+        pausedReason:
+          status === "PAUSED"
+            ? "The client requested a pause."
+            : status === "NEEDS_HUMAN_REVIEW"
+              ? "Human review is required for this response."
+              : null,
         summary: { lastInterpretation: interpretation } as Prisma.InputJsonValue,
       },
     });
@@ -398,6 +407,7 @@ async function finalizeResponse(
   if (
     interpretation.nextQuestion &&
     result.projectId &&
+    interpretation.conversationAction === "ASK_QUESTION" &&
     interpretation.intent !== "CONTRADICTORY" &&
     !interpretation.requiresHumanReview
   )
@@ -408,7 +418,11 @@ async function finalizeResponse(
       interpretation.nextQuestion.priority,
       interpretation.nextQuestion.requirementIds[0],
     );
-  else if (interpretation.intent !== "CONTRADICTORY" && !interpretation.requiresHumanReview)
+  else if (
+    interpretation.conversationAction === "ASK_QUESTION" &&
+    interpretation.intent !== "CONTRADICTORY" &&
+    !interpretation.requiresHumanReview
+  )
     await ensureNextQuestion(prisma, input.sessionId);
   const session = await getInterviewView(prisma, input.sessionId);
   const requirements = await prisma.requirement.findMany({
@@ -432,7 +446,8 @@ export function withAssistantMessage(interpretation: InterviewInterpretation): I
           : "Thanks, that helps me understand the project better.";
   return {
     ...interpretation,
-    assistantMessage: question ? `${prefix} ${question}` : prefix,
+    assistantMessage:
+      question && interpretation.conversationAction === "ASK_QUESTION" ? `${prefix} ${question}` : prefix,
   };
 }
 
@@ -495,13 +510,10 @@ async function chooseQuestion(prisma: PrismaClient, projectId: string, sessionId
     .map((message) => message.content)
     .join(" ")
     .toLowerCase();
-  const asked = questions
-    .map((question) => question.question)
-    .join(" ")
-    .toLowerCase();
-  const candidates = [
+  const askedTopics = new Set(questions.map((question) => questionTopic(question.question)).filter(Boolean));
+  const candidates: Array<{ topic: QuestionTopic; relevant: boolean; question: string }> = [
     {
-      topic: /timeline|ready|date|days|week|month|launch|deliver/.test(asked) ? "covered" : "timeline",
+      topic: "timeline",
       relevant:
         /jaldi|soon|urgent|asap|launch|deadline|ready|deliver/.test(source) &&
         !/\b\d+\s*(day|days|week|weeks|month|months)\b|\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b/.test(source),
@@ -527,10 +539,25 @@ async function chooseQuestion(prisma: PrismaClient, projectId: string, sessionId
       question: "Who is the main audience for this project?",
     },
   ];
-  const next = candidates.find(
-    (candidate) => candidate.relevant && candidate.topic !== "covered" && !asked.includes(candidate.topic),
-  );
+  const next = candidates.find((candidate) => candidate.relevant && !askedTopics.has(candidate.topic));
   return next ? { question: next.question, priority: "MEDIUM" as const } : undefined;
+}
+
+type QuestionTopic = "timeline" | "payment" | "admin" | "audience" | "scope";
+
+export function questionTopic(question: string): QuestionTopic | undefined {
+  const normalized = question.toLowerCase();
+  if (/when|deadline|date|ready|launch|how many days|how soon|timeline/.test(normalized)) return "timeline";
+  if (/pay|payment|upi|card|cash on delivery|cod|razorpay|stripe/.test(normalized)) return "payment";
+  if (/admin|dashboard|manage|product|inventory|catalog|orders/.test(normalized)) return "admin";
+  if (/audience|customer|user|buyer|visitor|seller|who will use/.test(normalized)) return "audience";
+  if (/scope|include|exclude|first version|must have|out of scope/.test(normalized)) return "scope";
+  return undefined;
+}
+
+export function isSemanticallyDuplicateQuestion(first: string, second: string): boolean {
+  const firstTopic = questionTopic(first);
+  return firstTopic !== undefined && firstTopic === questionTopic(second);
 }
 
 async function createQuestionIfRelevant(
@@ -547,6 +574,15 @@ async function createQuestionIfRelevant(
     where: { sessionId, question, status: { not: "SKIPPED" } },
   });
   if (duplicate) return duplicate;
+  const existingTopic = questionTopic(question);
+  if (existingTopic) {
+    const topicDuplicate = await prisma.interviewQuestion.findMany({
+      where: { sessionId, status: { not: "SKIPPED" } },
+      select: { id: true, question: true },
+    });
+    const semanticDuplicate = topicDuplicate.find((item) => isSemanticallyDuplicateQuestion(item.question, question));
+    if (semanticDuplicate) return prisma.interviewQuestion.findUniqueOrThrow({ where: { id: semanticDuplicate.id } });
+  }
   return prisma.$transaction(async (transaction) => {
     const maxQuestion = await transaction.interviewQuestion.aggregate({
       where: { sessionId },
@@ -637,6 +673,8 @@ function fallbackInterpretation(): InterviewInterpretation {
     assistantMessage: "Thanks for sharing that. Could you tell me a little more about the project requirement?",
     requirementProposals: [],
     nextQuestion: null,
+    conversationAction: "ASK_QUESTION",
+    answersCurrentQuestion: true,
     requiresHumanReview: false,
   };
 }

@@ -9,6 +9,8 @@ export class MockAIProvider implements AIProvider {
       summary: "The client response needs a more specific answer.",
       requirementProposals: [],
       nextQuestion: null,
+      conversationAction: "ASK_QUESTION",
+      answersCurrentQuestion: true,
       requiresHumanReview: false,
     },
   ) {}

@@ -184,8 +184,17 @@ export const InterviewRequirementProposalSchema = z.object({
   unresolvedDecisions: z.array(z.string().max(500)).default([]),
   changeReason: z.string().min(1).max(1000),
 });
+export const ConversationActionSchema = z.enum([
+  "ASK_QUESTION",
+  "ANSWER_ONLY",
+  "ACKNOWLEDGE_ONLY",
+  "DEFER_QUESTION",
+  "PAUSE",
+  "COMPLETE",
+  "HUMAN_REVIEW",
+]);
 export const InterviewInterpretationSchema = z.object({
-  intent: z.enum(["ANSWER", "UNCLEAR", "UNRELATED", "CONTRADICTORY"]),
+  intent: z.enum(["ANSWER", "QUESTION", "MIXED", "UNCLEAR", "UNRELATED", "CONTRADICTORY"]),
   summary: z.string().max(2000),
   assistantMessage: z.string().min(1).max(1200).optional(),
   requirementProposals: z.array(InterviewRequirementProposalSchema).max(20),
@@ -196,6 +205,8 @@ export const InterviewInterpretationSchema = z.object({
       requirementIds: z.array(z.string()).max(20),
     })
     .nullable(),
+  conversationAction: ConversationActionSchema.default("ASK_QUESTION"),
+  answersCurrentQuestion: z.boolean().default(true),
   requiresHumanReview: z.boolean(),
 });
 export type InterviewInterpretation = z.infer<typeof InterviewInterpretationSchema>;

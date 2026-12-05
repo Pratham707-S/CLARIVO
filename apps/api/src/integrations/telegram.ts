@@ -3,7 +3,13 @@ import type { PrismaClient } from "@prisma/client";
 import { TelegramWebhookUpdateSchema } from "@clarivo/contracts";
 import type { Env } from "../config/env.js";
 import { AppError } from "../http/errors.js";
-import { createInterviewSession, getInterviewView, submitInterviewResponse } from "../application/interview.js";
+import {
+  createInterviewSession,
+  getInterviewView,
+  pauseInterview,
+  resumeInterview,
+  submitInterviewResponse,
+} from "../application/interview.js";
 import type { AIProvider } from "./ai/provider.js";
 
 type TelegramUpdate = ReturnType<typeof TelegramWebhookUpdateSchema.parse>;
@@ -329,6 +335,73 @@ async function processNewUpdate(
     return { connectionId: connection.id };
   }
   const session = await activeInterview(prisma, connection.projectId, connection.clientUserId);
+  if (text === "/pause") {
+    try {
+      await pauseInterview(prisma, {
+        sessionId: session.id,
+        userId: connection.clientUserId,
+        expectedStateVersion: session.stateVersion,
+        reason: "Client requested a pause from Telegram.",
+      });
+      await deliver(
+        prisma,
+        bot,
+        connection.id,
+        chatId,
+        "No problem — I’ll pause here. Send /resume whenever you’re ready.",
+      );
+    } catch (error) {
+      await deliver(
+        prisma,
+        bot,
+        connection.id,
+        chatId,
+        error instanceof AppError && error.code === "INTERVIEW_STATE_CONFLICT"
+          ? "This interview changed in another session. Please try /pause again."
+          : "I couldn’t pause the interview right now. Please try again.",
+      );
+    }
+    return { connectionId: connection.id };
+  }
+  if (text === "/resume") {
+    try {
+      const resumed = await resumeInterview(prisma, {
+        sessionId: session.id,
+        userId: connection.clientUserId,
+        expectedStateVersion: session.stateVersion,
+      });
+      await deliver(
+        prisma,
+        bot,
+        connection.id,
+        chatId,
+        resumed.currentQuestion
+          ? `Welcome back — we can continue. ${resumed.currentQuestion.question}`
+          : "Welcome back — tell me when you’re ready to continue the project discussion.",
+      );
+    } catch (error) {
+      await deliver(
+        prisma,
+        bot,
+        connection.id,
+        chatId,
+        error instanceof AppError && error.code === "INTERVIEW_STATE_CONFLICT"
+          ? "This interview changed in another session. Please try /resume again."
+          : "I couldn’t resume the interview right now. Please try again.",
+      );
+    }
+    return { connectionId: connection.id };
+  }
+  if (text === "/help") {
+    await deliver(
+      prisma,
+      bot,
+      connection.id,
+      chatId,
+      "Send your project details naturally. Use /pause to take a break, /resume to continue, or /stop to unlink Telegram.",
+    );
+    return { connectionId: connection.id };
+  }
   try {
     const result = (await submitInterviewResponse(
       { prisma, provider, model: "telegram" },
@@ -342,13 +415,18 @@ async function processNewUpdate(
       },
     )) as {
       session: { status: string; currentQuestion: { question: string } | null };
-      response?: { interpretation?: { assistantMessage?: string } };
+      response?: {
+        interpretation?: { assistantMessage?: string; conversationAction?: string };
+      };
     };
     const interpretation = result.response?.interpretation;
     const generatedMessage = interpretation?.assistantMessage;
     const followUpQuestion = result.session.currentQuestion?.question;
     const conversationalReply =
-      generatedMessage && followUpQuestion && !/[?？]/.test(generatedMessage)
+      generatedMessage &&
+      interpretation?.conversationAction === "ASK_QUESTION" &&
+      followUpQuestion &&
+      !/[?？]/.test(generatedMessage)
         ? `${generatedMessage} ${followUpQuestion}`
         : generatedMessage;
     const reply =

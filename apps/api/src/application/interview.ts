@@ -101,9 +101,8 @@ export async function submitInterviewResponse(
       where: { projectId: context.projectId },
       select: { id: true, description: true, classification: true, unresolvedDecisions: true },
     });
-    const provider = dependencies.provider.interpretInterview;
-    const interpretation = provider
-      ? await provider({
+    const interpretation = dependencies.provider.interpretInterview
+      ? await dependencies.provider.interpretInterview({
           projectId: context.projectId,
           sessionId: input.sessionId,
           question,
@@ -115,8 +114,9 @@ export async function submitInterviewResponse(
       : fallbackInterpretation();
     const parsed = InterviewInterpretationSchema.safeParse(interpretation);
     if (!parsed.success) throw new AIProviderError("INVALID_AI_OUTPUT", "The AI interview response was invalid.");
-    await applyInterpretation(dependencies.prisma, input, response.id, response.sourceMessageId, parsed.data);
-    return finalizeResponse(dependencies.prisma, { ...input, scope, requestHash }, parsed.data, response.id);
+    const conversational = withAssistantMessage(parsed.data);
+    await applyInterpretation(dependencies.prisma, input, response.id, response.sourceMessageId, conversational);
+    return finalizeResponse(dependencies.prisma, { ...input, scope, requestHash }, conversational, response.id);
   } catch (error) {
     await markResponseFailed(dependencies.prisma, response.id, scope, input.idempotencyKey, error);
     if (error instanceof AppError) throw error;
@@ -389,6 +389,23 @@ async function finalizeResponse(
   return { session, response: { id: responseId, status: "PROCESSED", interpretation }, requirements };
 }
 
+export function withAssistantMessage(interpretation: InterviewInterpretation): InterviewInterpretation {
+  if (interpretation.assistantMessage) return interpretation;
+  const question = interpretation.nextQuestion?.question;
+  const prefix =
+    interpretation.intent === "CONTRADICTORY"
+      ? "Thanks for clarifying. I noticed this may conflict with an earlier project detail, so I’ll keep it for review."
+      : interpretation.intent === "UNRELATED"
+        ? "I can help with the project scope. Let’s bring this back to the build so I can guide you properly."
+        : interpretation.intent === "UNCLEAR"
+          ? "Thanks for explaining that. I want to make sure I capture it correctly."
+          : "Thanks, that helps me understand the project better.";
+  return {
+    ...interpretation,
+    assistantMessage: question ? `${prefix} ${question}` : prefix,
+  };
+}
+
 export async function ensureNextQuestion(prisma: PrismaClient, sessionId: string) {
   const session = await prisma.interviewSession.findUnique({ where: { id: sessionId } });
   if (!session || session.status !== "ACTIVE") return;
@@ -539,6 +556,7 @@ function fallbackInterpretation(): InterviewInterpretation {
   return {
     intent: "UNCLEAR",
     summary: "The response needs clarification.",
+    assistantMessage: "Thanks for sharing that. Could you tell me a little more about the project requirement?",
     requirementProposals: [],
     nextQuestion: null,
     requiresHumanReview: false,

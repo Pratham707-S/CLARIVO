@@ -193,7 +193,9 @@ async function processNewUpdate(
       bot,
       connection.id,
       chatId,
-      session.currentQuestion?.question ?? "Your project interview is ready.",
+      session.currentQuestion
+        ? `Hi, I’m CLARIVO, an AI Business Analyst. I’ll help turn your project idea into a clear brief. ${session.currentQuestion.question}`
+        : "Hi, I’m CLARIVO, an AI Business Analyst. I’ll help turn your project idea into a clear brief. Tell me what you want to build.",
     );
     return { connectionId: connection.id };
   }
@@ -230,11 +232,17 @@ async function processNewUpdate(
         idempotencyKey: `telegram-update-${update.update_id}`,
         sourceChannel: "telegram",
       },
-    )) as { session: { status: string; currentQuestion: { question: string } | null } };
+    )) as {
+      session: { status: string; currentQuestion: { question: string } | null };
+      response?: { interpretation?: { assistantMessage?: string } };
+    };
+    const interpretation = result.response?.interpretation;
     const reply =
       result.session.status === "NEEDS_HUMAN_REVIEW"
-        ? "Your response was recorded. A project analyst will review it."
-        : (result.session.currentQuestion?.question ?? "Your response was recorded. No further question is open.");
+        ? "Thanks, I’ve recorded that. It may conflict with an earlier detail, so a project analyst will review it before we continue."
+        : (interpretation?.assistantMessage ??
+          result.session.currentQuestion?.question ??
+          "Thanks, I’ve recorded that. There’s no further clarification question open right now.");
     await deliver(prisma, bot, connection.id, chatId, reply);
   } catch (error) {
     const message =

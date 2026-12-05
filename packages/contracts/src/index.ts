@@ -187,6 +187,7 @@ export const InterviewRequirementProposalSchema = z.object({
 export const InterviewInterpretationSchema = z.object({
   intent: z.enum(["ANSWER", "UNCLEAR", "UNRELATED", "CONTRADICTORY"]),
   summary: z.string().max(2000),
+  assistantMessage: z.string().min(1).max(1200).optional(),
   requirementProposals: z.array(InterviewRequirementProposalSchema).max(20),
   nextQuestion: z
     .object({

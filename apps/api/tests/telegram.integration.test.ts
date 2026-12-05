@@ -83,6 +83,7 @@ describe("Telegram interview integration", () => {
     });
     expect(first.duplicate).toBe(false);
     expect(bot.messages).toHaveLength(1);
+    expect(bot.messages[0]?.text).toContain("AI Business Analyst");
     const session = await prisma.interviewSession.findFirstOrThrow({ where: { projectId: project.id } });
     await prisma.interviewQuestion.create({
       data: { sessionId: session.id, sequence: 1, question: "Which fields should the form collect?", priority: "HIGH" },
@@ -102,6 +103,7 @@ describe("Telegram interview integration", () => {
         where: { projectId: project.id, channel: "telegram", content: "The form should collect name and email." },
       }),
     ).not.toBeNull();
+    expect(bot.messages.at(-1)?.text).toContain("Thanks");
     expect(await prisma.telegramUpdate.count({ where: { status: "PROCESSED" } })).toBe(2);
     const connection = await prisma.telegramConnection.findFirstOrThrow({ where: { projectId: project.id } });
     await revokeTelegramConnection(prisma, { projectId: project.id, connectionId: connection.id, actorId: owner.id });

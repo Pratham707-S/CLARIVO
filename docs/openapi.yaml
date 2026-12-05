@@ -2,6 +2,92 @@ openapi: 3.0.3
 info:
   title: CLARIVO API
   version: 0.1.0
+servers:
+  - url: http://localhost:3000
+    description: Local development
+  - url: https://api.example.com
+    description: Replace with the authorized deployment URL
+components:
+  schemas:
+    ApiError:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, requestId]
+          properties:
+            code: { type: string }
+            message: { type: string }
+            requestId: { type: string }
+    GuestEvidence:
+      type: object
+      required:
+        [sourceMessageId, quotation, startOffset, endOffset, validationStatus, semanticSupport, validationReason]
+      properties:
+        sourceMessageId: { type: string, example: guest-request }
+        quotation: { type: string }
+        startOffset: { type: integer, minimum: 0 }
+        endOffset: { type: integer, minimum: 0 }
+        validationStatus: { type: string, enum: [VALID, INVALID] }
+        semanticSupport: { type: boolean }
+        validationReason: { type: string, nullable: true }
+    GuestRequirement:
+      type: object
+      required: [description, category, classification, evidence, unresolvedDecisions]
+      properties:
+        description: { type: string }
+        category: { type: string, enum: [FUNCTIONAL, NON_FUNCTIONAL, DELIVERABLE] }
+        classification: { type: string, enum: [CONFIRMED, UNCLEAR, MISSING, SUGGESTED] }
+        evidence:
+          type: array
+          items: { $ref: "#/components/schemas/GuestEvidence" }
+        unresolvedDecisions:
+          type: array
+          items: { type: string }
+    GuestAnalysisResponse:
+      type: object
+      required:
+        [
+          originalRequest,
+          projectObjective,
+          confirmedRequirements,
+          unclearRequirements,
+          missingDecisions,
+          suggestedRequirements,
+          deliverablesChecklist,
+          clarificationQuestions,
+          editableBrief,
+          copyReadyBrief,
+        ]
+      properties:
+        originalRequest: { type: string }
+        projectObjective: { type: string, nullable: true }
+        confirmedRequirements:
+          type: array
+          items: { $ref: "#/components/schemas/GuestRequirement" }
+        unclearRequirements:
+          type: array
+          items: { $ref: "#/components/schemas/GuestRequirement" }
+        missingDecisions:
+          type: array
+          items: { type: string }
+        suggestedRequirements:
+          type: array
+          items: { $ref: "#/components/schemas/GuestRequirement" }
+        deliverablesChecklist:
+          type: array
+          items: { type: string }
+        clarificationQuestions:
+          type: array
+          items:
+            type: object
+            required: [question, priority]
+            properties:
+              question: { type: string }
+              priority: { type: string, enum: [HIGH, MEDIUM, LOW] }
+        editableBrief: { type: object, additionalProperties: true }
+        copyReadyBrief: { type: string }
 paths:
   /health/live:
     get:
@@ -33,7 +119,11 @@ paths:
               properties:
                 request: { type: string, minLength: 20, maxLength: 20000 }
       responses:
-        "200": { description: Stateless evidence-gated project brief }
+        "200":
+          description: Stateless evidence-gated project brief
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GuestAnalysisResponse" }
         "400": { description: Invalid or too-short request }
         "429": { description: Guest rate limit or concurrency limit }
         "502": { description: Invalid AI provider output }

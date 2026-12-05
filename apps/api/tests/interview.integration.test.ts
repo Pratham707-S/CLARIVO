@@ -161,6 +161,7 @@ describe("adaptive client interview", () => {
       ),
     ).toBe(true);
     expect(summary.body.questions[0].status).toBe("ANSWERED");
+    expect(summary.body.questions.some((question: { status: string }) => question.status === "OPEN")).toBe(true);
   });
 
   it("isolates interview history by project membership", async () => {

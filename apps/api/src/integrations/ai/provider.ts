@@ -20,6 +20,7 @@ export type AIInterviewInput = {
     unresolvedDecisions: unknown;
   }>;
   previousTurns: Array<{ role: string; content: string }>;
+  recentSourceMessages: Array<{ id: string; channel: string; content: string }>;
 };
 
 export interface AIProvider {

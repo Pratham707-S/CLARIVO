@@ -329,10 +329,6 @@ async function processNewUpdate(
     return { connectionId: connection.id };
   }
   const session = await activeInterview(prisma, connection.projectId, connection.clientUserId);
-  if (!session.currentQuestion) {
-    await deliver(prisma, bot, connection.id, chatId, "There are no open clarification questions right now.");
-    return { connectionId: connection.id };
-  }
   try {
     const result = (await submitInterviewResponse(
       { prisma, provider, model: "telegram" },
@@ -349,12 +345,18 @@ async function processNewUpdate(
       response?: { interpretation?: { assistantMessage?: string } };
     };
     const interpretation = result.response?.interpretation;
+    const generatedMessage = interpretation?.assistantMessage;
+    const followUpQuestion = result.session.currentQuestion?.question;
+    const conversationalReply =
+      generatedMessage && followUpQuestion && !/[?？]/.test(generatedMessage)
+        ? `${generatedMessage} ${followUpQuestion}`
+        : generatedMessage;
     const reply =
       result.session.status === "NEEDS_HUMAN_REVIEW"
         ? "Thanks, I’ve recorded that. It may conflict with an earlier detail, so a project analyst will review it before we continue."
-        : (interpretation?.assistantMessage ??
-          result.session.currentQuestion?.question ??
-          "Thanks, I’ve recorded that. There’s no further clarification question open right now.");
+        : (conversationalReply ??
+          followUpQuestion ??
+          "Thanks, I’ve recorded that. I’ll keep the project details ready for your review.");
     await deliver(prisma, bot, connection.id, chatId, reply);
   } catch (error) {
     const message =

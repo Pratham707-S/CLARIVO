@@ -99,8 +99,17 @@ export async function submitInterviewResponse(
     const question = questionRecord?.question ?? "Please tell us more about this project requirement.";
     const requirements = await dependencies.prisma.requirement.findMany({
       where: { projectId: context.projectId },
+      orderBy: { createdAt: "asc" },
+      take: 50,
       select: { id: true, description: true, classification: true, unresolvedDecisions: true },
     });
+    const recentSourceMessages = await dependencies.prisma.sourceMessage.findMany({
+      where: { projectId: context.projectId },
+      orderBy: { createdAt: "desc" },
+      take: 12,
+      select: { id: true, channel: true, content: true },
+    });
+    const providerStartedAt = Date.now();
     const interpretation = dependencies.provider.interpretInterview
       ? await dependencies.provider.interpretInterview({
           projectId: context.projectId,
@@ -110,13 +119,21 @@ export async function submitInterviewResponse(
           responseSourceMessageId: response.sourceMessageId,
           requirements,
           previousTurns: context.turns.map((turn) => ({ role: turn.role, content: turn.content })),
+          recentSourceMessages: recentSourceMessages.reverse().map((message) => ({
+            ...message,
+            content: message.content.slice(0, 1200),
+          })),
         })
       : fallbackInterpretation();
+    const providerMs = Date.now() - providerStartedAt;
     const parsed = InterviewInterpretationSchema.safeParse(interpretation);
     if (!parsed.success) throw new AIProviderError("INVALID_AI_OUTPUT", "The AI interview response was invalid.");
     const conversational = withAssistantMessage(parsed.data);
     await applyInterpretation(dependencies.prisma, input, response.id, response.sourceMessageId, conversational);
-    return finalizeResponse(dependencies.prisma, { ...input, scope, requestHash }, conversational, response.id);
+    return finalizeResponse(dependencies.prisma, { ...input, scope, requestHash }, conversational, response.id, {
+      providerMs,
+      contextMessages: recentSourceMessages.length,
+    });
   } catch (error) {
     await markResponseFailed(dependencies.prisma, response.id, scope, input.idempotencyKey, error);
     if (error instanceof AppError) throw error;
@@ -324,6 +341,7 @@ async function finalizeResponse(
   input: { sessionId: string; userId: string; idempotencyKey: string; scope: string; requestHash: string },
   interpretation: InterviewInterpretation,
   responseId: string,
+  telemetry: { providerMs: number; contextMessages: number },
 ) {
   const result = await prisma.$transaction(async (transaction) => {
     const response = await transaction.interviewResponse.findUniqueOrThrow({ where: { id: responseId } });
@@ -361,6 +379,18 @@ async function finalizeResponse(
         actorId: input.userId,
         action: "INTERVIEW_RESPONSE_PROCESSED",
         metadata: { sessionId: input.sessionId, responseId, intent: interpretation.intent },
+      },
+    });
+    await transaction.auditEvent.create({
+      data: {
+        projectId: session.projectId,
+        actorId: input.userId,
+        action: "INTERVIEW_PROVIDER_TIMING_RECORDED",
+        metadata: {
+          sessionId: input.sessionId,
+          providerMs: telemetry.providerMs,
+          contextMessages: telemetry.contextMessages,
+        },
       },
     });
     return { projectId: session.projectId };
@@ -424,12 +454,18 @@ export async function ensureNextQuestion(prisma: PrismaClient, sessionId: string
 }
 
 async function chooseQuestion(prisma: PrismaClient, projectId: string, sessionId: string) {
-  const [clarifications, requirements, questions] = await Promise.all([
+  const [clarifications, requirements, questions, sourceMessages] = await Promise.all([
     prisma.clarification.findMany({ where: { projectId, status: "OPEN" }, orderBy: { createdAt: "asc" } }),
     prisma.requirement.findMany({ where: { projectId }, orderBy: { createdAt: "asc" } }),
     prisma.interviewQuestion.findMany({
       where: { sessionId },
       select: { clarificationId: true, requirementId: true, question: true },
+    }),
+    prisma.sourceMessage.findMany({
+      where: { projectId },
+      orderBy: { createdAt: "asc" },
+      take: 30,
+      select: { content: true },
     }),
   ]);
   const usedClarifications = new Set(questions.map((question) => question.clarificationId).filter(Boolean));
@@ -446,13 +482,55 @@ async function chooseQuestion(prisma: PrismaClient, projectId: string, sessionId
         item.validationStatus !== "VALID" ||
         (Array.isArray(item.unresolvedDecisions) && item.unresolvedDecisions.length > 0)),
   );
-  if (!unresolved) return undefined;
-  const decision = Array.isArray(unresolved.unresolvedDecisions) ? unresolved.unresolvedDecisions[0] : undefined;
-  return {
-    question: typeof decision === "string" ? decision : `Please clarify the requirement: ${unresolved.description}`,
-    priority: "HIGH" as const,
-    requirementId: unresolved.id,
-  };
+  if (unresolved) {
+    const decision = Array.isArray(unresolved.unresolvedDecisions) ? unresolved.unresolvedDecisions[0] : undefined;
+    return {
+      question: typeof decision === "string" ? decision : `Please clarify the requirement: ${unresolved.description}`,
+      priority: "HIGH" as const,
+      requirementId: unresolved.id,
+    };
+  }
+
+  const source = sourceMessages
+    .map((message) => message.content)
+    .join(" ")
+    .toLowerCase();
+  const asked = questions
+    .map((question) => question.question)
+    .join(" ")
+    .toLowerCase();
+  const candidates = [
+    {
+      topic: /timeline|ready|date|days|week|month|launch|deliver/.test(asked) ? "covered" : "timeline",
+      relevant:
+        /jaldi|soon|urgent|asap|launch|deadline|ready|deliver/.test(source) &&
+        !/\b\d+\s*(day|days|week|weeks|month|months)\b|\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b/.test(source),
+      question: "When do you need the first usable version ready? An exact date or a rough number of days is enough.",
+    },
+    {
+      topic: "payment",
+      relevant:
+        /e-?commerce|shop|store|product|order|sell/.test(source) &&
+        !/payment|upi|card|cash on delivery|cod|razorpay|stripe/.test(source),
+      question: "How should customers pay: online payment, cash on delivery, or both?",
+    },
+    {
+      topic: "admin",
+      relevant:
+        /e-?commerce|shop|store|product|order|sell/.test(source) &&
+        !/admin|dashboard|manage products|inventory|catalog/.test(source),
+      question: "Who will add products and manage orders after the store goes live?",
+    },
+    {
+      topic: "audience",
+      relevant: !/customer|user|buyer|visitor|client|seller/.test(source),
+      question: "Who is the main audience for this project?",
+    },
+  ];
+  const next = candidates.find(
+    (candidate) => candidate.relevant && candidate.topic !== "covered" && !asked.includes(candidate.topic),
+  );
+  return next ? { question: next.question, priority: "MEDIUM" as const } : undefined;
 }
 
 async function createQuestionIfRelevant(

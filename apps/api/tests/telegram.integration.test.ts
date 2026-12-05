@@ -114,9 +114,15 @@ describe("Telegram interview integration", () => {
     expect(bot.messages).toHaveLength(1);
     expect(bot.messages[0]?.text).toContain("AI Business Analyst");
     const session = await prisma.interviewSession.findFirstOrThrow({ where: { projectId: project.id } });
-    await prisma.interviewQuestion.create({
-      data: { sessionId: session.id, sequence: 1, question: "Which fields should the form collect?", priority: "HIGH" },
-    });
+    if (!(await prisma.interviewQuestion.findFirst({ where: { sessionId: session.id, status: "OPEN" } })))
+      await prisma.interviewQuestion.create({
+        data: {
+          sessionId: session.id,
+          sequence: 1,
+          question: "Which fields should the form collect?",
+          priority: "HIGH",
+        },
+      });
     const duplicate = await processTelegramUpdate(prisma, bot, provider, {
       update_id: 701,
       message: { message_id: 1, text: `/start ${link.token}`, chat: { id: 8844 }, from: { id: 99 } },

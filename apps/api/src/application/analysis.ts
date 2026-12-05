@@ -8,6 +8,100 @@ import { writeVersion } from "./egrr.js";
 
 type Dependencies = { prisma: PrismaClient; provider: AIProvider; model: string };
 
+export async function analyzeGuestRequest(
+  dependencies: Pick<Dependencies, "provider" | "model">,
+  originalRequest: string,
+) {
+  const sourceMessage = {
+    id: "guest-request",
+    content: originalRequest,
+    channel: "guest",
+    createdAt: new Date(),
+  };
+  try {
+    const providerOutput = await dependencies.provider.analyze({ projectId: "guest", messages: [sourceMessage] });
+    const parsedOutput = AnalysisOutputSchema.safeParse(providerOutput);
+    if (!parsedOutput.success)
+      throw new AIProviderError("INVALID_AI_OUTPUT", "The AI response did not match the required structure.");
+    const output = parsedOutput.data;
+    const requirements = output.requirements.map((candidate) => {
+      const evidence = candidate.evidence.map((item) => {
+        const validation = validateEvidence(item, sourceMessage, candidate.description);
+        return {
+          ...item,
+          validationStatus: validation.status,
+          semanticSupport: validation.semanticSupport,
+          sourceContentHash: validation.sourceContentHash,
+          validationReason: validation.reason ?? null,
+        };
+      });
+      const hasValidEvidence = evidence.some((item) => item.validationStatus === "VALID");
+      const classification =
+        candidate.classification === "CONFIRMED" && !hasValidEvidence ? "UNCLEAR" : candidate.classification;
+      return { ...candidate, classification, evidence };
+    });
+    const editableBrief = {
+      ...output.briefDraft,
+      scopeAmbiguities: output.scopeAmbiguities,
+    };
+    const copyReadyBrief = formatGuestBrief(
+      output.projectObjective,
+      requirements,
+      editableBrief,
+      output.clarificationQuestions,
+    );
+    return {
+      originalRequest,
+      projectObjective: output.projectObjective,
+      confirmedRequirements: requirements.filter((item) => item.classification === "CONFIRMED"),
+      unclearRequirements: requirements.filter(
+        (item) => item.classification === "UNCLEAR" || item.classification === "MISSING",
+      ),
+      missingDecisions: [
+        ...new Set([
+          ...output.briefDraft.unresolvedDecisions,
+          ...requirements.flatMap((item) => item.unresolvedDecisions),
+        ]),
+      ],
+      suggestedRequirements: requirements.filter((item) => item.classification === "SUGGESTED"),
+      deliverablesChecklist: output.briefDraft.deliverables,
+      clarificationQuestions: output.clarificationQuestions,
+      editableBrief,
+      copyReadyBrief,
+    };
+  } catch (error) {
+    if (error instanceof AIProviderError)
+      throw new AppError(
+        error.code,
+        error.message,
+        error.code === "AI_TIMEOUT" || error.code === "AI_UNAVAILABLE" || error.code === "AI_QUOTA_EXCEEDED"
+          ? 503
+          : 502,
+      );
+    throw error;
+  }
+}
+
+function formatGuestBrief(
+  objective: string | null,
+  requirements: AnalysisOutput["requirements"],
+  brief: AnalysisOutput["briefDraft"] & { scopeAmbiguities: string[] },
+  questions: AnalysisOutput["clarificationQuestions"],
+): string {
+  const lines = [`# Project Brief`, ``, `## Objective`, objective ?? "Unresolved", ``, `## Requirements`];
+  for (const item of requirements)
+    lines.push(`- [${item.classification === "CONFIRMED" ? "x" : " "}] ${item.description}`);
+  lines.push(
+    ``,
+    `## Deliverables`,
+    ...brief.deliverables.map((item) => `- [ ] ${item}`),
+    ``,
+    `## Open Questions`,
+    ...questions.map((item) => `- (${item.priority}) ${item.question}`),
+  );
+  return lines.join("\n");
+}
+
 export async function runProjectAnalysis(
   dependencies: Dependencies,
   input: { projectId: string; idempotencyKey: string },

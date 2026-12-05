@@ -20,6 +20,24 @@ paths:
       summary: API version
       responses:
         "200": { description: Current API version }
+  /api/v1/guest/analysis:
+    post:
+      summary: Analyze a client request without registration
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [request]
+              properties:
+                request: { type: string, minLength: 20, maxLength: 20000 }
+      responses:
+        "200": { description: Stateless evidence-gated project brief }
+        "400": { description: Invalid or too-short request }
+        "429": { description: Guest rate limit or concurrency limit }
+        "502": { description: Invalid AI provider output }
+        "503": { description: Provider timeout, quota, or unavailable service }
   /api/v1/projects/{projectId}/readiness:
     get:
       summary: Evaluate backend-owned project readiness

@@ -1,17 +1,32 @@
 import { Router } from "express";
 import type { PrismaClient, Prisma } from "@prisma/client";
 import { z } from "zod";
-import { runProjectAnalysis } from "../../application/analysis.js";
+import { analyzeGuestRequest, runProjectAnalysis } from "../../application/analysis.js";
+import { GuestAnalysisRequestSchema, GuestAnalysisResponseSchema } from "@clarivo/contracts";
 import { projectMembership, requireRole } from "../../application/projects.js";
 import { type AIProvider } from "../../integrations/ai/provider.js";
 import { requireAuth, requireCsrf } from "../auth.js";
 import { AppError } from "../errors.js";
 import { parseBody } from "../validation.js";
+import { enterGuestAnalysis } from "../guest-rate-limit.js";
 
 const briefUpdateSchema = z.object({ content: z.record(z.unknown()), version: z.number().int().positive() });
 
 export function analysisRouter(dependencies: { prisma: PrismaClient; provider: AIProvider; model: string }): Router {
   const router = Router();
+  router.post("/api/v1/guest/analysis", async (request, response, next) => {
+    let leave: (() => void) | undefined;
+    try {
+      const body = parseBody(GuestAnalysisRequestSchema, request.body);
+      leave = enterGuestAnalysis(request.ip ?? "unknown");
+      const result = GuestAnalysisResponseSchema.parse(await analyzeGuestRequest(dependencies, body.request));
+      response.json(result);
+    } catch (error) {
+      next(error);
+    } finally {
+      leave?.();
+    }
+  });
   router.use("/api/v1/projects", requireAuth());
 
   router.post("/api/v1/projects/:projectId/analysis", requireCsrf, async (request, response, next) => {

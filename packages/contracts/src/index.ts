@@ -15,6 +15,45 @@ export const CreateSourceMessageSchema = z.object({
   content: z.string().trim().min(1).max(100_000),
   channel: z.string().trim().min(1).max(40).default("website"),
 });
+export const GuestAnalysisRequestSchema = z.object({
+  request: z.string().trim().min(20).max(20_000),
+});
+export const GuestEvidenceSchema = z.object({
+  sourceMessageId: z.string(),
+  quotation: z.string(),
+  startOffset: z.number().int().nonnegative(),
+  endOffset: z.number().int().nonnegative(),
+  validationStatus: z.enum(["VALID", "INVALID"]),
+  semanticSupport: z.boolean(),
+  validationReason: z.string().nullable(),
+});
+export const GuestRequirementSchema = z.object({
+  description: z.string(),
+  category: z.enum(["FUNCTIONAL", "NON_FUNCTIONAL", "DELIVERABLE"]),
+  classification: z.enum(["CONFIRMED", "UNCLEAR", "MISSING", "SUGGESTED"]),
+  evidence: z.array(GuestEvidenceSchema),
+  unresolvedDecisions: z.array(z.string()),
+});
+export const GuestAnalysisResponseSchema = z.object({
+  originalRequest: z.string(),
+  projectObjective: z.string().nullable(),
+  confirmedRequirements: z.array(GuestRequirementSchema),
+  unclearRequirements: z.array(GuestRequirementSchema),
+  missingDecisions: z.array(z.string()),
+  suggestedRequirements: z.array(GuestRequirementSchema),
+  deliverablesChecklist: z.array(z.string()),
+  clarificationQuestions: z.array(z.object({ question: z.string(), priority: z.enum(["HIGH", "MEDIUM", "LOW"]) })),
+  editableBrief: z.object({
+    objective: z.string().nullable(),
+    scope: z.array(z.string()),
+    deliverables: z.array(z.string()),
+    nonFunctionalRequirements: z.array(z.string()),
+    clientResponsibilities: z.array(z.string()),
+    unresolvedDecisions: z.array(z.string()),
+    scopeAmbiguities: z.array(z.string()),
+  }),
+  copyReadyBrief: z.string(),
+});
 export const AddProjectMemberSchema = z.object({
   email: z.string().email().max(320),
   role: z.enum(["COLLABORATOR", "CLIENT"]),

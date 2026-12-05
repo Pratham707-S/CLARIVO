@@ -157,6 +157,14 @@ enum TelegramDeliveryStatus {
   FAILED
 }
 
+enum ReportJobStatus {
+  PENDING
+  RUNNING
+  SUCCEEDED
+  RETRYABLE_FAILED
+  FAILED
+}
+
 model User {
   id          String          @id @default(cuid())
   email       String          @unique
@@ -203,6 +211,7 @@ model Project {
   telegramConnections TelegramConnection[]
   intakeLinks IntakeLink[]
   intakeSessions IntakeSession[]
+  reportJobs ReportJob[]
 }
 
 model ProjectMember {
@@ -344,6 +353,24 @@ model BriefDraft {
   updatedAt      DateTime    @updatedAt
   project        Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
   analysisRun    AnalysisRun? @relation(fields: [analysisRunId], references: [id], onDelete: SetNull)
+}
+
+model ReportJob {
+  id                 String         @id @default(cuid())
+  projectId          String
+  sourceVersion      Int
+  status             ReportJobStatus @default(PENDING)
+  attempts           Int            @default(0)
+  maxAttempts        Int            @default(3)
+  nextAttemptAt      DateTime       @default(now())
+  lockedAt           DateTime?
+  errorCode          String?
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+  completedAt        DateTime?
+  project            Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  @@unique([projectId, sourceVersion])
+  @@index([status, nextAttemptAt])
 }
 
 model RequirementVersion {

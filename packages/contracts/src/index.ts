@@ -76,6 +76,21 @@ export const PublicIntakeMessageSchema = z.object({
   expectedStateVersion: z.number().int().positive(),
 });
 export const CompleteInterviewSchema = z.object({ expectedStateVersion: z.number().int().positive() });
+export const ReportJobStatusSchema = z.enum(["PENDING", "RUNNING", "SUCCEEDED", "RETRYABLE_FAILED", "FAILED"]);
+export const ReportJobViewSchema = z.object({
+  id: z.string(),
+  status: ReportJobStatusSchema,
+  attempts: z.number().int().nonnegative(),
+  errorCode: z.string().nullable(),
+  updatedAt: z.string().or(z.date()),
+});
+export const ClientActionSchema = z.object({
+  id: z.string(),
+  type: z.string(),
+  status: z.string(),
+  description: z.string(),
+  sourceId: z.string(),
+});
 export const RequirementCategorySchema = z.enum(["FUNCTIONAL", "NON_FUNCTIONAL", "DELIVERABLE"]);
 export const RequirementClassificationSchema = z.enum(["CONFIRMED", "UNCLEAR", "MISSING", "SUGGESTED"]);
 export const EvidenceCandidateSchema = z.object({
@@ -389,6 +404,8 @@ export type CreateIntakeLink = z.infer<typeof CreateIntakeLinkSchema>;
 export type PublicIntakeStart = z.infer<typeof PublicIntakeStartSchema>;
 export type PublicIntakeMessage = z.infer<typeof PublicIntakeMessageSchema>;
 export type CompleteInterview = z.infer<typeof CompleteInterviewSchema>;
+export type ReportJobView = z.infer<typeof ReportJobViewSchema>;
+export type ClientAction = z.infer<typeof ClientActionSchema>;
 export type EvidenceCandidate = z.infer<typeof EvidenceCandidateSchema>;
 export type AnalysisOutput = z.infer<typeof AnalysisOutputSchema>;
 export type RequirementView = z.infer<typeof RequirementViewSchema>;

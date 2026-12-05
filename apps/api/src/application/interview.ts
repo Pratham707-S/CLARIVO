@@ -6,7 +6,7 @@ import { detectConflicts, recomputeBlockers, reviseRequirement } from "./egrr.js
 import { projectMembership } from "./projects.js";
 import type { AIProvider, AIProviderInvocationTelemetry } from "../integrations/ai/provider.js";
 import { AIProviderError } from "../integrations/ai/provider.js";
-import { refreshDraftReport } from "./report.js";
+import { enqueueReportRefresh } from "./report.js";
 
 type InterviewDependencies = { prisma: PrismaClient; provider: AIProvider; model: string };
 
@@ -206,7 +206,7 @@ export async function completeInterview(
     });
     return session.projectId;
   });
-  const report = await refreshDraftReport(prisma, projectId);
+  const report = await enqueueReportRefresh(prisma, projectId, input.expectedStateVersion + 1);
   return { session: await getInterviewView(prisma, input.sessionId), report };
 }
 
@@ -458,7 +458,7 @@ async function finalizeResponse(
   )
     await ensureNextQuestion(prisma, input.sessionId);
   const session = await getInterviewView(prisma, input.sessionId);
-  const report = await refreshDraftReport(prisma, result.projectId);
+  const report = await enqueueReportRefresh(prisma, result.projectId, session.stateVersion);
   const requirements = await prisma.requirement.findMany({
     where: { projectId: result.projectId },
     orderBy: { createdAt: "asc" },

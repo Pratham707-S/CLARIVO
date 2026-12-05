@@ -14,6 +14,7 @@ import { interviewRouter } from "./http/routes/interview.js";
 import { agreementRouter } from "./http/routes/agreement.js";
 import { telegramRouter } from "./http/routes/telegram.js";
 import { intakeRouter } from "./http/routes/intake.js";
+import { reportsRouter } from "./http/routes/reports.js";
 
 export function createApp(
   options: { prisma?: ReturnType<typeof createPrismaClient>; aiProvider?: AIProvider } = {},
@@ -52,6 +53,7 @@ export function createApp(
   app.use(agreementRouter({ prisma }));
   app.use(telegramRouter({ prisma, env, provider }));
   app.use(intakeRouter({ prisma, provider, model: env.GEMINI_MODEL }));
+  app.use(reportsRouter({ prisma }));
   app.use((_request, response) =>
     response.status(404).json({
       error: { code: "NOT_FOUND", message: "Route not found.", requestId: response.getHeader("x-request-id") },

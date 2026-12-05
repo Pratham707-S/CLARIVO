@@ -22,3 +22,13 @@ The first response contains the current interview view, the assistant interpreta
 ## Existing authenticated API groups
 
 Use the shared contracts in `packages/contracts` for authentication, projects, analysis, EGRR, interviews, readiness, snapshots, agreements and Telegram. Authenticated mutations require the CSRF header and use `Idempotency-Key` where the route requires it. The frontend must render backend-owned readiness, approval and classification states rather than recomputing them.
+
+## Portal read models
+
+- Developer overview: `GET /api/v1/projects/:projectId/overview`.
+- Developer report and processing state: `GET /api/v1/projects/:projectId/report`.
+- Failed report retry: `POST /api/v1/projects/:projectId/report/jobs/:jobId/retry` with CSRF and an idempotency key.
+- Assigned client view: `GET /api/v1/projects/:projectId/client-view`.
+- Client action centre: `GET /api/v1/projects/:projectId/actions`.
+
+The developer overview and report routes require owner or collaborator access. Client routes expose only assigned-project data. Report processing states are `NOT_STARTED`, `PENDING`, `RUNNING`, `SUCCEEDED`, `RETRYABLE_FAILED` and `FAILED`.

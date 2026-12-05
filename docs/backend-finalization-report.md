@@ -13,6 +13,8 @@ This checkpoint adds the missing capability-bound website intake path without ch
 - Public interview session retrieval, message submission and explicit completion.
 - Idempotency and same-key/different-payload protection for intake initialization.
 - Automatic draft-report refresh after each successful interview response and completion.
+- PostgreSQL-backed report jobs with bounded retry, duplicate claim protection and stale-worker recovery.
+- Developer overview, report-processing and client-safe project read models.
 - Shared contracts and an isolated frontend API binding file.
 
 ## Security boundary
@@ -26,10 +28,11 @@ Public intake requests never receive a project identifier as authorization. They
 - API typecheck: passed.
 - API build: passed.
 - Migration consistency check: passed for the existing seven migration pairs.
+- Migration consistency check: passed for nine legacy/recovered migration pairs, including intake and report jobs.
 - Non-destructive API/contract tests: 24 passed across 6 files.
 - Full destructive integration suite: not run because it cleans a database and requires a separately verified local `*_test` database.
 - Live Gemini, Neon, Telegram and browser intake journey: not verified in this checkpoint.
 
 ## Known limitations
 
-The new migration has not been applied to any database in this checkpoint. OpenAPI remains incomplete outside the newly added implementation documentation. Automatic report refresh is durable through the persisted `BriefDraft`, but there is no separate background job record or retry queue. The existing frontend visual work remains unmodified; the new binding is an integration foundation, not a completed client portal UI.
+The new migrations have not been applied to any database in this checkpoint because Docker/PostgreSQL was unavailable and the active database is `localhost:5432/clarivo`, which is not a safe destructive-test target. OpenAPI remains incomplete for some older routes. The existing frontend visual work remains unmodified; the new bindings are integration foundations, not completed portal screens. Live Gemini, Neon, Telegram and browser verification remain pending.

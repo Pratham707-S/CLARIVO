@@ -23,6 +23,7 @@ export function createApp(
   const app = express();
   app.locals.prisma = prisma;
   app.disable("x-powered-by");
+  app.set("trust proxy", env.TRUST_PROXY === "true");
   app.use(requestId);
   app.use(express.json({ limit: "256kb" }));
   const origins = env.CORS_ORIGINS.split(",")
@@ -41,7 +42,7 @@ export function createApp(
     next();
   });
   app.use(healthRouter({ prisma }));
-  app.use(authRouter({ prisma, secureCookies: process.env.NODE_ENV === "production" }));
+  app.use(authRouter({ prisma, secureCookies: env.NODE_ENV === "production" }));
   app.use(projectsRouter({ prisma }));
   app.use(analysisRouter({ prisma, provider, model: env.GEMINI_MODEL }));
   app.use(egrrRouter({ prisma }));

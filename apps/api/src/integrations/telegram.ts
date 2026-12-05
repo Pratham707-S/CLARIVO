@@ -12,7 +12,11 @@ export interface TelegramBotClient {
   sendMessage(chatId: string, text: string): Promise<void>;
 }
 
-export class TelegramApiClient implements TelegramBotClient {
+export interface TelegramPollingClient extends TelegramBotClient {
+  getUpdates(offset: number | undefined, timeoutSeconds: number, signal: AbortSignal): Promise<TelegramUpdate[]>;
+}
+
+export class TelegramApiClient implements TelegramPollingClient {
   constructor(
     private readonly token: string,
     private readonly timeoutMs: number,
@@ -44,6 +48,31 @@ export class TelegramApiClient implements TelegramBotClient {
     void lastError;
     throw new AppError("TELEGRAM_DELIVERY_FAILED", "Telegram could not receive the message.", 503);
   }
+
+  async getUpdates(offset: number | undefined, timeoutSeconds: number, signal: AbortSignal): Promise<TelegramUpdate[]> {
+    const query = new URLSearchParams({
+      timeout: String(timeoutSeconds),
+      allowed_updates: JSON.stringify(["message"]),
+    });
+    if (offset !== undefined) query.set("offset", String(offset));
+    for (let attempt = 1; attempt <= this.maxAttempts; attempt += 1) {
+      try {
+        const response = await fetch(`https://api.telegram.org/bot${this.token}/getUpdates?${query}`, { signal });
+        const payload = (await response.json()) as { ok?: boolean; result?: unknown };
+        if (!response.ok || payload.ok !== true || !Array.isArray(payload.result))
+          throw new Error("TELEGRAM_API_ERROR");
+        const updates = payload.result
+          .map((item) => TelegramWebhookUpdateSchema.safeParse(item))
+          .filter((item): item is { success: true; data: TelegramUpdate } => item.success)
+          .map((item) => item.data);
+        return updates;
+      } catch (error) {
+        if (signal.aborted) throw error;
+        if (attempt < this.maxAttempts) await new Promise((resolve) => setTimeout(resolve, 100 * attempt));
+      }
+    }
+    throw new AppError("TELEGRAM_POLL_FAILED", "Telegram updates could not be retrieved.", 503);
+  }
 }
 
 export function createTelegramClient(
@@ -52,6 +81,89 @@ export function createTelegramClient(
   return env.TELEGRAM_BOT_TOKEN
     ? new TelegramApiClient(env.TELEGRAM_BOT_TOKEN, env.TELEGRAM_API_TIMEOUT_MS, env.TELEGRAM_MAX_ATTEMPTS)
     : undefined;
+}
+
+export type TelegramPollingLogger = Pick<Console, "info" | "warn">;
+
+export class TelegramPollingRunner {
+  private stopped = false;
+  private offset: number | undefined;
+  private activeRequest: AbortController | undefined;
+
+  constructor(
+    private readonly client: TelegramPollingClient,
+    private readonly processUpdate: (update: TelegramUpdate) => Promise<unknown>,
+    private readonly timeoutSeconds: number,
+    private readonly intervalMs: number,
+    private readonly logger: TelegramPollingLogger = console,
+  ) {}
+
+  async start(): Promise<void> {
+    this.logger.info("Telegram polling started.");
+    while (!this.stopped) {
+      this.activeRequest = new AbortController();
+      try {
+        const updates = await this.client.getUpdates(this.offset, this.timeoutSeconds, this.activeRequest.signal);
+        for (const update of updates) {
+          if (this.stopped) break;
+          let processed = false;
+          for (let attempt = 1; attempt <= 2 && !processed; attempt += 1) {
+            try {
+              await this.processUpdate(update);
+              processed = true;
+            } catch (error) {
+              if (attempt === 2) {
+                this.logger.warn(`Telegram update ${update.update_id} failed after bounded retries.`);
+                void error;
+              }
+            }
+          }
+          // Advance exactly once after the bounded processing attempt. Database
+          // update-id deduplication prevents duplicate AI work on re-delivery.
+          this.offset = update.update_id + 1;
+        }
+      } catch (error) {
+        if (!this.stopped) this.logger.warn("Telegram polling request failed; retrying.");
+        void error;
+      } finally {
+        this.activeRequest = undefined;
+      }
+      if (!this.stopped) await new Promise((resolve) => setTimeout(resolve, this.intervalMs));
+    }
+    this.logger.info("Telegram polling stopped.");
+  }
+
+  stop(): void {
+    this.stopped = true;
+    this.activeRequest?.abort();
+  }
+}
+
+export function createTelegramPollingRunner(
+  prisma: PrismaClient,
+  provider: AIProvider,
+  env: Pick<
+    Env,
+    | "TELEGRAM_BOT_TOKEN"
+    | "TELEGRAM_API_TIMEOUT_MS"
+    | "TELEGRAM_MAX_ATTEMPTS"
+    | "TELEGRAM_POLL_TIMEOUT_SEC"
+    | "TELEGRAM_POLL_INTERVAL_MS"
+    | "TELEGRAM_WEBHOOK_URL"
+  >,
+  logger?: TelegramPollingLogger,
+): TelegramPollingRunner | undefined {
+  if (!env.TELEGRAM_BOT_TOKEN) return undefined;
+  if (env.TELEGRAM_WEBHOOK_URL)
+    throw new AppError("TELEGRAM_MODE_CONFLICT", "Polling requires an empty webhook URL.", 409);
+  const client = new TelegramApiClient(env.TELEGRAM_BOT_TOKEN, env.TELEGRAM_API_TIMEOUT_MS, env.TELEGRAM_MAX_ATTEMPTS);
+  return new TelegramPollingRunner(
+    client,
+    (update) => processTelegramUpdate(prisma, client, provider, update),
+    env.TELEGRAM_POLL_TIMEOUT_SEC,
+    env.TELEGRAM_POLL_INTERVAL_MS,
+    logger,
+  );
 }
 
 export async function createTelegramLinkToken(

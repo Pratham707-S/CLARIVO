@@ -1,5 +1,12 @@
-import "dotenv/config";
+import { config } from "dotenv";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { z } from "zod";
+
+// The API can be started from the repository root or apps/api. Always load the
+// repository .env explicitly; dotenv's cwd-only default made local credentials
+// disappear when the package script was invoked directly.
+config({ path: resolve(dirname(fileURLToPath(import.meta.url)), "../../../../.env") });
 
 const EnvSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -15,8 +22,12 @@ const EnvSchema = z.object({
   AI_MAX_INPUT_CHARS: z.coerce.number().int().min(1000).max(1_000_000).default(100_000),
   TELEGRAM_BOT_TOKEN: z.string().optional(),
   TELEGRAM_WEBHOOK_SECRET: z.string().min(16).optional(),
+  TELEGRAM_WEBHOOK_URL: z.string().url().optional().or(z.literal("")),
+  TELEGRAM_MODE: z.enum(["webhook", "polling"]).default("webhook"),
   TELEGRAM_API_TIMEOUT_MS: z.coerce.number().int().min(1000).max(30000).default(10000),
   TELEGRAM_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(3).default(2),
+  TELEGRAM_POLL_TIMEOUT_SEC: z.coerce.number().int().min(1).max(30).default(10),
+  TELEGRAM_POLL_INTERVAL_MS: z.coerce.number().int().min(100).max(30000).default(1000),
   CORS_ORIGINS: z.string().default(""),
 });
 

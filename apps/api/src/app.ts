@@ -22,6 +22,7 @@ export function createApp(
   const provider = options.aiProvider ?? new GeminiProvider(env);
   const app = express();
   app.locals.prisma = prisma;
+  app.locals.provider = provider;
   app.disable("x-powered-by");
   app.set("trust proxy", env.TRUST_PROXY === "true");
   app.use(requestId);

@@ -23,6 +23,8 @@ export function telegramRouter(dependencies: { prisma: PrismaClient; env: Env; p
     try {
       if (!bot || !dependencies.env.TELEGRAM_WEBHOOK_SECRET)
         throw new AppError("TELEGRAM_NOT_CONFIGURED", "Telegram integration is not configured.", 503);
+      if (dependencies.env.TELEGRAM_MODE === "polling")
+        throw new AppError("TELEGRAM_MODE_CONFLICT", "Telegram webhook mode is disabled while polling is active.", 409);
       if (request.header("x-telegram-bot-api-secret-token") !== dependencies.env.TELEGRAM_WEBHOOK_SECRET)
         throw new AppError("TELEGRAM_WEBHOOK_UNAUTHORIZED", "The Telegram webhook secret is invalid.", 401);
       const result = await processTelegramUpdate(dependencies.prisma, bot, dependencies.provider, request.body);

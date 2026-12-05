@@ -5,6 +5,8 @@ import {
   createTelegramLinkToken,
   processTelegramUpdate,
   revokeTelegramConnection,
+  TelegramPollingRunner,
+  type TelegramPollingClient,
   type TelegramBotClient,
 } from "../src/integrations/telegram.js";
 import { MockAIProvider } from "../src/integrations/ai/mock.js";
@@ -15,6 +17,15 @@ class FakeTelegramBot implements TelegramBotClient {
   messages: Array<{ chatId: string; text: string }> = [];
   async sendMessage(chatId: string, text: string) {
     this.messages.push({ chatId, text });
+  }
+}
+
+class FakePollingClient implements TelegramPollingClient {
+  calls = 0;
+  async sendMessage() {}
+  async getUpdates() {
+    this.calls += 1;
+    return this.calls === 1 ? [{ update_id: 9901 }] : [];
   }
 }
 
@@ -35,6 +46,24 @@ describe("Telegram interview integration", () => {
     await prisma.project.deleteMany();
     await prisma.session.deleteMany();
     await prisma.user.deleteMany();
+  });
+
+  it("polls each update once and stops cleanly", async () => {
+    const client = new FakePollingClient();
+    const processed: number[] = [];
+    const runner = new TelegramPollingRunner(
+      client,
+      async (update) => {
+        processed.push(update.update_id);
+        runner.stop();
+      },
+      1,
+      100,
+      { info: () => undefined, warn: () => undefined },
+    );
+    await runner.start();
+    expect(processed).toEqual([9901]);
+    expect(client.calls).toBe(1);
   });
   afterAll(async () => prisma.$disconnect());
 

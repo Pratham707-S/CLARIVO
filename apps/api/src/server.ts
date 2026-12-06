@@ -10,7 +10,7 @@ const app = createApp({ prisma });
 const telegramPolling =
   env.TELEGRAM_MODE === "polling" ? createTelegramPollingRunner(prisma, app.locals.provider, env) : undefined;
 const stopReportWorker = startReportWorker(prisma);
-const server = app.listen(env.PORT, () => console.log(`CLARIVO API listening on port ${env.PORT}`));
+const server = app.listen(env.PORT, "0.0.0.0", () => console.log(`CLARIVO API listening on port ${env.PORT}`));
 if (telegramPolling) void telegramPolling.start();
 
 async function shutdown(signal: string): Promise<void> {

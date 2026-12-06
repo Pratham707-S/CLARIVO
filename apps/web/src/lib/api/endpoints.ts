@@ -35,6 +35,12 @@ export interface ProjectListResponse {
   projects: ProjectSummary[];
 }
 
+export interface ProjectInvitation {
+  email: string;
+  projectName: string;
+  expiresAt: string;
+}
+
 export interface ProjectSourceMessage {
   id: string;
   projectId: string;
@@ -256,6 +262,30 @@ export const clarivoApi = {
         method: "POST",
       }),
     me: (signal?: AbortSignal) => apiRequest<AuthResponse>("/api/v1/auth/me", signal ? { signal } : {}),
+  },
+  invitations: {
+    get: (token: string, signal?: AbortSignal) =>
+      apiRequest<{ invitation: ProjectInvitation }>(
+        `/api/v1/invitations/${encodeURIComponent(token)}`,
+        signal ? { signal } : {},
+      ),
+    accept: (token: string, password: string) =>
+      apiRequest<{
+        user: AuthUser;
+        project: { id: string; name: string };
+      }>(`/api/v1/invitations/${encodeURIComponent(token)}/accept`, {
+        method: "POST",
+        body: { password },
+        includeCsrf: false,
+      }),
+    create: (projectId: string, email: string, expiresInHours = 72) =>
+      apiRequest<{
+        member: { user: AuthUser; role: string } | null;
+        invitation: (ProjectInvitation & { token: string; url: string }) | null;
+      }>(`/api/v1/projects/${encodeURIComponent(projectId)}/invitations`, {
+        method: "POST",
+        body: { email, expiresInHours },
+      }),
   },
   projects: {
     list: (signal?: AbortSignal) => apiRequest<ProjectListResponse>("/api/v1/projects", signal ? { signal } : {}),

@@ -123,6 +123,8 @@ export function TelegramIntegrationClient() {
   const [copied, setCopied] = useState(false);
   const [linking, setLinking] = useState(false);
   const [creatingProject, setCreatingProject] = useState(false);
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviting, setInviting] = useState(false);
   const sequence = useRef(0);
 
   const navigate = useCallback(
@@ -268,6 +270,33 @@ export function TelegramIntegrationClient() {
       );
     } finally {
       setLinking(false);
+    }
+  };
+
+  const inviteClient = async () => {
+    if (!projectId || !inviteEmail.trim()) {
+      setActionError("Enter the client email before sending an invitation.");
+      return;
+    }
+    setInviting(true);
+    setActionError(null);
+    try {
+      const result = await clarivoApi.invitations.create(projectId, inviteEmail.trim());
+      setInviteEmail("");
+      if (result.member) {
+        setActionError(`Client ${result.member.user.email} is now authorized for this project.`);
+      } else if (result.invitation) {
+        setActionError(
+          `Invitation created for ${result.invitation.email}. Share: ${window.location.origin}${result.invitation.url}`,
+        );
+      }
+      await loadProject(projectId, true);
+    } catch (cause) {
+      setActionError(
+        cause instanceof ClarivoApiError || cause instanceof Error ? cause.message : "Unable to invite this client.",
+      );
+    } finally {
+      setInviting(false);
     }
   };
 
@@ -417,6 +446,24 @@ export function TelegramIntegrationClient() {
                 <Link2 className="h-4 w-4 shrink-0 text-[#2563EB]" /> Optional manual client invitation
               </summary>
               <div className="mt-3 flex flex-col gap-2 lg:flex-row lg:items-center">
+                <div className="flex min-w-0 flex-1 gap-2">
+                  <input
+                    type="email"
+                    value={inviteEmail}
+                    onChange={(event) => setInviteEmail(event.target.value)}
+                    placeholder="client@email.com"
+                    aria-label="Client email for invitation"
+                    className="min-w-0 flex-1 rounded-lg border border-white/90 bg-white/75 px-2 py-1.5 text-[11px] outline-none focus:border-[#2563EB]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void inviteClient()}
+                    disabled={inviting || !projectId}
+                    className="rounded-lg border border-blue-200 bg-blue-50/80 px-3 py-1.5 text-[11px] font-semibold text-[#2563EB] disabled:opacity-60"
+                  >
+                    {inviting ? "Inviting…" : "Invite Client"}
+                  </button>
+                </div>
                 {link ? (
                   <>
                     <input

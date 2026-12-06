@@ -45,7 +45,10 @@ export async function getProjectInvitation(prisma: PrismaClient, token: string) 
 }
 
 export async function acceptProjectInvitation(prisma: PrismaClient, token: string, password: string) {
-  const invitation = await prisma.projectInvitation.findUnique({ where: { tokenHash: hash(token) } });
+  const invitation = await prisma.projectInvitation.findUnique({
+    where: { tokenHash: hash(token) },
+    include: { project: { select: { id: true, name: true } } },
+  });
   if (!invitation || invitation.acceptedAt || invitation.revokedAt || invitation.expiresAt <= new Date())
     throw new AppError("INVITATION_INVALID", "This client invitation is invalid or expired.", 410);
   const passwordHash = await argon2.hash(password, { type: argon2.argon2id });
@@ -74,5 +77,5 @@ export async function acceptProjectInvitation(prisma: PrismaClient, token: strin
     });
     return created;
   });
-  return { user: { id: user.id, email: user.email }, sessionToken };
+  return { user: { id: user.id, email: user.email }, project: invitation.project, sessionToken };
 }

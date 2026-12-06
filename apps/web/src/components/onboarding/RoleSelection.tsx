@@ -72,17 +72,17 @@ export function RoleSelection() {
   return (
     <div className="relative min-h-dvh w-full overflow-x-hidden">
       <ExperimentABackground paused />
-      <CenterLightBeam refined className="top-[180px] sm:top-[220px] z-0" />
+      <CenterLightBeam refined className="top-[160px] sm:top-[195px] z-0" />
 
       <OnboardingHeader />
 
-      <main className="relative z-10 mx-auto flex w-full max-w-[1120px] flex-col items-center px-5 pt-6 pb-14 sm:px-8 sm:pt-10">
+      <main className="relative z-10 mx-auto flex w-full max-w-[1360px] flex-col items-center px-5 pt-4 pb-10 sm:px-8 sm:pt-7">
         {/* Eyebrow pill */}
         <motion.div
           initial={prefersReducedMotion ? false : { opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
           transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.35 }}
-          className="inline-flex items-center gap-2 rounded-full border border-white/90 bg-white/75 px-3.5 py-1.5 text-[11px] font-bold tracking-[0.14em] text-[#2563EB] uppercase shadow-[0_6px_18px_-8px_rgba(37,99,235,0.2)] backdrop-blur-md"
+          className="inline-flex items-center gap-2 rounded-full border border-white/85 bg-white/55 px-4 py-1.5 text-[11.5px] font-bold tracking-[0.14em] text-[#2563EB] uppercase shadow-[0_6px_18px_-8px_rgba(37,99,235,0.2),inset_0_1px_0_rgba(255,255,255,0.9)] backdrop-blur-xl"
         >
           <Sparkles className="h-3.5 w-3.5" />
           <span>YOUR JOURNEY STARTS HERE</span>
@@ -95,16 +95,16 @@ export function RoleSelection() {
           transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.42, delay: 0.06 }}
           className="mt-4 text-center"
         >
-          <h1 className="font-display text-[clamp(2rem,4.6vw,3.35rem)] font-bold leading-[1.08] tracking-[-0.03em] text-[#10152E]">
+          <h1 className="font-display text-[clamp(2.15rem,4.4vw,3.65rem)] font-bold leading-[1.06] tracking-[-0.03em] text-[#10152E]">
             Great projects begin with <span className="clarivo-gradient-accent">clarity.</span>
           </h1>
-          <p className="mt-2.5 text-[15px] font-medium text-[#526080] sm:text-[16.5px]">
+          <p className="mt-2.5 text-[16px] font-medium text-[#475569] sm:text-[18px]">
             Choose how you&apos;d like to experience CLARIVO.
           </p>
         </motion.div>
 
-        {/* Side-by-side Role Cards */}
-        <div className="mt-8 grid w-full max-w-[920px] grid-cols-1 gap-6 lg:grid-cols-2">
+        {/* Wide Side-by-Side Glass Role Cards */}
+        <div className="mt-8 grid w-full max-w-[1260px] grid-cols-1 gap-6 lg:grid-cols-2 lg:gap-7">
           <RoleCard
             variant="developer"
             delay={0.12}
@@ -124,7 +124,7 @@ export function RoleSelection() {
           <RoleCard
             variant="client"
             delay={0.18}
-            icon={<User className="h-5 w-5 text-[#7047EB]" />}
+            icon={<User className="h-5 w-5" />}
             title="I'm a Client"
             description="Share your vision and let AI turn your ideas into clear project requirements."
             highlights={["Personal AI Business Analyst.", "Intelligent project discovery.", "Clear project scope."]}
@@ -133,9 +133,9 @@ export function RoleSelection() {
             onAction={handleContinueClient}
             footerSlot={
               showClientAccessPanel ? (
-                <div className="mt-4 rounded-2xl border border-white/90 bg-white/80 p-3.5 text-left shadow-xs">
-                  <p className="text-[12px] font-semibold text-[#10152E]">Client Access Required</p>
-                  <p className="mt-0.5 text-[11.5px] text-[#526080]">
+                <div className="mt-5 rounded-2xl border border-white/85 bg-white/70 p-4 text-left shadow-xs backdrop-blur-md">
+                  <p className="text-[12.5px] font-semibold text-[#10152E]">Client Access Required</p>
+                  <p className="mt-0.5 text-[12px] text-[#526080]">
                     {clientNotice ?? "Enter your secure intake token or sign in to access your project workspace."}
                   </p>
                   <div className="mt-2.5 flex gap-2">
@@ -147,19 +147,19 @@ export function RoleSelection() {
                         onChange={(e) => setIntakeTokenInput(e.target.value)}
                         placeholder="Paste intake token..."
                         aria-label="Client intake token"
-                        className="w-full rounded-lg border border-slate-200 bg-white py-1.5 pr-2.5 pl-8 text-[12px] text-[#10152E] focus:border-[#7047EB] focus:outline-none"
+                        className="w-full rounded-lg border border-slate-200 bg-white py-1.5 pr-2.5 pl-8 text-[12.5px] text-[#10152E] focus:border-[#7047EB] focus:outline-none"
                       />
                     </div>
                     <button
                       type="button"
                       onClick={handleClientTokenSubmit}
-                      className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-[#7047EB] px-3 py-1.5 text-[12px] font-semibold text-white hover:brightness-105"
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-[#7047EB] px-3.5 py-1.5 text-[12.5px] font-semibold text-white hover:brightness-105"
                     >
                       <span>Open</span>
                       <ArrowRight className="h-3 w-3" />
                     </button>
                   </div>
-                  <div className="mt-2 flex items-center justify-between text-[11.5px]">
+                  <div className="mt-2 flex items-center justify-between text-[12px]">
                     <Link href="/login?next=/client/dashboard" className="font-semibold text-[#2563EB] hover:underline">
                       Sign in as existing client →
                     </Link>
@@ -170,7 +170,7 @@ export function RoleSelection() {
           />
         </div>
 
-        {/* Interactive Judge Demo Section */}
+        {/* Floating Interactive Judge Demo Capsule */}
         <DemoAccess />
       </main>
     </div>

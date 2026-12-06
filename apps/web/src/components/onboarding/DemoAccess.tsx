@@ -13,6 +13,7 @@ import {
   KeyRound,
   Loader2,
   MessageSquare,
+  Play,
   Sparkles,
   Zap,
 } from "lucide-react";
@@ -76,31 +77,35 @@ export function DemoAccess() {
       initial={prefersReducedMotion ? false : { opacity: 0, y: 14 }}
       animate={{ opacity: 1, y: 0 }}
       transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.45, delay: 0.24 }}
-      className="mx-auto mt-6 w-full max-w-[920px]"
+      className="mx-auto mt-7 w-full max-w-[960px]"
     >
-      {/* Compact Bar */}
-      <div className="flex flex-col items-start justify-between gap-4 rounded-[22px] border border-white/90 bg-[linear-gradient(145deg,rgba(255,255,255,0.78)_0%,rgba(238,242,255,0.62)_100%)] px-5 py-4 shadow-[0_14px_34px_-16px_rgba(37,99,235,0.16),inset_0_1px_0_rgba(255,255,255,0.95)] backdrop-blur-xl sm:flex-row sm:items-center sm:px-6">
-        <div className="flex items-center gap-3.5">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[linear-gradient(135deg,#2563EB_0%,#7047EB_100%)] text-white shadow-[0_8px_18px_-6px_rgba(37,99,235,0.4)]">
-            <Zap className="h-4 w-4" />
+      {/* Floating Glass Capsule */}
+      <div className="flex flex-col items-start justify-between gap-4 rounded-[26px] border border-white/85 bg-[linear-gradient(135deg,rgba(238,245,255,0.52)_0%,rgba(235,233,254,0.38)_100%)] px-6 py-4 shadow-[0_18px_44px_-18px_rgba(37,99,235,0.2),inset_0_1px_1px_rgba(255,255,255,0.92)] backdrop-blur-2xl sm:flex-row sm:items-center sm:rounded-full sm:px-7">
+        <div className="flex items-center gap-4">
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-white/90 bg-[linear-gradient(135deg,rgba(147,197,253,0.9)_0%,rgba(167,139,250,0.9)_100%)] text-white shadow-[0_8px_20px_-6px_rgba(59,130,246,0.38),inset_0_1px_0_rgba(255,255,255,0.8)]">
+            <Zap className="h-4.5 w-4.5" />
           </div>
           <div>
-            <h3 className="text-[15px] font-bold text-[#10152E]">Just exploring CLARIVO?</h3>
-            <p className="text-[13px] text-[#526080]">
+            <h3 className="text-[16px] font-bold text-[#10152E]">Just exploring CLARIVO?</h3>
+            <p className="text-[13.5px] text-[#475569]">
               Experience how AI turns client conversations into actionable project requirements.
             </p>
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setExpanded((prev) => !prev)}
-          aria-expanded={expanded}
-          className="inline-flex w-full shrink-0 cursor-pointer items-center justify-center gap-2 rounded-full border border-white/95 bg-white/85 px-4 py-2.5 text-[13px] font-semibold text-[#10152E] shadow-[0_6px_16px_-8px_rgba(37,99,235,0.2)] transition-all duration-200 hover:-translate-y-0.5 hover:bg-white hover:text-[#2563EB] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] sm:w-auto"
-        >
-          <span>{expanded ? "Hide Interactive Demo" : "Experience the Interactive Demo"}</span>
-          <ArrowRight className={cn("h-3.5 w-3.5 transition-transform duration-200", expanded && "rotate-90")} />
-        </button>
+        <div className="flex w-full items-center gap-5 sm:w-auto">
+          <span className="hidden h-8 w-px bg-slate-300/60 sm:inline-block" aria-hidden="true" />
+          <button
+            type="button"
+            onClick={() => setExpanded((prev) => !prev)}
+            aria-expanded={expanded}
+            className="inline-flex h-11 w-full shrink-0 cursor-pointer items-center justify-center gap-2 rounded-full border border-white/90 bg-white/65 px-5 text-[14px] font-semibold text-[#10152E] shadow-[0_8px_20px_-10px_rgba(37,99,235,0.22),inset_0_1px_0_rgba(255,255,255,0.95)] backdrop-blur-md transition-all duration-200 hover:-translate-y-0.5 hover:bg-white/90 hover:text-[#2563EB] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] sm:w-auto"
+          >
+            <Play className="h-3.5 w-3.5 fill-current" />
+            <span>{expanded ? "Hide Interactive Demo" : "Experience the Interactive Demo"}</span>
+            <ArrowRight className={cn("h-4 w-4 transition-transform duration-200", expanded && "rotate-90")} />
+          </button>
+        </div>
       </div>
 
       {/* Expandable Interactive Demo Drawer */}
@@ -111,7 +116,7 @@ export function DemoAccess() {
             animate={{ opacity: 1, height: "auto", marginTop: 14 }}
             exit={prefersReducedMotion ? {} : { opacity: 0, height: 0, marginTop: 0 }}
             transition={{ duration: 0.25 }}
-            className="overflow-hidden rounded-[22px] border border-white/90 bg-white/80 p-5 shadow-[0_20px_48px_-18px_rgba(37,99,235,0.18)] backdrop-blur-xl sm:p-6"
+            className="overflow-hidden rounded-[24px] border border-white/85 bg-white/75 p-5 shadow-[0_20px_48px_-18px_rgba(37,99,235,0.18)] backdrop-blur-2xl sm:p-6"
           >
             {/* Mode Switcher */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/70 pb-4">

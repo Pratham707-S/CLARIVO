@@ -31,6 +31,7 @@ export function AIAnalystClient() {
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const isDemoWorkspace = Boolean(user?.email?.endsWith("@demo.clarivo.invalid"));
 
   const load = useCallback(async (selectedId: string) => {
     setLoading(true);
@@ -135,6 +136,7 @@ export function AIAnalystClient() {
       onSearchChange={() => undefined}
       onNewProject={() => router.push("/dashboard")}
       user={user}
+      isDemoWorkspace={isDemoWorkspace}
       showAnalystPanel={false}
       onLogout={() => void clarivoApi.auth.logout().then(() => router.push("/login"))}
     >

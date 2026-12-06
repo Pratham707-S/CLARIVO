@@ -7,6 +7,72 @@ import { requireAuth, requireCsrf } from "../auth.js";
 import { AppError } from "../errors.js";
 import { parseBody } from "../validation.js";
 
+type ClientActionSession = {
+  id: string;
+  status: string;
+  stateVersion: number;
+  questions: Array<{ id: string; question: string }>;
+};
+
+type ClientActionClarification = { id: string; question: string };
+
+export function buildClientActions(
+  clarifications: ClientActionClarification[],
+  sessions: ClientActionSession[],
+  agreement: { id: string; status: string; snapshotId: string } | null,
+) {
+  const latestSession = sessions[0] ?? null;
+  const skippedQuestions = sessions.flatMap((session) =>
+    session.questions.map((question) => ({ question, session })),
+  );
+
+  return [
+    ...clarifications.map((item) => ({
+      id: `clarification:${item.id}`,
+      type: "ANSWER_CLARIFICATION",
+      status: "OPEN",
+      description: item.question,
+      sourceId: item.id,
+    })),
+    ...(latestSession
+      ? [
+          ...(latestSession.status === "COMPLETED"
+            ? []
+            : [
+                {
+                  id: `interview:${latestSession.id}`,
+                  type: "CONTINUE_INTERVIEW",
+                  status: "OPEN",
+                  description: "Continue the project discovery conversation.",
+                  sourceId: latestSession.id,
+                },
+              ]),
+          ...skippedQuestions.map(({ question, session }) => ({
+            id: `skipped-question:${question.id}`,
+            type: "REVISIT_SKIPPED_QUESTION",
+            status: "OPEN",
+            description: `You left this question open: ${question.question}`,
+            sourceId: question.id,
+            questionId: question.id,
+            sessionId: session.id,
+            expectedStateVersion: session.stateVersion,
+          })),
+        ]
+      : []),
+    ...(agreement && ["PENDING", "PARTIALLY_APPROVED"].includes(agreement.status)
+      ? [
+          {
+            id: `agreement:${agreement.id}`,
+            type: "REVIEW_BRIEF",
+            status: "OPEN",
+            description: "Review the shared project brief.",
+            sourceId: agreement.snapshotId,
+          },
+        ]
+      : []),
+  ];
+}
+
 export function projectsRouter(dependencies: { prisma: PrismaClient }): Router {
   const router = Router();
   router.use("/api/v1/projects", requireAuth());
@@ -218,12 +284,12 @@ export function projectsRouter(dependencies: { prisma: PrismaClient }): Router {
       const membership = await projectMembership(dependencies.prisma, projectId, request.user!.id);
       if (membership.role !== "CLIENT")
         throw new AppError("FORBIDDEN", "This view is available to the assigned client only.", 403);
-      const [clarifications, session, agreement] = await Promise.all([
+      const [clarifications, sessions, agreement] = await Promise.all([
         dependencies.prisma.clarification.findMany({
           where: { projectId, status: "OPEN" },
           orderBy: [{ priority: "asc" }, { createdAt: "asc" }],
         }),
-        dependencies.prisma.interviewSession.findFirst({
+        dependencies.prisma.interviewSession.findMany({
           where: {
             projectId,
             clientUserId: request.user!.id,
@@ -245,52 +311,7 @@ export function projectsRouter(dependencies: { prisma: PrismaClient }): Router {
           select: { id: true, status: true, snapshotId: true },
         }),
       ]);
-      const actions = [
-        ...clarifications.map((item) => ({
-          id: `clarification:${item.id}`,
-          type: "ANSWER_CLARIFICATION",
-          status: "OPEN",
-          description: item.question,
-          sourceId: item.id,
-        })),
-        ...(session
-          ? [
-              ...(session.status === "COMPLETED"
-                ? []
-                : [
-                    {
-                      id: `interview:${session.id}`,
-                      type: "CONTINUE_INTERVIEW",
-                      status: "OPEN",
-                      description: "Continue the project discovery conversation.",
-                      sourceId: session.id,
-                    },
-                  ]),
-              ...session.questions.map((question) => ({
-                id: `skipped-question:${question.id}`,
-                type: "REVISIT_SKIPPED_QUESTION",
-                status: "OPEN",
-                description: `You left this question open: ${question.question}`,
-                sourceId: question.id,
-                questionId: question.id,
-                sessionId: session.id,
-                expectedStateVersion: session.stateVersion,
-              })),
-            ]
-          : []),
-        ...(agreement && ["PENDING", "PARTIALLY_APPROVED"].includes(agreement.status)
-          ? [
-              {
-                id: `agreement:${agreement.id}`,
-                type: "REVIEW_BRIEF",
-                status: "OPEN",
-                description: "Review the shared project brief.",
-                sourceId: agreement.snapshotId,
-              },
-            ]
-          : []),
-      ];
-      response.json({ actions });
+      response.json({ actions: buildClientActions(clarifications, sessions, agreement) });
     } catch (error) {
       next(error);
     }

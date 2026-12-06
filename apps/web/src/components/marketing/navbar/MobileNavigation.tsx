@@ -121,7 +121,7 @@ export function MobileNavigation({ navItems }: MobileNavigationProps) {
                 >
                   Log in
                 </Link>
-                <StarBorderButton href="/signup" size="sm" onClick={() => setOpen(false)}>
+                <StarBorderButton href="/get-started" size="sm" onClick={() => setOpen(false)}>
                   Get Started
                 </StarBorderButton>
               </div>

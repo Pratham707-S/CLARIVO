@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 
 const ROUTES = [
   "/",
+  "/get-started",
   "/login",
   "/signup",
   "/dashboard",
@@ -129,8 +130,45 @@ test("features, marquee, and footer render cleanly on root", async ({ page, isMo
   await footer.scrollIntoViewIfNeeded();
   await expect(footer).toBeVisible();
   await expect(footer.getByRole("heading", { name: /Great projects begin\s*with clarity\./i })).toBeVisible();
-  await expect(footer.getByRole("link", { name: /Get Started/i }).first()).toHaveAttribute("href", "/signup");
+  await expect(footer.getByRole("link", { name: /Get Started/i }).first()).toHaveAttribute("href", "/get-started");
   await expect(footer.getByText("© 2026 CLARIVO.")).toBeVisible();
+});
+
+test("get-started page renders role cards, interactive demo, and safe auth/client entry", async ({ page }) => {
+  await page.goto("/get-started", { waitUntil: "networkidle" });
+
+  await expect(page.getByText("YOUR JOURNEY STARTS HERE")).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Great projects begin with clarity\./i })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "I'm a Developer" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "I'm a Client" })).toBeVisible();
+
+  const hasOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+  expect(hasOverflow).toBe(false);
+
+  // Interactive Judge Demo drawer
+  await page.getByRole("button", { name: /Experience the Interactive Demo/i }).click();
+  await expect(page.getByRole("button", { name: /Try as Developer/i })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Try as Client/i })).toBeVisible();
+  await page.getByRole("button", { name: /Try as Client/i }).click();
+  await expect(page.getByText(/Authorized Client Intake Session Required/i)).toBeVisible();
+
+  // Unauthenticated client entry shows honest token/sign-in panel
+  await page.getByRole("button", { name: /Continue as Client/i }).click();
+  await expect(page.getByText("Client Access Required")).toBeVisible();
+});
+
+test("login and signup pages render validated forms and password visibility toggle", async ({ page }) => {
+  await page.goto("/login?next=/dashboard", { waitUntil: "networkidle" });
+  await expect(page.getByRole("heading", { name: /Sign in to CLARIVO/i })).toBeVisible();
+
+  const passwordInput = page.getByLabel("Password", { exact: true });
+  await expect(passwordInput).toHaveAttribute("type", "password");
+  await page.getByRole("button", { name: "Show password" }).click();
+  await expect(passwordInput).toHaveAttribute("type", "text");
+
+  await page.getByRole("link", { name: /Create an account/i }).click();
+  await expect(page).toHaveURL(/\/signup\?next=%2Fdashboard/);
+  await expect(page.getByRole("heading", { name: /Create your CLARIVO account/i })).toBeVisible();
 });
 
 test("production dashboard enforces authentication gate when unauthenticated", async ({ page }) => {

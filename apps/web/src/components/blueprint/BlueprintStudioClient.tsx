@@ -45,6 +45,7 @@ import {
   type ProjectReadiness,
   type ProjectRequirementItem,
   type ProjectSummary,
+  type TechnicalPlanView,
 } from "@/lib/api/endpoints";
 import { ClarivoApiError } from "@/lib/api/errors";
 
@@ -70,6 +71,12 @@ function prettyLabel(value: string): string {
     .split("_")
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join(" ");
+}
+
+function makeIdempotencyKey(prefix: string): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function")
+    return `${prefix}-${crypto.randomUUID()}`;
+  return `${prefix}-${Date.now()}`;
 }
 
 function moduleStatus(requirements: ProjectRequirementItem[]): ModuleStatus {
@@ -253,6 +260,8 @@ export function BlueprintStudioClient() {
   const [conflicts, setConflicts] = useState<ProjectConflictItem[]>([]);
   const [dependencies, setDependencies] = useState<ProjectDependencyItem[]>([]);
   const [readiness, setReadiness] = useState<ProjectReadiness | null>(null);
+  const [technicalPlan, setTechnicalPlan] = useState<TechnicalPlanView | null>(null);
+  const [planning, setPlanning] = useState(false);
   const [selectedModuleCategory, setSelectedModuleCategory] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<BlueprintTab>("blueprint");
   const canvasRef = useRef<HTMLDivElement>(null);
@@ -264,13 +273,14 @@ export function BlueprintStudioClient() {
     setLoading(true);
     setError(null);
     try {
-      const [requirementResult, clarificationResult, conflictResult, dependencyResult, readinessResult] =
+      const [requirementResult, clarificationResult, conflictResult, dependencyResult, readinessResult, planResult] =
         await Promise.all([
           clarivoApi.projects.requirements(projectId, signal),
           clarivoApi.projects.clarifications(projectId, signal),
           clarivoApi.projects.conflicts(projectId, signal),
           clarivoApi.projects.dependencies(projectId, signal),
           clarivoApi.projects.readiness(projectId, signal),
+          clarivoApi.projects.technicalPlan(projectId, signal),
         ]);
       if (signal?.aborted) return;
       setRequirements(requirementResult.requirements);
@@ -278,6 +288,7 @@ export function BlueprintStudioClient() {
       setConflicts(conflictResult.conflicts);
       setDependencies(dependencyResult.dependencies);
       setReadiness(readinessResult.readiness);
+      setTechnicalPlan(planResult.plan);
       setSelectedModuleCategory(
         (current) => current ?? getModules(requirementResult.requirements)[0]?.category ?? null,
       );
@@ -290,6 +301,38 @@ export function BlueprintStudioClient() {
       if (!signal?.aborted) setLoading(false);
     }
   }, []);
+
+  async function handleGenerateTechnicalPlan() {
+    if (!selectedProjectId) return;
+    setPlanning(true);
+    setError(null);
+    try {
+      const result = await clarivoApi.projects.generateTechnicalPlan(selectedProjectId);
+      setTechnicalPlan(result.plan);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to generate technical recommendations.");
+    } finally {
+      setPlanning(false);
+    }
+  }
+
+  async function handleReviewTechnicalPlan(decision: "APPROVE" | "REJECT") {
+    if (!selectedProjectId || !technicalPlan) return;
+    setPlanning(true);
+    try {
+      const result = await clarivoApi.projects.reviewTechnicalPlan(
+        selectedProjectId,
+        technicalPlan.id,
+        decision,
+        makeIdempotencyKey("technical-plan-review"),
+      );
+      setTechnicalPlan(result.plan);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to review the technical plan.");
+    } finally {
+      setPlanning(false);
+    }
+  }
 
   const loadProjects = useCallback(
     async (signal?: AbortSignal) => {
@@ -721,19 +764,142 @@ export function BlueprintStudioClient() {
               </div>
             ) : activeTab === "tech-stack" ? (
               <div>
-                <h2 className="text-lg font-bold text-[#10152E]">Technology recommendations</h2>
-                <p className="mt-2 text-[13px] leading-relaxed text-[#526080]">
-                  No backend-supported technical recommendation record is available for this project yet. This panel
-                  intentionally avoids inventing a stack.
-                </p>
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h2 className="text-lg font-bold text-[#10152E]">Technology recommendations</h2>
+                    <p className="mt-1 text-[13px] text-[#526080]">
+                      AI suggestions are evidence-linked and require developer review.
+                    </p>
+                  </div>
+                  {!technicalPlan ? (
+                    <button
+                      type="button"
+                      onClick={() => void handleGenerateTechnicalPlan()}
+                      disabled={planning || requirements.length === 0}
+                      className="inline-flex items-center gap-2 rounded-xl bg-[linear-gradient(135deg,#2563EB_0%,#7047EB_100%)] px-4 py-2 text-[12.5px] font-semibold text-white disabled:opacity-50"
+                    >
+                      {planning ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+                      Generate plan
+                    </button>
+                  ) : null}
+                  {technicalPlan?.status === "PROPOSED" ? (
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleReviewTechnicalPlan("REJECT")}
+                        disabled={planning}
+                        className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[12px] font-semibold text-rose-700 disabled:opacity-50"
+                      >
+                        Reject
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleReviewTechnicalPlan("APPROVE")}
+                        disabled={planning}
+                        className="rounded-xl bg-emerald-600 px-3 py-2 text-[12px] font-semibold text-white disabled:opacity-50"
+                      >
+                        Approve plan
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+                {technicalPlan ? (
+                  <div className="mt-5 grid gap-3 md:grid-cols-3">
+                    {[
+                      ["Frontend", technicalPlan.recommendations.frontend],
+                      ["Backend", technicalPlan.recommendations.backend],
+                      ["Database", technicalPlan.recommendations.database],
+                    ].map(([label, recommendation]) => {
+                      const item = recommendation as TechnicalPlanView["recommendations"]["frontend"];
+                      return (
+                        <div key={String(label)} className="rounded-xl border border-white bg-white/75 p-4">
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-[12px] font-bold text-[#10152E]">{String(label)}</p>
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${technicalPlan.status === "APPROVED" ? "bg-emerald-100 text-emerald-700" : "bg-violet-100 text-violet-700"}`}
+                            >
+                              {technicalPlan.status === "APPROVED" ? "Developer approved" : "Needs review"}
+                            </span>
+                          </div>
+                          <p className="mt-2 text-[14px] font-semibold text-[#10152E]">{item.recommendation}</p>
+                          <p className="mt-1 text-[12px] leading-relaxed text-[#526080]">{item.reasoning}</p>
+                          {item.alternatives.length ? (
+                            <p className="mt-2 text-[11px] text-[#7047EB]">
+                              Alternatives: {item.alternatives.join(", ")}
+                            </p>
+                          ) : null}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="mt-5 rounded-xl border border-dashed border-indigo-200 bg-indigo-50/50 p-4 text-[13px] text-[#526080]">
+                    Generate a project-specific plan from the persisted requirements. No recommendation is generated
+                    automatically.
+                  </p>
+                )}
+                {technicalPlan?.recommendations.integrations.length ? (
+                  <div className="mt-4 rounded-xl border border-white bg-white/75 p-4">
+                    <h3 className="text-[13px] font-bold text-[#10152E]">Required integrations</h3>
+                    <div className="mt-3 grid gap-2 md:grid-cols-2">
+                      {technicalPlan.recommendations.integrations.map((item) => (
+                        <div key={item.name}>
+                          <p className="text-[12px] font-semibold text-[#10152E]">
+                            {item.name}: {item.recommendation}
+                          </p>
+                          <p className="mt-0.5 text-[11px] text-[#526080]">{item.reasoning}</p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
               </div>
             ) : (
               <div>
                 <h2 className="text-lg font-bold text-[#10152E]">System Design</h2>
                 <p className="mt-2 text-[13px] leading-relaxed text-[#526080]">
-                  No persisted system design is available yet. Use the requirement and dependency views as the current
-                  evidence-backed blueprint.
+                  Technical architecture remains a recommendation until a developer approves it.
                 </p>
+                {!technicalPlan ? (
+                  <button
+                    type="button"
+                    onClick={() => void handleGenerateTechnicalPlan()}
+                    disabled={planning || requirements.length === 0}
+                    className="mt-4 inline-flex items-center gap-2 rounded-xl bg-[linear-gradient(135deg,#2563EB_0%,#7047EB_100%)] px-4 py-2 text-[12.5px] font-semibold text-white disabled:opacity-50"
+                  >
+                    {planning ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}{" "}
+                    Generate technical plan
+                  </button>
+                ) : (
+                  <div className="mt-4 space-y-3">
+                    <div className="rounded-xl border border-white bg-white/75 p-4">
+                      <p className="text-[11px] font-bold uppercase tracking-wide text-[#526080]">Architecture</p>
+                      <p className="mt-1 text-[15px] font-bold text-[#10152E]">
+                        {technicalPlan.recommendations.architecture.recommendation}
+                      </p>
+                      <p className="mt-1 text-[12px] leading-relaxed text-[#526080]">
+                        {technicalPlan.recommendations.architecture.reasoning}
+                      </p>
+                    </div>
+                    {technicalPlan.recommendations.modules.map((module) => (
+                      <div key={module.name} className="rounded-xl border border-white bg-white/75 p-4">
+                        <p className="text-[13px] font-bold text-[#10152E]">{module.name}</p>
+                        <p className="mt-1 text-[12px] text-[#526080]">{module.description}</p>
+                        <p className="mt-1 text-[12px] font-semibold text-[#10152E]">{module.recommendation}</p>
+                      </div>
+                    ))}
+                    {technicalPlan.recommendations.unresolvedTechnicalDecisions.length ? (
+                      <div className="rounded-xl border border-amber-200 bg-amber-50 p-4">
+                        <p className="text-[12px] font-bold text-amber-800">Unresolved technical decisions</p>
+                        <ul className="mt-1 list-disc pl-4 text-[12px] text-amber-900">
+                          {technicalPlan.recommendations.unresolvedTechnicalDecisions.map((item) => (
+                            <li key={item}>{item}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    ) : null}
+                  </div>
+                )}
                 {readiness ? (
                   <p className="mt-3 rounded-xl bg-indigo-50 p-3 text-[12px] text-[#34405f]">
                     Current backend readiness: <strong>{readiness.status}</strong>. This is a server-owned state, not a

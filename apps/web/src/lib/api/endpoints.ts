@@ -124,6 +124,48 @@ export interface ProjectReadiness {
   recommendedActions: string[];
 }
 
+export interface TechnicalPlanReference {
+  requirementId: string;
+  version: number;
+}
+
+export interface TechnicalRecommendation {
+  recommendation: string;
+  reasoning: string;
+  alternatives: string[];
+  unresolvedDecisions: string[];
+  requirementReferences: TechnicalPlanReference[];
+}
+
+export interface TechnicalPlanView {
+  id: string;
+  projectId: string;
+  inputHash: string;
+  model: string;
+  status: "PENDING" | "PROPOSED" | "APPROVED" | "REJECTED";
+  recommendations: {
+    frontend: TechnicalRecommendation;
+    backend: TechnicalRecommendation;
+    database: TechnicalRecommendation;
+    integrations: Array<TechnicalRecommendation & { name: string }>;
+    architecture: TechnicalRecommendation;
+    modules: Array<TechnicalRecommendation & { name: string; description: string }>;
+    technicalDependencies: Array<{
+      fromModule: string;
+      toModule: string;
+      description: string;
+      status: "PROPOSED" | "VALIDATED";
+      reasoning: string;
+      requirementReferences: TechnicalPlanReference[];
+    }>;
+    unresolvedTechnicalDecisions: string[];
+    requirementReferences: TechnicalPlanReference[];
+  };
+  requirementReferences: TechnicalPlanReference[];
+  createdAt: string;
+  updatedAt: string;
+}
+
 export const clarivoApi = {
   health: {
     live: (signal?: AbortSignal) => apiRequest<HealthStatus>("/health/live", signal ? { signal } : {}),
@@ -223,6 +265,20 @@ export const clarivoApi = {
       apiRequest<{ readiness: ProjectReadiness }>(
         `/api/v1/projects/${encodeURIComponent(projectId)}/readiness`,
         signal ? { signal } : {},
+      ),
+    technicalPlan: (projectId: string, signal?: AbortSignal) =>
+      apiRequest<{ plan: TechnicalPlanView | null }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/technical-plan`,
+        signal ? { signal } : {},
+      ),
+    generateTechnicalPlan: (projectId: string) =>
+      apiRequest<{ plan: TechnicalPlanView }>(`/api/v1/projects/${encodeURIComponent(projectId)}/technical-plan`, {
+        method: "POST",
+      }),
+    reviewTechnicalPlan: (projectId: string, planId: string, decision: "APPROVE" | "REJECT", idempotencyKey: string) =>
+      apiRequest<{ plan: TechnicalPlanView }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/technical-plan/${encodeURIComponent(planId)}/review`,
+        { method: "POST", body: { decision }, idempotencyKey },
       ),
     detectConflicts: (projectId: string) =>
       apiRequest<{ conflicts: ProjectConflictItem[] }>(

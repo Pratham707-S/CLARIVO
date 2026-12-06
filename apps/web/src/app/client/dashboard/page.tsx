@@ -1,50 +1,139 @@
 "use client";
 
 import Link from "next/link";
-import {
-  Activity,
-  ArrowRight,
-  BellDot,
-  CheckCircle2,
-  FileText,
-  FolderKanban,
-  HelpCircle,
-  Layers,
-  ShieldCheck,
-  Sparkles,
-} from "lucide-react";
+import { motion, useReducedMotion } from "framer-motion";
+import { AlertCircle, ArrowRight, FolderKanban, Lock, RefreshCw, Sparkles } from "lucide-react";
 import { ClientShell } from "@/components/client/ClientShell";
 import { GlassCard, GradientButton } from "@/components/dashboard/glass-primitives";
+import { ProjectJourneyStepper, PROJECT_STAGES } from "@/components/client/overview/ProjectJourneyStepper";
+import { ProjectOverviewSkeleton } from "@/components/client/overview/ProjectOverviewSkeleton";
+import {
+  BusinessGoalsCard,
+  CoreFeaturesCard,
+  ProjectDetailsCard,
+  ProjectNextActionCard,
+  ProjectSummarySection,
+  RecentActivityCard,
+} from "@/components/client/overview/ProjectSections";
+import { ProjectStatsGrid } from "@/components/client/overview/ProjectStatsGrid";
+import { ProjectSummaryHero } from "@/components/client/overview/ProjectSummaryHero";
 import { useClientPortalData } from "@/hooks/use-client-portal";
 
 export default function ClientDashboardPage() {
-  const { loading, user, projects, selectedProjectId, setSelectedProjectId, clientView, actions, intakeSession } =
-    useClientPortalData();
+  const prefersReducedMotion = useReducedMotion();
+  const {
+    loading,
+    error,
+    user,
+    projects,
+    selectedProjectId,
+    setSelectedProjectId,
+    clientView,
+    actions,
+    intakeSession,
+    refresh,
+  } = useClientPortalData();
 
-  const activeProjectName = clientView?.project?.name ?? intakeSession?.projectName ?? "Your Project";
+  const selectedProject = projects.find((p) => p.id === selectedProjectId) ?? null;
+  const activeProjectName =
+    clientView?.project?.name ?? selectedProject?.name ?? intakeSession?.projectName ?? "Your Project";
   const activeStatus = clientView?.session?.status ?? intakeSession?.session?.status ?? null;
   const requirements = clientView?.requirements ?? intakeSession?.requirements ?? [];
   const clarifications = clientView?.clarifications ?? [];
   const brief = clientView?.brief ?? null;
   const agreement = clientView?.agreement ?? null;
+  const latestSharedSnapshot = clientView?.latestSharedSnapshot ?? null;
   const activity = clientView?.activity ?? [];
+  const aiSummary = intakeSession?.lastInterpretation?.summary ?? null;
+  const reportStatus = intakeSession?.report?.status ?? null;
 
-  const confirmedCount = requirements.filter((r) => r.classification === "CONFIRMED").length;
-  const suggestedCount = requirements.filter((r) => r.classification === "SUGGESTED").length;
-  const openClarificationsCount =
+  const totalRequirements = requirements.length;
+  const confirmedRequirements = requirements.filter((r) => r.classification === "CONFIRMED").length;
+  const aiSuggestions = requirements.filter((r) => r.classification === "SUGGESTED").length;
+  const pendingDecisions =
     clarifications.length +
     requirements.filter((r) => r.classification === "UNCLEAR" || r.classification === "MISSING").length;
 
+  // Derive lifecycle stage index strictly from backend states
+  const activeStageIndex =
+    agreement?.status === "APPROVED"
+      ? 5
+      : latestSharedSnapshot
+        ? 4
+        : reportStatus === "SUCCEEDED"
+          ? 3
+          : activeStatus === "COMPLETED" || reportStatus === "PENDING" || reportStatus === "RUNNING"
+            ? 2
+            : activeStatus || intakeSession
+              ? 1
+              : 0;
+
+  const stageLabels: readonly string[] = PROJECT_STAGES;
+  const stageLabel =
+    activeStageIndex >= stageLabels.length ? "Agreement Complete" : (stageLabels[activeStageIndex] ?? "Discovery");
+
+  const categoryLabel = requirements.some((r) => r.category === "FUNCTIONAL")
+    ? "Software Discovery"
+    : "AI Project Discovery";
+
+  const createdAt = clientView?.project?.createdAt ?? selectedProject?.createdAt ?? null;
+  const updatedAt =
+    clientView?.project?.updatedAt ?? clientView?.session?.updatedAt ?? intakeSession?.updatedAt ?? null;
+
+  const refreshButton = (
+    <button
+      type="button"
+      onClick={() => void refresh()}
+      aria-label="Refresh project overview"
+      className="inline-flex cursor-pointer items-center gap-1.5 rounded-[10px] border border-white/90 bg-white/85 px-3 py-1.5 text-[12.5px] font-semibold text-[#334155] shadow-xs transition hover:bg-white"
+    >
+      <RefreshCw className="h-3.5 w-3.5" />
+      <span className="hidden sm:inline">Refresh</span>
+    </button>
+  );
+
   if (loading) {
     return (
-      <ClientShell title="Project Overview" subtitle="Loading your client workspace...">
-        <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
-          {[1, 2, 3].map((i) => (
-            <GlassCard key={i} className="h-32 animate-pulse p-5">
-              <div className="h-4 w-28 rounded bg-slate-200/70" />
-              <div className="mt-4 h-7 w-16 rounded bg-slate-200/70" />
+      <ClientShell
+        title="Project Overview"
+        subtitle="Everything about your project in one place."
+        headerRight={refreshButton}
+      >
+        <ProjectOverviewSkeleton />
+      </ClientShell>
+    );
+  }
+
+  if (error) {
+    return (
+      <ClientShell
+        title="Project Overview"
+        subtitle="Everything about your project in one place."
+        headerRight={refreshButton}
+      >
+        <div className="flex min-h-[calc(100dvh-160px)] items-center justify-center px-2">
+          <motion.div
+            initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.35 }}
+            className="w-full max-w-lg"
+          >
+            <GlassCard strong className="p-8 text-center">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-rose-50 text-rose-600">
+                <AlertCircle className="h-6 w-6" />
+              </div>
+              <h2 className="mt-4 text-[20px] font-bold text-[#0f172a]">Unable to load your project</h2>
+              <p className="mt-2 text-[14px] leading-relaxed text-[#475569]">
+                We couldn&apos;t load your project information. Please try again.
+              </p>
+              <div className="mt-6 flex justify-center">
+                <GradientButton onClick={() => void refresh()} className="rounded-full px-6 py-2.5">
+                  <RefreshCw className="h-4 w-4" />
+                  <span>Try Again</span>
+                </GradientButton>
+              </div>
             </GlassCard>
-          ))}
+          </motion.div>
         </div>
       </ClientShell>
     );
@@ -52,29 +141,79 @@ export default function ClientDashboardPage() {
 
   if (!user && !intakeSession) {
     return (
-      <ClientShell title="Project Overview" subtitle="Client workspace">
-        <GlassCard strong className="mx-auto max-w-xl p-8 text-center">
-          <Sparkles className="mx-auto h-9 w-9 text-[#7047EB]" />
-          <h2 className="mt-3 text-[20px] font-bold text-[#0f172a]">Welcome to CLARIVO Client Portal</h2>
-          <p className="mt-2 text-[13.5px] leading-relaxed text-[#475569]">
-            Start a new project discovery using an authorized intake link, or sign in to view your assigned project
-            dashboard.
-          </p>
-          <div className="mt-6 flex flex-wrap justify-center gap-3">
-            <Link href="/client/intake">
-              <GradientButton>
-                <span>Start AI Discovery</span>
-                <ArrowRight className="h-4 w-4" />
-              </GradientButton>
-            </Link>
-            <Link
-              href="/login"
-              className="inline-flex items-center rounded-[10px] border border-slate-200 bg-white px-4 py-2 text-[13.5px] font-semibold text-[#1e293b] hover:bg-slate-50"
-            >
-              Sign In
-            </Link>
-          </div>
-        </GlassCard>
+      <ClientShell title="Project Overview" subtitle="Everything about your project in one place.">
+        <div className="flex min-h-[calc(100dvh-160px)] items-center justify-center px-2">
+          <motion.div
+            initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.35 }}
+            className="w-full max-w-lg"
+          >
+            <GlassCard strong className="p-8 text-center">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[linear-gradient(135deg,#EEF2FF_0%,#F3E8FF_100%)] text-[#7C3AED] shadow-xs">
+                <Lock className="h-6 w-6" />
+              </div>
+              <h2 className="mt-4 text-[20px] font-bold text-[#0f172a]">Sign in to view your project</h2>
+              <p className="mt-2 text-[14px] leading-relaxed text-[#475569]">
+                You&apos;re currently not signed in. Sign in to access your project overview, requirements, and project
+                progress.
+              </p>
+              <div className="mt-6 flex justify-center">
+                <Link href="/login?next=/client/dashboard">
+                  <GradientButton className="rounded-full px-6 py-2.5">
+                    <span>Sign In</span>
+                    <ArrowRight className="h-4 w-4" />
+                  </GradientButton>
+                </Link>
+              </div>
+              <p className="mt-4 text-[12px] text-[#64748b]">
+                Your project workspace will be available after signing in.
+              </p>
+            </GlassCard>
+          </motion.div>
+        </div>
+      </ClientShell>
+    );
+  }
+
+  if (user && projects.length === 0 && !intakeSession) {
+    return (
+      <ClientShell
+        title="Project Overview"
+        subtitle="Everything about your project in one place."
+        headerRight={refreshButton}
+      >
+        <div className="flex min-h-[calc(100dvh-160px)] items-center justify-center px-2">
+          <motion.div
+            initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.35 }}
+            className="w-full max-w-lg"
+          >
+            <GlassCard strong className="p-8 text-center">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[linear-gradient(135deg,#EEF2FF_0%,#F3E8FF_100%)] text-[#7C3AED] shadow-xs">
+                <FolderKanban className="h-6 w-6" />
+              </div>
+              <h2 className="mt-4 text-[20px] font-bold text-[#0f172a]">No Active Project Yet</h2>
+              <p className="mt-2 text-[14px] leading-relaxed text-[#475569]">
+                You don&apos;t have an active project at the moment. Start your AI project discovery using an authorized
+                intake link or contact your developer.
+              </p>
+              <div className="mt-6 flex justify-center">
+                <Link href="/client/intake">
+                  <GradientButton className="rounded-full px-6 py-2.5">
+                    <Sparkles className="h-4 w-4" />
+                    <span>Start AI Discovery</span>
+                    <ArrowRight className="h-4 w-4" />
+                  </GradientButton>
+                </Link>
+              </div>
+              <p className="mt-4 text-[12px] text-[#64748b]">
+                Your project overview will appear here once a project is available.
+              </p>
+            </GlassCard>
+          </motion.div>
+        </div>
       </ClientShell>
     );
   }
@@ -82,215 +221,52 @@ export default function ClientDashboardPage() {
   return (
     <ClientShell
       title="Project Overview"
-      subtitle="Track your project discovery, open decisions, and shared deliverables"
+      subtitle="Everything about your project in one place."
       projectName={activeProjectName}
       interviewStatus={activeStatus}
       actionCount={actions.length}
       projects={projects}
       selectedProjectId={selectedProjectId}
       onSelectProject={setSelectedProjectId}
+      headerRight={refreshButton}
     >
       <div className="mx-auto max-w-6xl space-y-6">
-        {/* Hero Project Card */}
-        <GlassCard strong className="p-6">
-          <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
-            <div className="space-y-1.5">
-              <div className="inline-flex items-center gap-2 rounded-full border border-[#7047EB]/20 bg-[#f5f3ff] px-3 py-0.5 text-[11.5px] font-semibold text-[#5b3fd6]">
-                <FolderKanban className="h-3.5 w-3.5" />
-                <span>{activeStatus === "COMPLETED" ? "Discovery Complete" : "Active Project"}</span>
-              </div>
-              <h2 className="text-[22px] font-extrabold text-[#0f172a]">{activeProjectName}</h2>
-              <p className="max-w-2xl text-[13.5px] leading-relaxed text-[#475569]">
-                {brief?.objective ||
-                  intakeSession?.lastInterpretation?.summary ||
-                  "CLARIVO is organizing your business goals, confirmed requirements, and project brief for developer handover."}
-              </p>
-            </div>
+        <ProjectSummaryHero
+          projectName={activeProjectName}
+          description={brief?.objective ?? aiSummary}
+          categoryLabel={categoryLabel}
+          interviewStatus={activeStatus}
+          stageLabel={stageLabel}
+          createdAt={createdAt}
+          updatedAt={updatedAt}
+        />
 
-            <div className="flex flex-wrap items-center gap-2.5">
-              <Link href="/client/interview">
-                <GradientButton>
-                  <Sparkles className="h-4 w-4" />
-                  <span>{activeStatus === "COMPLETED" ? "Review Conversation" : "Continue AI Discovery"}</span>
-                </GradientButton>
-              </Link>
-              <Link
-                href="/client/brief"
-                className="inline-flex items-center gap-1.5 rounded-[10px] border border-white/90 bg-white/85 px-4 py-2 text-[13px] font-semibold text-[#1e293b] shadow-xs hover:bg-white"
-              >
-                <FileText className="h-4 w-4 text-[#2563EB]" />
-                <span>View Brief</span>
-              </Link>
-            </div>
-          </div>
-        </GlassCard>
+        <ProjectStatsGrid
+          totalRequirements={totalRequirements}
+          confirmedRequirements={confirmedRequirements}
+          pendingDecisions={pendingDecisions}
+          aiSuggestions={aiSuggestions}
+        />
 
-        {/* Key Metrics (100% Backend-Backed Counts) */}
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <GlassCard className="p-4">
-            <div className="flex items-center justify-between text-[#059669]">
-              <span className="text-[12.5px] font-semibold text-[#475569]">Confirmed Requirements</span>
-              <CheckCircle2 className="h-4.5 w-4.5" />
-            </div>
-            <p className="mt-2 text-[26px] font-extrabold text-[#0f172a]">{confirmedCount}</p>
-            <Link
-              href="/client/requirements"
-              className="mt-1 inline-flex items-center gap-1 text-[12px] font-semibold text-[#2563EB] hover:underline"
-            >
-              <span>View all</span>
-              <ArrowRight className="h-3 w-3" />
-            </Link>
-          </GlassCard>
+        <ProjectSummarySection brief={brief} aiSummary={aiSummary} />
 
-          <GlassCard className="p-4">
-            <div className="flex items-center justify-between text-[#7047EB]">
-              <span className="text-[12.5px] font-semibold text-[#475569]">AI Suggestions</span>
-              <Sparkles className="h-4.5 w-4.5" />
-            </div>
-            <p className="mt-2 text-[26px] font-extrabold text-[#0f172a]">{suggestedCount}</p>
-            <p className="mt-1 text-[11.5px] text-[#64748b]">Awaiting your confirmation</p>
-          </GlassCard>
-
-          <GlassCard className="p-4">
-            <div className="flex items-center justify-between text-[#d97706]">
-              <span className="text-[12.5px] font-semibold text-[#475569]">Open Clarifications</span>
-              <HelpCircle className="h-4.5 w-4.5" />
-            </div>
-            <p className="mt-2 text-[26px] font-extrabold text-[#0f172a]">{openClarificationsCount}</p>
-            <Link
-              href="/client/actions"
-              className="mt-1 inline-flex items-center gap-1 text-[12px] font-semibold text-[#2563EB] hover:underline"
-            >
-              <span>Action required ({actions.length})</span>
-              <ArrowRight className="h-3 w-3" />
-            </Link>
-          </GlassCard>
-
-          <GlassCard className="p-4">
-            <div className="flex items-center justify-between text-[#2563EB]">
-              <span className="text-[12.5px] font-semibold text-[#475569]">Agreement Status</span>
-              <ShieldCheck className="h-4.5 w-4.5" />
-            </div>
-            <p className="mt-2 text-[17px] font-extrabold text-[#0f172a]">{agreement?.status ?? "Pending Handover"}</p>
-            <Link
-              href="/client/agreement"
-              className="mt-2 inline-flex items-center gap-1 text-[12px] font-semibold text-[#2563EB] hover:underline"
-            >
-              <span>Review approvals</span>
-              <ArrowRight className="h-3 w-3" />
-            </Link>
-          </GlassCard>
-        </div>
-
-        {/* Two-Column Lower Section */}
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-          {/* Action Required Preview */}
-          <GlassCard className="p-5">
-            <div className="flex items-center justify-between">
-              <h3 className="flex items-center gap-2 text-[15px] font-bold text-[#0f172a]">
-                <BellDot className="h-4.5 w-4.5 text-[#7047EB]" />
-                <span>Action Required</span>
-              </h3>
-              <Link href="/client/actions" className="text-[12px] font-semibold text-[#2563EB] hover:underline">
-                View all
-              </Link>
-            </div>
-            {actions.length === 0 && clarifications.length === 0 ? (
-              <p className="mt-3 text-[13px] text-[#64748b]">
-                {user
-                  ? "No pending actions right now. Continue AI discovery or review your project brief."
-                  : "Sign in with your client account to manage formal approvals, or continue your AI discovery session."}
-              </p>
-            ) : (
-              <ul className="mt-3 space-y-2.5">
-                {actions.slice(0, 4).map((action) => (
-                  <li
-                    key={action.id}
-                    className="flex items-start justify-between gap-3 rounded-[12px] border border-white/90 bg-white/80 p-3 text-[13px]"
-                  >
-                    <div>
-                      <span className="text-[10.5px] font-bold tracking-wide text-[#5b3fd6] uppercase">
-                        {action.type.replace(/_/g, " ")}
-                      </span>
-                      <p className="mt-0.5 font-medium text-[#0f172a]">{action.description}</p>
-                    </div>
-                    <Link
-                      href={
-                        action.type === "CONTINUE_INTERVIEW"
-                          ? "/client/interview"
-                          : action.type === "REVIEW_AGREEMENT"
-                            ? "/client/agreement"
-                            : "/client/actions"
-                      }
-                      className="shrink-0 rounded-lg bg-[#f5f3ff] px-2.5 py-1 text-[11.5px] font-semibold text-[#5b3fd6]"
-                    >
-                      Open
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </GlassCard>
-
-          {/* My Projects & Recent Updates */}
-          <div className="space-y-6">
-            {projects.length > 0 ? (
-              <GlassCard className="p-5">
-                <h3 className="flex items-center gap-2 text-[15px] font-bold text-[#0f172a]">
-                  <Layers className="h-4.5 w-4.5 text-[#2563EB]" />
-                  <span>My Projects ({projects.length})</span>
-                </h3>
-                <ul className="mt-3 space-y-2">
-                  {projects.map((proj) => (
-                    <li key={proj.id}>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedProjectId(proj.id)}
-                        className={`flex w-full cursor-pointer items-center justify-between rounded-[12px] border px-3.5 py-2.5 text-left text-[13px] transition ${
-                          proj.id === selectedProjectId
-                            ? "border-[#7047EB]/35 bg-[#f5f3ff]/80 font-semibold text-[#3b27a1]"
-                            : "border-white/90 bg-white/75 text-[#334155] hover:bg-white"
-                        }`}
-                      >
-                        <span>{proj.name}</span>
-                        <span className="text-[11px] text-[#64748b]">{proj.role ?? "CLIENT"}</span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </GlassCard>
-            ) : null}
-
-            <GlassCard className="p-5">
-              <div className="flex items-center justify-between">
-                <h3 className="flex items-center gap-2 text-[15px] font-bold text-[#0f172a]">
-                  <Activity className="h-4.5 w-4.5 text-[#2563EB]" />
-                  <span>Recent Updates</span>
-                </h3>
-                <Link href="/client/updates" className="text-[12px] font-semibold text-[#2563EB] hover:underline">
-                  Timeline
-                </Link>
-              </div>
-              {activity.length === 0 ? (
-                <p className="mt-3 text-[13px] text-[#64748b]">
-                  Project activity events will appear here as discovery progresses.
-                </p>
-              ) : (
-                <ul className="mt-3 space-y-2">
-                  {activity.slice(0, 4).map((ev) => (
-                    <li
-                      key={ev.id}
-                      className="flex items-center justify-between rounded-[10px] bg-white/75 px-3 py-2 text-[12.5px]"
-                    >
-                      <span className="font-medium text-[#1e293b]">{ev.action.replace(/_/g, " ")}</span>
-                      <span className="text-[11px] text-[#64748b]">{new Date(ev.createdAt).toLocaleDateString()}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </GlassCard>
-          </div>
+          <BusinessGoalsCard brief={brief} aiSummary={aiSummary} />
+          <CoreFeaturesCard requirements={requirements} />
         </div>
+
+        <ProjectDetailsCard brief={brief} requirements={requirements} />
+
+        <ProjectJourneyStepper activeStageIndex={activeStageIndex} />
+
+        <RecentActivityCard activity={activity} />
+
+        <ProjectNextActionCard
+          interviewStatus={activeStatus}
+          agreementStatus={agreement?.status ?? null}
+          hasSharedSnapshot={Boolean(latestSharedSnapshot)}
+          projectId={selectedProjectId ?? intakeSession?.projectId ?? null}
+        />
       </div>
     </ClientShell>
   );

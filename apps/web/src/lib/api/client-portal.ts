@@ -118,6 +118,13 @@ export interface BriefDraftView {
   id: string;
   projectId: string;
   objective: string | null;
+  objectives?: string[];
+  projectType?: string;
+  targetPlatforms?: string[];
+  targetAudience?: string[];
+  estimatedBudget?: string;
+  expectedTimeline?: string;
+  technologyPreferences?: string[];
   scope: string[];
   deliverables: string[];
   nonFunctionalRequirements: string[];

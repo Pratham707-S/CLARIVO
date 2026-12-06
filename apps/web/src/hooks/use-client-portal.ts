@@ -2,9 +2,11 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { clarivoApi, type AuthUser, type ProjectSummary } from "@/lib/api/endpoints";
+import { ClarivoApiError } from "@/lib/api/errors";
 import { projectPortalApi } from "@/lib/api/portal-endpoints";
 import type { ClientActionItem, ClientViewResponse } from "@/lib/api/client-portal";
 import { loadStoredIntakeSession, type StoredIntakeSession } from "@/lib/client/intake-session-store";
+import { getDemoClientView, getDemoIntake, demoActions, demoProject, demoUser, isDemoModeActive } from "@/lib/demo/data";
 
 export interface ClientPortalState {
   loading: boolean;
@@ -32,13 +34,46 @@ export function useClientPortalData(): ClientPortalState {
   const loadData = useCallback(async (preferredProjectId?: string | null) => {
     setLoading(true);
     setError(null);
+    if (isDemoModeActive()) {
+      setUser(demoUser);
+      setProjects([demoProject]);
+      setSelectedProjectId(preferredProjectId ?? demoProject.id);
+      setClientView(getDemoClientView());
+      setActions(demoActions);
+      setIntakeSession(getDemoIntake());
+      setLoading(false);
+      return;
+    }
     const stored = loadStoredIntakeSession();
     setIntakeSession(stored);
 
+    let authenticatedUser: AuthUser | null = null;
     try {
       const me = await clarivoApi.auth.me();
+      authenticatedUser = me.user;
       setUser(me.user);
+    } catch (err) {
+      setUser(null);
+      setProjects([]);
+      setClientView(null);
+      setActions([]);
+      if (err instanceof ClarivoApiError && (err.status === 401 || err.status === 403)) {
+        setLoading(false);
+        return;
+      }
+      if (!stored) {
+        setError("We couldn't verify your session. Please try again.");
+      }
+      setLoading(false);
+      return;
+    }
 
+    if (!authenticatedUser) {
+      setLoading(false);
+      return;
+    }
+
+    try {
       const listRes = await clarivoApi.projects.list();
       const clientProjects = listRes.projects.filter((p) => p.role === "CLIENT" || !p.role);
       const allProjects = clientProjects.length > 0 ? clientProjects : listRes.projects;
@@ -59,21 +94,26 @@ export function useClientPortalData(): ClientPortalState {
           ]);
           setClientView(viewData);
           setActions(actionsData.actions ?? []);
-        } catch {
-          // User may not have CLIENT role on this project or view is unavailable
-          setClientView(null);
-          setActions([]);
+        } catch (err) {
+          if (err instanceof ClarivoApiError && err.status === 403) {
+            // User may be OWNER rather than CLIENT on this project; keep non-clientView project metadata
+            setClientView(null);
+            setActions([]);
+          } else {
+            setClientView(null);
+            setActions([]);
+            setError("We couldn't load your project information. Please try again.");
+          }
         }
       } else {
         setClientView(null);
         setActions([]);
       }
     } catch {
-      // Unauthenticated public intake session fallback
-      setUser(null);
       setProjects([]);
       setClientView(null);
       setActions([]);
+      setError("We couldn't load your project information. Please try again.");
     } finally {
       setLoading(false);
     }

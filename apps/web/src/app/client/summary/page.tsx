@@ -15,13 +15,14 @@ import {
 import { ClientShell } from "@/components/client/ClientShell";
 import { GlassCard, GradientButton } from "@/components/dashboard/glass-primitives";
 import { loadStoredIntakeSession, type StoredIntakeSession } from "@/lib/client/intake-session-store";
+import { getDemoIntake, isDemoModeActive } from "@/lib/demo/data";
 
 export default function ClientSummaryPage() {
   const [stored, setStored] = useState<StoredIntakeSession | null>(null);
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
-    setStored(loadStoredIntakeSession());
+    setStored(isDemoModeActive() ? getDemoIntake() : loadStoredIntakeSession());
     setLoaded(true);
   }, []);
 

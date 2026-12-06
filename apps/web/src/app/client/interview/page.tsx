@@ -53,6 +53,7 @@ import {
 } from "@/lib/client/intake-session-store";
 import type { InterviewInterpretation } from "@clarivo/contracts";
 import { cn } from "@/lib/utils/cn";
+import { getDemoIntake, isDemoModeActive, saveDemoState } from "@/lib/demo/data";
 
 interface SpeechRecognitionEventLike {
   results: {
@@ -164,7 +165,8 @@ export default function ClientInterviewPage() {
         updatedAt: new Date().toISOString(),
       };
       setStored(updated);
-      saveStoredIntakeSession(updated);
+      if (isDemoModeActive()) saveDemoState({ intake: updated });
+      else saveStoredIntakeSession(updated);
     },
     [],
   );
@@ -172,6 +174,19 @@ export default function ClientInterviewPage() {
   const bootstrap = useCallback(async () => {
     setInitializing(true);
     setError(null);
+
+    if (isDemoModeActive()) {
+      const demo = getDemoIntake();
+      setIsAuthenticated(true);
+      setStored(demo);
+      setSession(demo.session);
+      setRequirements(demo.requirements);
+      setReport(demo.report);
+      setLastInterpretation(demo.lastInterpretation);
+      setMessages(demo.messages);
+      setInitializing(false);
+      return;
+    }
 
     try {
       await clarivoApi.auth.me();
@@ -423,7 +438,8 @@ export default function ClientInterviewPage() {
         setReport(responsePayload.report ?? null);
         setLastInterpretation(interpretation);
         setMessages(initialMessages);
-        saveStoredIntakeSession(nextStored);
+        if (isDemoModeActive()) saveDemoState({ intake: nextStored });
+        else saveStoredIntakeSession(nextStored);
         setDraft("");
         setAttachments([]);
       } catch (err) {

@@ -7,9 +7,18 @@ import { GlassCard } from "./glass-primitives";
 export interface OverviewBottomRowProps {
   onNewDiscovery: () => void;
   onStartInterview: () => void;
+  activeTelegramConnections?: number;
+  loadingTelegram?: boolean;
 }
 
-export function OverviewBottomRow({ onNewDiscovery, onStartInterview }: OverviewBottomRowProps) {
+export function OverviewBottomRow({
+  onNewDiscovery,
+  onStartInterview,
+  activeTelegramConnections = 0,
+  loadingTelegram = false,
+}: OverviewBottomRowProps) {
+  const isConnected = activeTelegramConnections > 0;
+
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
       {/* Quick Actions */}
@@ -63,7 +72,7 @@ export function OverviewBottomRow({ onNewDiscovery, onStartInterview }: Overview
         </div>
       </GlassCard>
 
-      {/* Telegram Integration (On Hold) */}
+      {/* Telegram Integration (Active Backend-Backed Status) */}
       <GlassCard className="flex flex-col justify-between p-5 lg:col-span-4">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -72,18 +81,31 @@ export function OverviewBottomRow({ onNewDiscovery, onStartInterview }: Overview
             </span>
             <h3 className="text-[14.5px] font-bold text-[#10152E]">Telegram Integration</h3>
           </div>
-          <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800">
-            On Hold
-          </span>
+          {loadingTelegram ? (
+            <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-500">
+              Checking...
+            </span>
+          ) : isConnected ? (
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100/90 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+              <span>Connected</span>
+            </span>
+          ) : (
+            <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-600">
+              Not Connected
+            </span>
+          )}
         </div>
 
         <div className="mt-3 flex items-end justify-between gap-3">
           <p className="text-[12px] leading-relaxed text-[#526080]">
-            Telegram channel intake is currently on hold. Website Client Portal &amp; Manual Analysis are live.
+            {isConnected
+              ? `${activeTelegramConnections} active Telegram chat connection${activeTelegramConnections === 1 ? "" : "s"} receiving client requests and interview updates.`
+              : "Receive client requests, run AI analysis, and manage interviews directly from Telegram."}
           </p>
           <Link
             href="/dashboard/telegram"
-            aria-label="Telegram integration status"
+            aria-label="Open Telegram Integration"
             className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/90 bg-white/75 text-[#526080] hover:bg-white hover:text-[#2563EB]"
           >
             <ArrowRight className="h-3.5 w-3.5" />

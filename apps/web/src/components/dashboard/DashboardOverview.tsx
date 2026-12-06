@@ -14,6 +14,7 @@ export interface DashboardOverviewProps {
   user?: AuthUser | null;
   projects: ProjectSummary[];
   overviewsByProject: Record<string, ProjectOverviewResponse>;
+  telegramConnectionsByProject?: Record<string, number>;
   requirementChanges?: RequirementChangeItem[];
   selectedProjectId: string | null;
   onSelectProject: (id: string) => void;
@@ -34,6 +35,7 @@ export function DashboardOverview({
   user,
   projects,
   overviewsByProject,
+  telegramConnectionsByProject = {},
   requirementChanges = [],
   selectedProjectId,
   onSelectProject,
@@ -82,6 +84,16 @@ export function DashboardOverview({
       if (!ov.reportJob && !ov.brief) return null;
 
       const hasInterview = ov.interviews.length > 0;
+      const hasTelegram =
+        (telegramConnectionsByProject[project.id] ?? 0) > 0 ||
+        ov.activity.some((evt) => evt.action.toUpperCase().includes("TELEGRAM"));
+      const sourceChannel = hasTelegram
+        ? hasInterview
+          ? "Telegram · Client Portal"
+          : "Telegram"
+        : hasInterview
+          ? "Client Portal Interview"
+          : "Manual Analysis";
       const status = ov.reportJob?.status ?? (ov.brief ? "SUCCEEDED" : "NOT_STARTED");
       return {
         projectId: project.id,
@@ -90,7 +102,7 @@ export function DashboardOverview({
         status,
         updatedAt: ov.reportJob?.updatedAt ?? ov.project?.updatedAt ?? project.createdAt,
         pendingReviewCount: ov.blockers.length,
-        sourceChannel: hasInterview ? "Client Portal Interview" : "Manual Analysis",
+        sourceChannel,
       };
     })
     .filter((item): item is IncomingReportItem => item !== null)
@@ -205,6 +217,8 @@ export function DashboardOverview({
       />
 
       <OverviewBottomRow
+        activeTelegramConnections={Object.values(telegramConnectionsByProject).reduce((sum, count) => sum + count, 0)}
+        loadingTelegram={loadingData && projects.length > 0}
         onNewDiscovery={() => {
           onWorkspaceTabChange("paste");
           onToggleWorkspace(true);

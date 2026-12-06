@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { clarivoApi, type AuthUser, type ProjectSummary } from "@/lib/api/endpoints";
 import { ClarivoApiError } from "@/lib/api/errors";
 import { projectPortalApi, type ProjectOverviewResponse } from "@/lib/api/portal-endpoints";
+import { DEMO_SESSION_STORAGE_KEY } from "@/components/onboarding/DemoAccess";
 import { DashboardBackground } from "./DashboardBackground";
 import { DashboardOverview } from "./DashboardOverview";
 import { DashboardShell } from "./DashboardShell";
@@ -30,6 +31,7 @@ export function DashboardWorkspaceClient() {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [overviewsByProject, setOverviewsByProject] = useState<Record<string, ProjectOverviewResponse>>({});
+  const [telegramConnectionsByProject, setTelegramConnectionsByProject] = useState<Record<string, number>>({});
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   const [requirementChanges, setRequirementChanges] = useState<RequirementChangeItem[]>([]);
 
@@ -58,22 +60,33 @@ export function DashboardWorkspaceClient() {
       const targetProjects = fetchedProjects.slice(0, 8);
       const overviewEntries = await Promise.all(
         targetProjects.map(async (p) => {
-          try {
-            const ov = await projectPortalApi.overview(p.id, signal);
-            return [p.id, ov] as const;
-          } catch {
-            return null;
-          }
+          const [overviewResult, telegramResult] = await Promise.allSettled([
+            projectPortalApi.overview(p.id, signal),
+            clarivoApi.projects.telegramConnections(p.id, signal),
+          ]);
+          const activeTelegramCount =
+            telegramResult.status === "fulfilled"
+              ? telegramResult.value.connections.filter((c) => !c.revokedAt && c.status.toUpperCase() !== "REVOKED")
+                  .length
+              : 0;
+          return {
+            projectId: p.id,
+            overview: overviewResult.status === "fulfilled" ? overviewResult.value : null,
+            activeTelegramCount,
+          };
         }),
       );
 
       const nextOverviews: Record<string, ProjectOverviewResponse> = {};
+      const nextTelegramCounts: Record<string, number> = {};
       for (const entry of overviewEntries) {
-        if (entry) {
-          nextOverviews[entry[0]] = entry[1];
+        if (entry.overview) {
+          nextOverviews[entry.projectId] = entry.overview;
         }
+        nextTelegramCounts[entry.projectId] = entry.activeTelegramCount;
       }
       setOverviewsByProject(nextOverviews);
+      setTelegramConnectionsByProject(nextTelegramCounts);
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") return;
       setDataError(
@@ -193,6 +206,9 @@ export function DashboardWorkspaceClient() {
     try {
       await clarivoApi.auth.logout();
     } finally {
+      if (typeof window !== "undefined") {
+        window.sessionStorage.removeItem(DEMO_SESSION_STORAGE_KEY);
+      }
       setUser(null);
       router.push("/login");
     }
@@ -293,7 +309,20 @@ export function DashboardWorkspaceClient() {
           : `${ov.blockers.length} open blocker(s) require developer review.`,
     }));
 
-  const isDemoWorkspace = Boolean(user.email.endsWith("@demo.clarivo.dev"));
+  let hasExplicitDemoMetadata = false;
+  if (typeof window !== "undefined") {
+    try {
+      const rawDemo = window.sessionStorage.getItem(DEMO_SESSION_STORAGE_KEY);
+      if (rawDemo) {
+        const parsed = JSON.parse(rawDemo) as { demo?: boolean; userEmail?: string };
+        hasExplicitDemoMetadata = Boolean(parsed.demo) && parsed.userEmail === user.email;
+      }
+    } catch {
+      hasExplicitDemoMetadata = false;
+    }
+  }
+
+  const isDemoWorkspace = hasExplicitDemoMetadata || user.email.endsWith("@demo.clarivo.invalid");
 
   return (
     <>
@@ -333,6 +362,7 @@ export function DashboardWorkspaceClient() {
           user={user}
           projects={projects}
           overviewsByProject={overviewsByProject}
+          telegramConnectionsByProject={telegramConnectionsByProject}
           requirementChanges={requirementChanges}
           selectedProjectId={selectedProjectId}
           onSelectProject={setSelectedProjectId}

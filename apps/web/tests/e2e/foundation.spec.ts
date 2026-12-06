@@ -149,8 +149,9 @@ test("get-started page renders role cards, interactive demo, and safe auth/clien
   await page.getByRole("button", { name: /Experience the Interactive Demo/i }).click();
   await expect(page.getByRole("button", { name: /Try as Developer/i })).toBeVisible();
   await expect(page.getByRole("button", { name: /Try as Client/i })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Open Demo Developer Dashboard/i })).toBeVisible();
   await page.getByRole("button", { name: /Try as Client/i }).click();
-  await expect(page.getByText(/Authorized Client Intake Session Required/i)).toBeVisible();
+  await expect(page.getByRole("button", { name: /Open Demo Client Intake/i })).toBeVisible();
 
   // Unauthenticated client entry shows honest token/sign-in panel
   await page.getByRole("button", { name: /Continue as Client/i }).click();
@@ -172,6 +173,29 @@ test("login and signup pages render validated forms and password visibility togg
 });
 
 test("production dashboard enforces authentication gate when unauthenticated", async ({ page }) => {
+  await page.route("**/api/v1/projects/*/telegram/connections", (route) => {
+    const isFirst = route.request().url().includes("proj-1");
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        connections: isFirst
+          ? [
+              {
+                id: "tg-1",
+                projectId: "proj-1",
+                clientUserId: "client-1",
+                telegramChatId: "123456789",
+                status: "ACTIVE",
+                createdAt: "2026-12-06T05:00:00.000Z",
+                revokedAt: null,
+              },
+            ]
+          : [],
+      }),
+    });
+  });
+
   await page.goto("/dashboard", { waitUntil: "networkidle" });
   await expect(page.getByRole("heading", { name: /Sign in to access your workspace/i })).toBeVisible();
   await expect(page.getByRole("link", { name: /Sign In/i })).toHaveAttribute("href", "/login?next=/dashboard");
@@ -240,6 +264,29 @@ test("authenticated developer overview dashboard renders metrics, reports, proje
     });
   });
 
+  await page.route("**/api/v1/projects/*/telegram/connections", (route) => {
+    const isFirst = route.request().url().includes("proj-1");
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        connections: isFirst
+          ? [
+              {
+                id: "tg-1",
+                projectId: "proj-1",
+                clientUserId: "client-1",
+                telegramChatId: "123456789",
+                status: "ACTIVE",
+                createdAt: "2026-12-06T05:00:00.000Z",
+                revokedAt: null,
+              },
+            ]
+          : [],
+      }),
+    });
+  });
+
   await page.goto("/dashboard", { waitUntil: "networkidle" });
 
   await expect(page.getByRole("heading", { name: "What are we building today?" })).toBeVisible();
@@ -251,7 +298,7 @@ test("authenticated developer overview dashboard renders metrics, reports, proje
   await expect(page.getByRole("heading", { name: "Recent Projects" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Requirements Snapshot" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Telegram Integration" })).toBeVisible();
-  await expect(page.getByText("On Hold", { exact: true })).toBeVisible();
+  await expect(page.getByText("Connected", { exact: true })).toBeVisible();
 
   // Open 3-tab AI workspace
   await page.getByRole("button", { name: /Start New Discovery/i }).click();

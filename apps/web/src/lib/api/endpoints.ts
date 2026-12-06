@@ -1,5 +1,6 @@
 import type {
   CredentialsSchema,
+  DemoDeveloperSessionResponseSchema,
   GuestAnalysisRequestSchema,
   GuestAnalysisResponseSchema,
   HealthResponseSchema,
@@ -8,6 +9,7 @@ import type {
 import { apiRequest } from "./client";
 
 export type CredentialsInput = (typeof CredentialsSchema)["_output"];
+export type DemoDeveloperSessionResult = (typeof DemoDeveloperSessionResponseSchema)["_output"];
 export type GuestAnalysisInput = (typeof GuestAnalysisRequestSchema)["_output"];
 export type GuestAnalysisResult = (typeof GuestAnalysisResponseSchema)["_output"];
 export type HealthStatus = (typeof HealthResponseSchema)["_output"];
@@ -37,6 +39,13 @@ export const clarivoApi = {
   health: {
     live: (signal?: AbortSignal) => apiRequest<HealthStatus>("/health/live", signal ? { signal } : {}),
     ready: (signal?: AbortSignal) => apiRequest<ReadinessStatus>("/health/ready", signal ? { signal } : {}),
+  },
+  demo: {
+    createDeveloperSession: () =>
+      apiRequest<DemoDeveloperSessionResult>("/api/v1/demo/developer-session", {
+        method: "POST",
+        includeCsrf: false,
+      }),
   },
   guest: {
     analyze: (input: GuestAnalysisInput, signal?: AbortSignal) =>
@@ -126,5 +135,17 @@ export const clarivoApi = {
         `/api/v1/projects/${encodeURIComponent(projectId)}/requirements/${encodeURIComponent(requirementId)}/history`,
         signal ? { signal } : {},
       ),
+    telegramConnections: (projectId: string, signal?: AbortSignal) =>
+      apiRequest<{
+        connections: Array<{
+          id: string;
+          projectId: string;
+          clientUserId: string;
+          telegramChatId: string | null;
+          status: string;
+          createdAt: string;
+          revokedAt: string | null;
+        }>;
+      }>(`/api/v1/projects/${encodeURIComponent(projectId)}/telegram/connections`, signal ? { signal } : {}),
   },
 } as const;

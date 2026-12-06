@@ -134,6 +134,56 @@ export interface ProjectReadiness {
   recommendedActions: string[];
 }
 
+export interface ProjectBriefDraft {
+  id: string;
+  projectId: string;
+  version: number;
+  content: Record<string, unknown>;
+  analysisRunId?: string | null;
+  manuallyEdited?: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface ProjectReportView {
+  project: { id: string; name: string } | null;
+  role: string;
+  status: string;
+  job: { id: string; status: string; attempts: number; errorCode: string | null; updatedAt: string } | null;
+  brief: ProjectBriefDraft | null;
+}
+
+export interface ProjectAuditEvent {
+  id: string;
+  projectId: string;
+  actorId: string | null;
+  action: string;
+  metadata: unknown;
+  createdAt: string;
+}
+
+export interface BriefSnapshotView {
+  id: string;
+  projectId: string;
+  version: number;
+  content: unknown;
+  contentHash: string;
+  createdByUserId: string;
+  createdAt: string;
+  agreement?: {
+    id: string;
+    status: string;
+    decisions: Array<{
+      id: string;
+      party: string;
+      decision: string;
+      snapshotVersion: number;
+      actorId: string;
+      createdAt: string;
+    }>;
+  } | null;
+}
+
 export interface TechnicalPlanReference {
   requirementId: string;
   version: number;
@@ -300,6 +350,41 @@ export const clarivoApi = {
         `/api/v1/projects/${encodeURIComponent(projectId)}`,
         signal ? { signal } : {},
       ),
+    brief: (projectId: string, signal?: AbortSignal) =>
+      apiRequest<{ brief: ProjectBriefDraft }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/brief`,
+        signal ? { signal } : {},
+      ),
+    report: (projectId: string, signal?: AbortSignal) =>
+      apiRequest<ProjectReportView>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/report`,
+        signal ? { signal } : {},
+      ),
+    activity: (projectId: string, signal?: AbortSignal) =>
+      apiRequest<{ activity: ProjectAuditEvent[] }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/activity`,
+        signal ? { signal } : {},
+      ),
+    snapshots: (projectId: string, signal?: AbortSignal) =>
+      apiRequest<{ snapshots: BriefSnapshotView[] }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/brief-snapshots`,
+        signal ? { signal } : {},
+      ),
+    agreement: (projectId: string, signal?: AbortSignal) =>
+      apiRequest<{
+        agreement: {
+          id: string;
+          status: string;
+          snapshotId: string;
+          decisions: Array<{
+            party: string;
+            decision: string;
+            snapshotVersion: number;
+            actorId: string;
+            createdAt: string;
+          }>;
+        } | null;
+      }>(`/api/v1/projects/${encodeURIComponent(projectId)}/agreement`, signal ? { signal } : {}),
     addMessage: (projectId: string, content: string, idempotencyKey: string) =>
       apiRequest<{ message: { id: string; content: string; createdAt: string } }>(
         `/api/v1/projects/${encodeURIComponent(projectId)}/messages`,
@@ -414,6 +499,8 @@ export const clarivoApi = {
           id: string;
           version: number;
           description: string;
+          classification: string;
+          approvalStatus: string;
           createdAt: string;
         }>;
       }>(

@@ -1,11 +1,10 @@
-import { PortalPlaceholder } from "@/components/shared/PortalPlaceholder";
+import { Suspense } from "react";
+import { SettingsWorkspaceClient } from "@/components/settings/SettingsWorkspaceClient";
 
 export default function SettingsPage() {
   return (
-    <PortalPlaceholder
-      area="Developer Portal"
-      title="Workspace settings"
-      description="Settings will be added without changing the existing dashboard shell."
-    />
+    <Suspense fallback={<div className="min-h-dvh" />}>
+      <SettingsWorkspaceClient />
+    </Suspense>
   );
 }

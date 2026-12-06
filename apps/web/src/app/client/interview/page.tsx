@@ -32,7 +32,7 @@ import { GradientButton } from "@/components/dashboard/glass-primitives";
 import { ClientSidebar } from "@/components/client/ClientSidebar";
 import { MarkdownMessage } from "@/components/client/MarkdownMessage";
 import { publicIntakeApi } from "@/lib/api/intake-endpoints";
-import { clarivoApi } from "@/lib/api/endpoints";
+import { clarivoApi, type ProjectSummary } from "@/lib/api/endpoints";
 import { projectPortalApi } from "@/lib/api/portal-endpoints";
 import { ClarivoApiError } from "@/lib/api/errors";
 import {
@@ -53,6 +53,7 @@ import {
 } from "@/lib/client/intake-session-store";
 import type { InterviewInterpretation } from "@clarivo/contracts";
 import { cn } from "@/lib/utils/cn";
+import { selectClientProject } from "@/lib/client/select-client-project";
 
 interface SpeechRecognitionEventLike {
   results: {
@@ -119,6 +120,7 @@ export default function ClientInterviewPage() {
 
   const [initializing, setInitializing] = useState(true);
   const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null);
+  const [authenticatedProject, setAuthenticatedProject] = useState<ProjectSummary | null>(null);
   const [stored, setStored] = useState<StoredIntakeSession | null>(null);
   const [session, setSession] = useState<InterviewSessionView | null>(null);
   const [requirements, setRequirements] = useState<ClientRequirement[]>([]);
@@ -217,11 +219,13 @@ export default function ClientInterviewPage() {
       await clarivoApi.auth.me();
       setIsAuthenticated(true);
       const projectsRes = await clarivoApi.projects.list();
-      const clientProject = projectsRes.projects.find((p) => p.role === "CLIENT") ?? projectsRes.projects[0];
+      const requestedProjectId = new URLSearchParams(window.location.search).get("projectId");
+      const clientProject = selectClientProject(projectsRes.projects, requestedProjectId);
       if (!clientProject) {
         setInitializing(false);
         return;
       }
+      setAuthenticatedProject(clientProject);
 
       const activeRes = await clientAuthenticatedApi.activeInterview(clientProject.id);
       if (!activeRes.session) {
@@ -364,14 +368,16 @@ export default function ClientInterviewPage() {
       setSending(true);
       setError(null);
       try {
-        const projectName = deriveProjectName(combinedContent);
-        const { project } = await clarivoApi.projects.create(projectName, createIdempotencyKey("proj"));
+        const project = authenticatedProject;
+        const projectName = project?.name ?? deriveProjectName(combinedContent);
+        const targetProject =
+          project ?? (await clarivoApi.projects.create(projectName, createIdempotencyKey("proj"))).project;
         const { session: createdSession } = await clientAuthenticatedApi.createInterview(
-          project.id,
+          targetProject.id,
           createIdempotencyKey("int"),
         );
         const responsePayload = await clientAuthenticatedApi.submitInterviewResponse(
-          project.id,
+          targetProject.id,
           createdSession.id,
           { content: combinedContent, expectedStateVersion: createdSession.stateVersion },
           createIdempotencyKey("msg-init"),
@@ -406,8 +412,8 @@ export default function ClientInterviewPage() {
         const nextStored: StoredIntakeSession = {
           mode: "authenticated",
           sessionId: responsePayload.session.id,
-          projectId: project.id,
-          projectName: project.name,
+          projectId: targetProject.id,
+          projectName: targetProject.name,
           session: responsePayload.session,
           requirements: responsePayload.requirements ?? [],
           report: responsePayload.report ?? null,
@@ -435,7 +441,7 @@ export default function ClientInterviewPage() {
         setSending(false);
       }
     },
-    [isAuthenticated],
+    [authenticatedProject, isAuthenticated],
   );
 
   const sendMessage = useCallback(

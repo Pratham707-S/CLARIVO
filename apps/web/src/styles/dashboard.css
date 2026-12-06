@@ -1,0 +1,12 @@
+/* Scoped CLARIVO Dashboard Tokens (Isolated from Landing Page) */
+.clarivo-dashboard-scope {
+  --dash-bg: #eef2ff;
+  --dash-surface: #f5f7ff;
+  --dash-text-primary: #10152e;
+  --dash-text-secondary: #526080;
+  --dash-brand-blue: #2563eb;
+  --dash-brand-violet: #7047eb;
+  --dash-cyan: #0ea5e9;
+  --dash-lavender: #ddd6fe;
+  --dash-glass-border: rgba(255, 255, 255, 0.85);
+}

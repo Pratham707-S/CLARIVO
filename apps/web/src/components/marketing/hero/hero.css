@@ -1,0 +1,58 @@
+/* ==========================================================================
+   CLARIVO Hero Typography & React Bits Text Animations
+   - Shiny Text sweep on badge
+   - Gradient Text slow pan on "build."
+   - Star Border perimeter shimmer for Primary Hero CTA
+   ========================================================================== */
+
+@keyframes clarivo-shiny-sweep {
+  0% {
+    background-position: 120% 0;
+  }
+  100% {
+    background-position: -120% 0;
+  }
+}
+
+@keyframes clarivo-gradient-pan {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+.clarivo-shiny-text {
+  background-image: linear-gradient(110deg, #475569 0%, #475569 40%, #759fc8 50%, #475569 60%, #475569 100%);
+  background-size: 240% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: clarivo-shiny-sweep 5s ease-in-out infinite;
+}
+
+.clarivo-gradient-accent {
+  background-image: linear-gradient(110deg, #527fa8 0%, #759fc8 55%, #8d91b5 100%);
+  background-size: 160% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: clarivo-gradient-pan 8s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .clarivo-shiny-text {
+    animation: none;
+    background-image: none;
+    color: #334155;
+  }
+
+  .clarivo-gradient-accent {
+    animation: none;
+    background-position: 0% 50%;
+  }
+}

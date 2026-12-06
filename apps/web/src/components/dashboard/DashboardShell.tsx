@@ -1,0 +1,91 @@
+"use client";
+
+import type { ReactNode } from "react";
+import { useState } from "react";
+import type { AuthUser } from "@/lib/api/endpoints";
+import "@/styles/dashboard.css";
+import { AIAnalystPanel } from "./AIAnalystPanel";
+import { DashboardBackground } from "./DashboardBackground";
+import { DashboardSidebar, type DashboardNavId } from "./DashboardSidebar";
+import { DashboardTopbar } from "./DashboardTopbar";
+
+export interface DashboardShellProps {
+  activeNav: DashboardNavId;
+  onSelectNav: (id: DashboardNavId) => void;
+  searchQuery: string;
+  onSearchChange: (value: string) => void;
+  onNewProject: () => void;
+  onSelectQuickPrompt?: (promptId: string) => void;
+  user?: AuthUser | null;
+  previewMode?: boolean;
+  onLogout?: () => void;
+  children: ReactNode;
+}
+
+export function DashboardShell({
+  activeNav,
+  onSelectNav,
+  searchQuery,
+  onSearchChange,
+  onNewProject,
+  onSelectQuickPrompt,
+  user,
+  previewMode = false,
+  onLogout,
+  children,
+}: DashboardShellProps) {
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [analystOpen, setAnalystOpen] = useState(true);
+  const [mobileAnalystOpen, setMobileAnalystOpen] = useState(false);
+
+  const handleToggleAnalyst = () => {
+    if (typeof window !== "undefined" && window.innerWidth < 1280) {
+      setMobileAnalystOpen((prev) => !prev);
+    } else {
+      setAnalystOpen((prev) => !prev);
+    }
+  };
+
+  return (
+    <div className="clarivo-dashboard-scope relative min-h-dvh w-full overflow-x-hidden text-[#10152E] lg:h-dvh lg:overflow-hidden">
+      <DashboardBackground />
+
+      <div className="mx-auto flex min-h-dvh w-full max-w-[1840px] gap-3.5 p-3 sm:p-4 lg:h-full">
+        <DashboardSidebar
+          activeNav={activeNav}
+          onSelectNav={onSelectNav}
+          collapsed={sidebarCollapsed}
+          onToggleCollapse={() => setSidebarCollapsed((prev) => !prev)}
+          onNewProject={onNewProject}
+          mobileOpen={mobileSidebarOpen}
+          onCloseMobile={() => setMobileSidebarOpen(false)}
+        />
+
+        <div className="flex min-w-0 flex-1 flex-col gap-3.5 overflow-y-auto pr-0.5">
+          <DashboardTopbar
+            searchQuery={searchQuery}
+            onSearchChange={onSearchChange}
+            onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
+            onToggleAnalyst={handleToggleAnalyst}
+            analystOpen={analystOpen}
+            user={user ?? null}
+            previewMode={previewMode}
+            {...(onLogout ? { onLogout } : {})}
+          />
+
+          <main className="min-w-0 flex-1">{children}</main>
+        </div>
+
+        <AIAnalystPanel
+          open={analystOpen}
+          mobileOpen={mobileAnalystOpen}
+          onClose={() => setAnalystOpen(false)}
+          onCloseMobile={() => setMobileAnalystOpen(false)}
+          previewMode={previewMode}
+          {...(onSelectQuickPrompt ? { onSelectQuickPrompt } : {})}
+        />
+      </div>
+    </div>
+  );
+}

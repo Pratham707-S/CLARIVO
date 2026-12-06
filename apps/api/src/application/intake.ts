@@ -1,7 +1,13 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import { AppError } from "../http/errors.js";
-import { completeInterview, ensureNextQuestion, getInterviewView, submitInterviewResponse } from "./interview.js";
+import {
+  completeInterview,
+  ensureNextQuestion,
+  getInterviewView,
+  skipInterviewQuestion,
+  submitInterviewResponse,
+} from "./interview.js";
 
 const TOKEN_HEADER = "x-clarivo-intake-session";
 
@@ -141,6 +147,7 @@ export async function submitPublicIntakeMessage(
     sessionToken: string;
     content: string;
     expectedStateVersion: number;
+    questionId?: string;
     idempotencyKey: string;
     provider: Parameters<typeof submitInterviewResponse>[0]["provider"];
     model: string;
@@ -154,10 +161,24 @@ export async function submitPublicIntakeMessage(
       userId: access.ownerUserId,
       content: input.content,
       expectedStateVersion: input.expectedStateVersion,
+      ...(input.questionId ? { questionId: input.questionId } : {}),
       idempotencyKey: input.idempotencyKey,
       sourceChannel: "website-intake",
     },
   );
+}
+
+export async function skipPublicIntakeQuestion(
+  prisma: PrismaClient,
+  input: { sessionId: string; sessionToken: string; expectedStateVersion: number; reason: string },
+) {
+  const access = await findSession(prisma, input.sessionId, input.sessionToken);
+  return skipInterviewQuestion(prisma, {
+    sessionId: access.interviewSessionId,
+    userId: access.ownerUserId,
+    expectedStateVersion: input.expectedStateVersion,
+    reason: input.reason,
+  });
 }
 
 export async function getPublicIntakeSession(prisma: PrismaClient, input: { sessionId: string; sessionToken: string }) {

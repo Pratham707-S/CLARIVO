@@ -647,6 +647,43 @@ export default function ClientInterviewPage() {
       return;
     }
 
+    if (stored.mode === "public" && stored.sessionToken) {
+      setSending(true);
+      setError(null);
+      try {
+        const updatedSession = (await publicIntakeApi.skipQuestion(stored.sessionId, stored.sessionToken, {
+          reason: "Client selected I will decide later",
+          expectedStateVersion: session.stateVersion,
+        })) as InterviewSessionView;
+        setSession(updatedSession);
+        const sysMsg: StoredIntakeMessage = {
+          id: `skip-${Date.now()}`,
+          role: "ASSISTANT",
+          content: updatedSession.currentQuestion
+            ? `No problem, we can revisit that later. Next question: ${updatedSession.currentQuestion.question}`
+            : "No problem, we left that decision open so it does not look confirmed. You can return to it from Your Next Steps.",
+          createdAt: new Date().toISOString(),
+          questionPrompt: updatedSession.currentQuestion?.question ?? null,
+          questionPriority: updatedSession.currentQuestion?.priority ?? null,
+        };
+        const nextMessages = [...messages, sysMsg];
+        setMessages(nextMessages);
+        persistState({
+          base: stored,
+          session: updatedSession,
+          requirements,
+          report,
+          lastInterpretation,
+          messages: nextMessages,
+        });
+      } catch (err) {
+        setError({ message: err instanceof ClarivoApiError ? err.message : "Could not skip question right now." });
+      } finally {
+        setSending(false);
+      }
+      return;
+    }
+
     await sendMessage("I'm not sure about this yet — let's skip it for now or revisit it later.");
   }
 

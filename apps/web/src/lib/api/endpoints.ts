@@ -94,6 +94,36 @@ export interface ProjectConflictItem {
   resolvedAt: string | null;
 }
 
+export interface ProjectDependencyItem {
+  id: string;
+  projectId: string;
+  fromRequirementId: string;
+  toRequirementId: string | null;
+  description: string;
+  status: "PROPOSED" | "VALIDATED" | "REJECTED";
+  source: "AI" | "HUMAN";
+}
+
+export interface ProjectReadinessCheck {
+  code: string;
+  label: string;
+  passed: boolean;
+  blocking: boolean;
+  details: string;
+  requirementIds: string[];
+  evidenceIds: string[];
+  recommendedAction: string | null;
+}
+
+export interface ProjectReadiness {
+  id: string;
+  projectId: string;
+  status: "BLOCKED" | "NEEDS_REVIEW" | "READY";
+  checks: ProjectReadinessCheck[];
+  blockingRequirementIds: string[];
+  recommendedActions: string[];
+}
+
 export const clarivoApi = {
   health: {
     live: (signal?: AbortSignal) => apiRequest<HealthStatus>("/health/live", signal ? { signal } : {}),
@@ -182,6 +212,16 @@ export const clarivoApi = {
     conflicts: (projectId: string, signal?: AbortSignal) =>
       apiRequest<{ conflicts: ProjectConflictItem[] }>(
         `/api/v1/projects/${encodeURIComponent(projectId)}/conflicts`,
+        signal ? { signal } : {},
+      ),
+    dependencies: (projectId: string, signal?: AbortSignal) =>
+      apiRequest<{ dependencies: ProjectDependencyItem[] }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/dependencies`,
+        signal ? { signal } : {},
+      ),
+    readiness: (projectId: string, signal?: AbortSignal) =>
+      apiRequest<{ readiness: ProjectReadiness }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/readiness`,
         signal ? { signal } : {},
       ),
     detectConflicts: (projectId: string) =>

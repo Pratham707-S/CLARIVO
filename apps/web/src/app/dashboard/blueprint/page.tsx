@@ -1,11 +1,10 @@
-import { PortalPlaceholder } from "@/components/shared/PortalPlaceholder";
+import { Suspense } from "react";
+import { BlueprintStudioClient } from "@/components/blueprint/BlueprintStudioClient";
 
 export default function BlueprintPage() {
   return (
-    <PortalPlaceholder
-      area="Developer Portal"
-      title="Living Blueprint"
-      description="Render actual requirements and recorded dependency edges; do not invent graph nodes."
-    />
+    <Suspense fallback={<div className="min-h-dvh" />}>
+      <BlueprintStudioClient />
+    </Suspense>
   );
 }

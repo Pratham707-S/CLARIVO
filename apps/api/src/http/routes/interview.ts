@@ -147,6 +147,7 @@ export function interviewRouter(dependencies: { prisma: PrismaClient; provider: 
           userId: request.user!.id,
           content: body.content,
           expectedStateVersion: body.expectedStateVersion,
+          ...(body.questionId ? { questionId: body.questionId } : {}),
           idempotencyKey: key,
         });
         response.status(201).json(result);

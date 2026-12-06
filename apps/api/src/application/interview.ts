@@ -77,12 +77,19 @@ export async function submitInterviewResponse(
     userId: string;
     content: string;
     expectedStateVersion: number;
+    questionId?: string;
     idempotencyKey: string;
     sourceChannel?: string;
   },
 ) {
   const requestHash = createHash("sha256")
-    .update(JSON.stringify({ content: input.content, expectedStateVersion: input.expectedStateVersion }))
+    .update(
+      JSON.stringify({
+        content: input.content,
+        expectedStateVersion: input.expectedStateVersion,
+        questionId: input.questionId,
+      }),
+    )
     .digest("hex");
   const scope = `interview:response:${input.sessionId}`;
   const claimed = await claimResponse(dependencies.prisma, { ...input, scope, requestHash });
@@ -252,6 +259,7 @@ async function claimResponse(
     userId: string;
     content: string;
     expectedStateVersion: number;
+    questionId?: string;
     idempotencyKey: string;
     sourceChannel?: string;
     scope: string;
@@ -286,12 +294,24 @@ async function claimResponse(
       const session = await transaction.interviewSession.findUnique({ where: { id: input.sessionId } });
       if (!session) throw new AppError("INTERVIEW_NOT_FOUND", "The requested interview could not be found.", 404);
       ensureStateVersion(session.stateVersion, input.expectedStateVersion);
-      if (session.status !== "ACTIVE")
+      const question = input.questionId
+        ? await transaction.interviewQuestion.findFirst({
+            where: { id: input.questionId, sessionId: input.sessionId, status: { in: ["OPEN", "SKIPPED"] } },
+          })
+        : await transaction.interviewQuestion.findFirst({
+            where: { sessionId: input.sessionId, status: "OPEN" },
+            orderBy: { sequence: "asc" },
+          });
+      if (input.questionId && !question)
+        throw new AppError("INTERVIEW_QUESTION_NOT_FOUND", "The requested interview question could not be found.", 409);
+      const canRevisitCompleted = session.status === "COMPLETED" && question?.status === "SKIPPED";
+      if (session.status !== "ACTIVE" && !canRevisitCompleted)
         throw new AppError("INTERVIEW_NOT_ACTIVE", "This interview is not accepting responses.", 409);
-      const question = await transaction.interviewQuestion.findFirst({
-        where: { sessionId: input.sessionId, status: "OPEN" },
-        orderBy: { sequence: "asc" },
-      });
+      if (question?.status === "SKIPPED")
+        await transaction.interviewQuestion.update({
+          where: { id: question.id },
+          data: { status: "OPEN", skipReason: null },
+        });
       const maxTurn = await transaction.interviewTurn.aggregate({
         where: { sessionId: input.sessionId },
         _max: { sequence: true },

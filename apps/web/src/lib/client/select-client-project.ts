@@ -11,3 +11,11 @@ export function selectClientProject(
     projects[0]
   );
 }
+
+export function requestedClientProjectId(href: string): string | null {
+  try {
+    return new URL(href, "http://localhost").searchParams.get("projectId");
+  } catch {
+    return null;
+  }
+}

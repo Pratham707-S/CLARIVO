@@ -34,6 +34,7 @@ export function AuthFormCard({ mode }: AuthFormCardProps) {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [coldStartNotice, setColdStartNotice] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -50,7 +51,10 @@ export function AuthFormCard({ mode }: AuthFormCardProps) {
     }
 
     setSubmitting(true);
+    setColdStartNotice(false);
     setError(null);
+
+    const coldStartTimer = setTimeout(() => setColdStartNotice(true), 4000);
 
     try {
       if (isLogin) {
@@ -58,19 +62,46 @@ export function AuthFormCard({ mode }: AuthFormCardProps) {
       } else {
         await clarivoApi.auth.register({ email: normalizedEmail, password });
       }
-      router.push(safeNext);
-      router.refresh();
     } catch (err) {
-      setError(
-        err instanceof ClarivoApiError || err instanceof Error
-          ? err.message
-          : isLogin
-            ? "Unable to sign in. Check your credentials and try again."
-            : "Unable to create account.",
-      );
-    } finally {
+      clearTimeout(coldStartTimer);
+      setColdStartNotice(false);
       setSubmitting(false);
+
+      if (err instanceof ClarivoApiError) {
+        if (err.status === 401) {
+          setError("Invalid email or password. Please check your credentials and try again.");
+        } else if (err.status === 404) {
+          setError("No account found for that email. Please create an account first.");
+        } else if (err.status === 409) {
+          setError("An account with this email already exists. Try signing in instead.");
+        } else if (err.status >= 500) {
+          setError("Backend is waking up from cold start or temporarily unavailable. Please retry in a moment.");
+        } else {
+          setError(err.message);
+        }
+      } else {
+        setError("Unable to reach the authentication service. Please check your connection and retry.");
+      }
+      return;
     }
+
+    try {
+      await clarivoApi.auth.me();
+    } catch {
+      clearTimeout(coldStartTimer);
+      setColdStartNotice(false);
+      setSubmitting(false);
+      setError(
+        "Authentication succeeded, but the browser session cookie was not persisted. Please allow cookies and retry.",
+      );
+      return;
+    }
+
+    clearTimeout(coldStartTimer);
+    setColdStartNotice(false);
+    setSubmitting(false);
+    router.push(safeNext);
+    router.refresh();
   }
 
   return (
@@ -160,6 +191,12 @@ export function AuthFormCard({ mode }: AuthFormCardProps) {
                 </button>
               </div>
             </div>
+
+            {coldStartNotice ? (
+              <div className="rounded-xl border border-blue-200/80 bg-blue-50/85 p-3 text-[12.5px] text-[#1e3a8a]">
+                Backend instance is waking up from cold start — holding your sign-in request...
+              </div>
+            ) : null}
 
             {error ? (
               <div

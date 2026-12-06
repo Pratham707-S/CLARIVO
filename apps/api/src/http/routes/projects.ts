@@ -284,6 +284,13 @@ export function projectsRouter(dependencies: { prisma: PrismaClient }): Router {
       const membership = await projectMembership(dependencies.prisma, projectId, request.user!.id);
       if (membership.role !== "CLIENT")
         throw new AppError("FORBIDDEN", "This view is available to the assigned client only.", 403);
+      const clientMemberCount = await dependencies.prisma.projectMember.count({
+        where: { projectId, role: "CLIENT" },
+      });
+      const sessionClientFilter =
+        clientMemberCount === 1
+          ? { OR: [{ clientUserId: request.user!.id }, { clientUserId: null }] }
+          : { clientUserId: request.user!.id };
       const [clarifications, sessions, agreement] = await Promise.all([
         dependencies.prisma.clarification.findMany({
           where: { projectId, status: "OPEN" },
@@ -292,7 +299,7 @@ export function projectsRouter(dependencies: { prisma: PrismaClient }): Router {
         dependencies.prisma.interviewSession.findMany({
           where: {
             projectId,
-            clientUserId: request.user!.id,
+            ...sessionClientFilter,
             status: { in: ["ACTIVE", "PAUSED", "NEEDS_HUMAN_REVIEW", "COMPLETED"] },
           },
           orderBy: { updatedAt: "desc" },

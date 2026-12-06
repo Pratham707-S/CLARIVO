@@ -203,7 +203,7 @@ export default function ClientDashboardPage() {
                 <Link href="/client/intake">
                   <GradientButton className="rounded-full px-6 py-2.5">
                     <Sparkles className="h-4 w-4" />
-                    <span>Start AI Discovery</span>
+                    <span>Start Your Project</span>
                     <ArrowRight className="h-4 w-4" />
                   </GradientButton>
                 </Link>

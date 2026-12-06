@@ -14,7 +14,7 @@ export function FooterCTA() {
       </h2>
 
       <div className="mt-8">
-        <StarBorderButton href="/signup" showArrow={false}>
+        <StarBorderButton href="/get-started" showArrow={false}>
           <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
             <span>Get Started</span>
             <ArrowUpRight className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />

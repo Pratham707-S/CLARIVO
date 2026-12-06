@@ -104,6 +104,21 @@ export function DashboardWorkspaceClient() {
 
     async function init() {
       try {
+        if (typeof window !== "undefined") {
+          const params = new URLSearchParams(window.location.search);
+          const paramProjectId = params.get("projectId");
+          const actionParam = params.get("action");
+          if (paramProjectId) {
+            setSelectedProjectId(paramProjectId);
+          }
+          if (actionParam === "analyze") {
+            setWorkspaceTab("paste");
+            setWorkspaceExpanded(true);
+          } else if (actionParam === "interview") {
+            setWorkspaceTab("interview");
+            setWorkspaceExpanded(true);
+          }
+        }
         const me = await clarivoApi.auth.me(controller.signal);
         setUser(me.user);
         setAuthChecked(true);

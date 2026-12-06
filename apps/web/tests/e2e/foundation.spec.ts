@@ -330,3 +330,247 @@ test("authenticated developer overview dashboard renders metrics, reports, proje
     });
   }
 });
+
+test("discovery studio renders classification filters, client request, requirements drawer, and key questions", async ({
+  page,
+  isMobile,
+}) => {
+  await page.route("**/api/v1/auth/me", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        user: { id: "demo-1", email: "demo-judge@demo.clarivo.invalid" },
+        demo: { isDemo: true, displayName: "Guest Developer" },
+      }),
+    }),
+  );
+
+  await page.route("**/api/v1/projects", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        projects: [
+          {
+            id: "proj-1",
+            name: "CLARIVO Judge Demo Workspace",
+            createdAt: "2026-12-06T04:00:00.000Z",
+            role: "OWNER",
+          },
+        ],
+      }),
+    }),
+  );
+
+  await page.route("**/api/v1/projects/proj-1", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        project: {
+          id: "proj-1",
+          name: "CLARIVO Judge Demo Workspace",
+          createdAt: "2026-12-06T04:00:00.000Z",
+          updatedAt: "2026-12-06T05:30:00.000Z",
+          messages: [
+            {
+              id: "msg-1",
+              projectId: "proj-1",
+              content:
+                "I want a website like Amazon for my clothing business. Customers should be able to order clothes online. It should be fast and affordable.",
+              channel: "WEB_INTERVIEW",
+              createdAt: "2026-12-06T05:24:00.000Z",
+            },
+            {
+              id: "msg-2",
+              projectId: "proj-1",
+              content: "Please also support UPI and Cash on Delivery checkout.",
+              channel: "TELEGRAM",
+              createdAt: "2026-12-06T05:30:00.000Z",
+            },
+          ],
+        },
+      }),
+    }),
+  );
+
+  await page.route("**/api/v1/projects/proj-1/overview", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        project: {
+          id: "proj-1",
+          name: "CLARIVO Judge Demo Workspace",
+          createdAt: "2026-12-06T04:00:00.000Z",
+          updatedAt: "2026-12-06T05:30:00.000Z",
+        },
+        requirementCounts: { CONFIRMED: 1, UNCLEAR: 1, MISSING: 1, SUGGESTED: 1 },
+        interviews: [],
+        blockers: [],
+        brief: null,
+        reportJob: null,
+        activity: [],
+      }),
+    }),
+  );
+
+  await page.route("**/api/v1/projects/proj-1/requirements", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        requirements: [
+          {
+            id: "req-1",
+            projectId: "proj-1",
+            description: "Online clothing store: Customers should be able to order clothes online.",
+            classification: "CONFIRMED",
+            category: "FEATURE",
+            status: "APPROVED",
+            approvalStatus: "APPROVED",
+            version: 1,
+            evidence: [
+              {
+                id: "ev-1",
+                quotedText: "Customers should be able to order clothes online.",
+                sourceMessageId: "msg-1",
+                createdAt: "2026-12-06T05:24:00.000Z",
+              },
+            ],
+          },
+          {
+            id: "req-2",
+            projectId: "proj-1",
+            description: "Single or multiple sellers?: Client referenced Amazon, but seller model is unspecified.",
+            classification: "UNCLEAR",
+            category: "BUSINESS_RULE",
+            status: "CLARIFYING",
+            approvalStatus: "PENDING",
+            version: 1,
+            evidence: [],
+          },
+          {
+            id: "req-3",
+            projectId: "proj-1",
+            description: "Payment method: No payment preferences provided (UPI, cards, COD, etc.).",
+            classification: "MISSING",
+            category: "INTEGRATION",
+            status: "PROPOSED",
+            approvalStatus: "PENDING",
+            version: 1,
+            evidence: [],
+          },
+          {
+            id: "req-4",
+            projectId: "proj-1",
+            description: "Size and color variants: Likely required for a clothing business.",
+            classification: "SUGGESTED",
+            category: "FEATURE",
+            status: "PROPOSED",
+            approvalStatus: "PENDING",
+            version: 2,
+            evidence: [],
+          },
+        ],
+      }),
+    }),
+  );
+
+  await page.route("**/api/v1/projects/proj-1/clarifications", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        clarifications: [
+          {
+            id: "clr-1",
+            projectId: "proj-1",
+            requirementId: "req-2",
+            question: "Do you need a marketplace (multiple sellers) or a single-seller store?",
+            priority: "HIGH",
+            status: "OPEN",
+            createdAt: "2026-12-06T05:25:00.000Z",
+          },
+          {
+            id: "clr-2",
+            projectId: "proj-1",
+            requirementId: "req-3",
+            question: "Which payment methods should be supported?",
+            priority: "MEDIUM",
+            status: "OPEN",
+            createdAt: "2026-12-06T05:26:00.000Z",
+          },
+        ],
+      }),
+    }),
+  );
+
+  await page.route("**/api/v1/projects/proj-1/conflicts", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ conflicts: [] }),
+    }),
+  );
+
+  await page.route("**/api/v1/projects/proj-1/requirements/req-4/history", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        requirementId: "req-4",
+        currentVersion: 2,
+        versions: [
+          { version: 1, description: "Size variants only", createdAt: "2026-12-06T05:20:00.000Z" },
+          {
+            version: 2,
+            description: "Size and color variants: Likely required for a clothing business.",
+            createdAt: "2026-12-06T05:25:00.000Z",
+          },
+        ],
+      }),
+    }),
+  );
+
+  await page.goto("/dashboard/discovery", { waitUntil: "domcontentloaded" });
+
+  await expect(page.getByRole("heading", { name: "Discovery Studio" })).toBeVisible();
+  if (!isMobile) {
+    await expect(page.getByText("Demo Workspace", { exact: true })).toBeVisible();
+    await expect(page.getByText("Guest Developer").first()).toBeVisible();
+  }
+  await expect(page.getByRole("heading", { name: "Client Request" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "AI Discovered Requirements" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Key Questions to Clarify" })).toBeVisible();
+  await expect(page.getByText("Do you need a marketplace (multiple sellers) or a single-seller store?")).toBeVisible();
+
+  // Filter by Unclear classification card and reset
+  await page.getByRole("button", { name: /Unclear.*Need more information/i }).click();
+  await expect(page.getByText(/Single or multiple sellers/i)).toBeVisible();
+  await expect(page.getByText(/Online clothing store/i)).toBeHidden();
+  await page.getByRole("button", { name: /Unclear.*Need more information/i }).click();
+  await expect(page.getByText(/Online clothing store/i)).toBeVisible();
+
+  // Open Full Conversation drawer
+  await page.getByRole("button", { name: /View Full Conversation/i }).click();
+  await expect(page.getByRole("dialog", { name: /Full Client Conversation/i })).toBeVisible();
+  await expect(page.getByText("Please also support UPI and Cash on Delivery checkout.")).toBeVisible();
+  await page.getByRole("button", { name: "Close conversation drawer" }).click();
+
+  // Open Requirement Details drawer
+  await page
+    .getByText(/Online clothing store/i)
+    .first()
+    .click();
+  await expect(page.getByRole("dialog", { name: "Requirement Details" })).toBeVisible();
+  await expect(page.getByText(/Exact Source Evidence/i)).toBeVisible();
+  await page.getByRole("button", { name: "Close requirement details" }).click();
+
+  // Expand governance sections
+  await page.getByRole("button", { name: /Contradictions/i }).click();
+  await expect(page.getByText(/No contradictions detected across current project messages\./i)).toBeVisible();
+  await page.getByRole("button", { name: /Recent Requirement Changes/i }).click();
+  await expect(page.getByText("Size variants only")).toBeVisible();
+});

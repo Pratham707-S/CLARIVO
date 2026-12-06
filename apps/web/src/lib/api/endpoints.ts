@@ -35,6 +35,65 @@ export interface ProjectListResponse {
   projects: ProjectSummary[];
 }
 
+export interface ProjectSourceMessage {
+  id: string;
+  projectId: string;
+  content: string;
+  channel: string;
+  createdAt: string;
+}
+
+export interface ProjectDetail extends ProjectSummary {
+  members?: Array<{ user: AuthUser; role: string }>;
+  messages?: ProjectSourceMessage[];
+}
+
+export interface ProjectRequirementEvidence {
+  id: string;
+  sourceMessageId: string;
+  quotedText: string;
+  version: number;
+  validationStatus?: string;
+  validationReason?: string | null;
+}
+
+export interface ProjectRequirementItem {
+  id: string;
+  projectId: string;
+  description: string;
+  category: string;
+  classification: "CONFIRMED" | "UNCLEAR" | "MISSING" | "SUGGESTED";
+  approvalStatus: string;
+  validationStatus?: string;
+  clarificationStatus?: string;
+  version: number;
+  evidence: ProjectRequirementEvidence[];
+  dependencyCandidates?: string[];
+  contradictionCandidates?: string[];
+}
+
+export interface ProjectClarificationItem {
+  id: string;
+  projectId: string;
+  requirementId: string | null;
+  question: string;
+  priority: "HIGH" | "MEDIUM" | "LOW";
+  status: string;
+  createdAt: string;
+}
+
+export interface ProjectConflictItem {
+  id: string;
+  projectId: string;
+  requirementId: string | null;
+  firstMessageId: string;
+  secondMessageId: string;
+  description: string;
+  status: string;
+  createdAt: string;
+  resolvedAt: string | null;
+}
+
 export const clarivoApi = {
   health: {
     live: (signal?: AbortSignal) => apiRequest<HealthStatus>("/health/live", signal ? { signal } : {}),
@@ -84,7 +143,7 @@ export const clarivoApi = {
         idempotencyKey,
       }),
     get: (projectId: string, signal?: AbortSignal) =>
-      apiRequest<{ project: ProjectSummary }>(
+      apiRequest<{ project: ProjectDetail }>(
         `/api/v1/projects/${encodeURIComponent(projectId)}`,
         signal ? { signal } : {},
       ),
@@ -111,16 +170,55 @@ export const clarivoApi = {
         },
       ),
     requirements: (projectId: string, signal?: AbortSignal) =>
-      apiRequest<{
-        requirements: Array<{
-          id: string;
-          classification: string;
-          approvalStatus?: string;
-          description?: string;
-          version?: number;
-          evidence?: Array<{ quotedText?: string; sourceType?: string; createdAt?: string }>;
-        }>;
-      }>(`/api/v1/projects/${encodeURIComponent(projectId)}/requirements`, signal ? { signal } : {}),
+      apiRequest<{ requirements: ProjectRequirementItem[] }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/requirements`,
+        signal ? { signal } : {},
+      ),
+    clarifications: (projectId: string, signal?: AbortSignal) =>
+      apiRequest<{ clarifications: ProjectClarificationItem[] }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/clarifications`,
+        signal ? { signal } : {},
+      ),
+    conflicts: (projectId: string, signal?: AbortSignal) =>
+      apiRequest<{ conflicts: ProjectConflictItem[] }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/conflicts`,
+        signal ? { signal } : {},
+      ),
+    detectConflicts: (projectId: string) =>
+      apiRequest<{ conflicts: ProjectConflictItem[] }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/conflicts/detect`,
+        { method: "POST" },
+      ),
+    approveRequirement: (
+      projectId: string,
+      requirementId: string,
+      expectedVersion: number,
+      idempotencyKey: string,
+      reason?: string,
+    ) =>
+      apiRequest<unknown>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/requirements/${encodeURIComponent(requirementId)}/approve`,
+        {
+          method: "POST",
+          body: { expectedVersion, ...(reason ? { reason } : {}) },
+          idempotencyKey,
+        },
+      ),
+    rejectRequirement: (
+      projectId: string,
+      requirementId: string,
+      expectedVersion: number,
+      idempotencyKey: string,
+      reason?: string,
+    ) =>
+      apiRequest<unknown>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/requirements/${encodeURIComponent(requirementId)}/reject`,
+        {
+          method: "POST",
+          body: { expectedVersion, ...(reason ? { reason } : {}) },
+          idempotencyKey,
+        },
+      ),
     requirementHistory: (projectId: string, requirementId: string, signal?: AbortSignal) =>
       apiRequest<{
         requirementId: string;

@@ -25,6 +25,19 @@ import { clientAuthenticatedApi } from "@/lib/api/client-portal";
 import { ClarivoApiError } from "@/lib/api/errors";
 import { cn } from "@/lib/utils/cn";
 
+function decisionLabel(decision?: string | null): string {
+  if (decision === "APPROVED") return "Approved";
+  if (decision === "REJECTED") return "Changes requested";
+  return "Waiting for review";
+}
+
+function agreementStatusLabel(status?: string | null): string {
+  if (status === "APPROVED") return "Ready to move forward";
+  if (status === "REJECTED" || status === "INVALIDATED") return "Needs an updated plan";
+  if (status === "PARTIALLY_APPROVED") return "Waiting for one more review";
+  return "Ready for your review";
+}
+
 export default function ClientAgreementPage() {
   const prefersReducedMotion = useReducedMotion();
   const { loading, projects, selectedProjectId, setSelectedProjectId, clientView, actions, intakeSession, refresh } =
@@ -50,9 +63,9 @@ export default function ClientAgreementPage() {
   const lifecycleStep = agreement?.status === "APPROVED" ? 4 : snapshot ? 2 : brief ? 1 : 0;
 
   const checklist = [
-    { label: "Project requirements confirmed", passed: confirmedCount > 0 },
-    { label: "Project brief generated", passed: Boolean(brief) },
-    { label: "Immutable snapshot shared", passed: Boolean(snapshot) },
+    { label: "Important project details confirmed", passed: confirmedCount > 0 },
+    { label: "Project plan prepared", passed: Boolean(brief) },
+    { label: "A fixed plan shared for review", passed: Boolean(snapshot) },
     {
       label: "Client & developer approvals recorded",
       passed: latestClientDecision?.decision === "APPROVED" && latestDeveloperDecision?.decision === "APPROVED",
@@ -62,16 +75,16 @@ export default function ClientAgreementPage() {
 
   const blockers: string[] = [];
   if (clarifications.length > 0) {
-    blockers.push(`${clarifications.length} open clarification(s) still awaiting an answer.`);
+    blockers.push(`${clarifications.length} question(s) still need your answer.`);
   }
   if (snapshot && latestClientDecision?.decision !== "APPROVED") {
-    blockers.push("Client approval has not been recorded for the current snapshot.");
+    blockers.push("Your review has not been recorded for the current plan.");
   }
   if (snapshot && latestDeveloperDecision?.decision !== "APPROVED") {
-    blockers.push("Developer approval is pending for the current snapshot.");
+    blockers.push("Your developer is still reviewing the current plan.");
   }
   if (agreement?.status === "REJECTED" || agreement?.status === "INVALIDATED") {
-    blockers.push(`Current agreement status is ${agreement.status}. A revised snapshot is required.`);
+    blockers.push("The plan changed, so a new version needs review.");
   }
 
   function handleDownloadSnapshot() {
@@ -178,7 +191,7 @@ export default function ClientAgreementPage() {
 
               <span className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-full border border-amber-200 bg-amber-50 px-3.5 py-1 text-[12px] font-bold text-amber-800 sm:self-center">
                 <Clock className="h-3.5 w-3.5" />
-                <span>{agreement?.status ?? "PENDING"}</span>
+                <span>{agreementStatusLabel(agreement?.status)}</span>
               </span>
             </motion.section>
 
@@ -230,7 +243,7 @@ export default function ClientAgreementPage() {
                     <h3 className="text-[14.5px] font-bold text-[#0f172a]">Client Approval</h3>
                     <p className="text-[12px] text-[#64748b]">
                       {latestClientDecision
-                        ? `${latestClientDecision.decision} on ${new Date(latestClientDecision.createdAt).toLocaleString()}`
+                        ? `${decisionLabel(latestClientDecision.decision)} on ${new Date(latestClientDecision.createdAt).toLocaleString()}`
                         : "Awaiting your review and decision"}
                     </p>
                   </div>
@@ -245,7 +258,7 @@ export default function ClientAgreementPage() {
                         : "border-amber-200 bg-amber-50 text-amber-800",
                   )}
                 >
-                  {latestClientDecision?.decision ?? "Pending"}
+                  {decisionLabel(latestClientDecision?.decision)}
                 </span>
               </GlassCard>
 
@@ -263,7 +276,7 @@ export default function ClientAgreementPage() {
                     <h3 className="text-[14.5px] font-bold text-[#0f172a]">Developer Approval</h3>
                     <p className="text-[12px] text-[#64748b]">
                       {latestDeveloperDecision
-                        ? `${latestDeveloperDecision.decision} on ${new Date(latestDeveloperDecision.createdAt).toLocaleString()}`
+                        ? `${decisionLabel(latestDeveloperDecision.decision)} on ${new Date(latestDeveloperDecision.createdAt).toLocaleString()}`
                         : "Awaiting developer review and approval"}
                     </p>
                   </div>
@@ -278,7 +291,7 @@ export default function ClientAgreementPage() {
                         : "border-amber-200 bg-amber-50 text-amber-800",
                   )}
                 >
-                  {latestDeveloperDecision?.decision ?? "Pending"}
+                  {decisionLabel(latestDeveloperDecision?.decision)}
                 </span>
               </GlassCard>
             </div>

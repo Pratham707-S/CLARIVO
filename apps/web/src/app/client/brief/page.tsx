@@ -124,7 +124,7 @@ export default function ClientBriefPage() {
             href="/client/agreement"
             className="hidden items-center gap-1.5 rounded-[10px] border border-[#ddd6fe] bg-[#f5f3ff] px-3 py-1.5 text-[12.5px] font-semibold text-[#5b21b6] transition hover:bg-white sm:inline-flex"
           >
-            <span>Review &amp; Continue</span>
+            <span>Review the plan</span>
             <ArrowRight className="h-3.5 w-3.5" />
           </Link>
         </div>
@@ -167,7 +167,9 @@ export default function ClientBriefPage() {
                 </div>
                 <div>
                   <h2 className="text-[20px] font-extrabold text-[#0f172a]">{activeProjectName}</h2>
-                  <p className="mt-0.5 text-[13px] font-medium text-[#475569]">Developer-ready Project Brief</p>
+                  <p className="mt-0.5 text-[13px] font-medium text-[#475569]">
+                    A shared plan for you and your developer
+                  </p>
                   <div className="mt-2.5 flex flex-wrap items-center gap-4 text-[12px] text-[#475569]">
                     <span className="inline-flex items-center gap-1.5 font-semibold text-[#5b21b6]">
                       <Layers className="h-3.5 w-3.5" />

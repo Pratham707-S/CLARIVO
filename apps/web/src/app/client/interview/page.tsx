@@ -109,6 +109,10 @@ function deriveProjectName(text: string): string {
   return words.length > 60 ? `${words.slice(0, 57)}...` : words;
 }
 
+function priorityLabel(priority: string): string {
+  return priority === "HIGH" ? "Important" : priority === "LOW" ? "Optional" : "Helpful to decide";
+}
+
 export default function ClientInterviewPage() {
   const router = useRouter();
   const prefersReducedMotion = useReducedMotion();
@@ -618,7 +622,7 @@ export default function ClientInterviewPage() {
           role: "ASSISTANT",
           content: updatedSession.currentQuestion
             ? `No problem, we can revisit that later. Next question: ${updatedSession.currentQuestion.question}`
-            : "No problem, we've skipped that question for now.",
+            : "No problem, we left that decision open so it does not look confirmed. You can return to it from Your Next Steps.",
           createdAt: new Date().toISOString(),
           questionPrompt: updatedSession.currentQuestion?.question ?? null,
           questionPriority: updatedSession.currentQuestion?.priority ?? null,
@@ -892,7 +896,8 @@ export default function ClientInterviewPage() {
                     Let&apos;s discover your project
                   </h2>
                   <p className="mx-auto mt-2 max-w-lg text-[14.5px] leading-relaxed text-[#475569]">
-                    Tell me about your idea, and I&apos;ll help you turn it into a clear project plan.
+                    Tell me about your idea in your own words. I&apos;ll explain each question, keep your answers saved,
+                    and show you what still needs a decision.
                   </p>
 
                   {/* Centered Prompt Composer */}
@@ -1142,10 +1147,10 @@ export default function ClientInterviewPage() {
                           <div className="flex-1">
                             <div className="flex items-center justify-between gap-2">
                               <span className="text-[11px] font-bold tracking-wide text-[#5b21b6] uppercase">
-                                Clarification Question
+                                One question to make the plan clearer
                               </span>
                               <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">
-                                {session.currentQuestion.priority}
+                                {priorityLabel(session.currentQuestion.priority)}
                               </span>
                             </div>
                             <p className="mt-1 text-[14px] font-semibold text-[#0f172a]">
@@ -1184,7 +1189,7 @@ export default function ClientInterviewPage() {
                                 onClick={() => void handleSkipQuestion()}
                                 className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-[12px] font-medium text-[#64748b] transition hover:bg-slate-100"
                               >
-                                <span>Skip / Not sure</span>
+                                <span>I&apos;ll decide later</span>
                               </button>
                             </div>
                           </div>

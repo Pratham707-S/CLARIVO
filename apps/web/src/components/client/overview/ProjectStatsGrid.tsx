@@ -39,28 +39,28 @@ export function ProjectStatsGrid({
   return (
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
       <ProjectStatCard
-        label="Total Requirements"
+        label="Details found"
         value={totalRequirements}
         icon={<ListChecks className="h-4.5 w-4.5 text-[#2563EB]" />}
         accentClass="text-[#0f172a]"
         iconBgClass="bg-blue-50"
       />
       <ProjectStatCard
-        label="Confirmed Requirements"
+        label="You confirmed"
         value={confirmedRequirements}
         icon={<CheckCircle2 className="h-4.5 w-4.5 text-[#16A34A]" />}
         accentClass="text-[#16A34A]"
         iconBgClass="bg-emerald-50"
       />
       <ProjectStatCard
-        label="Pending Decisions"
+        label="Questions for you"
         value={pendingDecisions}
         icon={<HelpCircle className="h-4.5 w-4.5 text-[#D97706]" />}
         accentClass="text-[#D97706]"
         iconBgClass="bg-amber-50"
       />
       <ProjectStatCard
-        label="AI Suggestions"
+        label="CLARIVO suggestions"
         value={aiSuggestions}
         icon={<Sparkles className="h-4.5 w-4.5 text-[#7C3AED]" />}
         accentClass="text-[#7C3AED]"

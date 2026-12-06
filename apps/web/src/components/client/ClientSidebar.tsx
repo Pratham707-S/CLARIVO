@@ -22,6 +22,7 @@ export interface ClientSidebarProps {
   projectName?: string | null | undefined;
   interviewStatus?: InterviewStatus | null | undefined;
   actionCount?: number | undefined;
+  selectedProjectId?: string | null | undefined;
   onContactSupport?: (() => void) | undefined;
   compact?: boolean | undefined;
 }
@@ -29,26 +30,26 @@ export interface ClientSidebarProps {
 const navItems = [
   { href: "/client/interview", label: "AI Discovery", icon: Sparkles },
   { href: "/client/dashboard", label: "Project Overview", icon: LayoutDashboard },
-  { href: "/client/actions", label: "Action Required", icon: BellDot, showBadge: true },
+  { href: "/client/actions", label: "Your Next Steps", icon: BellDot, showBadge: true },
   { href: "/client/requirements", label: "Requirements", icon: CheckSquare },
   { href: "/client/blueprint", label: "Visual Blueprint", icon: Layers },
   { href: "/client/brief", label: "Project Brief", icon: FileText },
   { href: "/client/agreement", label: "Agreement", icon: ShieldCheck },
-  { href: "/client/updates", label: "Project Updates", icon: Activity },
+  { href: "/client/updates", label: "What Changed", icon: Activity },
 ] as const;
 
 function statusLabel(status?: InterviewStatus | null): { text: string; dot: string } {
   switch (status) {
     case "COMPLETED":
-      return { text: "Discovery Complete", dot: "bg-emerald-500" };
+      return { text: "Discovery complete", dot: "bg-emerald-500" };
     case "PAUSED":
-      return { text: "Session Paused", dot: "bg-amber-500" };
+      return { text: "Paused — ready to resume", dot: "bg-amber-500" };
     case "NEEDS_HUMAN_REVIEW":
-      return { text: "Needs Review", dot: "bg-rose-500" };
+      return { text: "Waiting for review", dot: "bg-rose-500" };
     case "ACTIVE":
-      return { text: "Discovery in Progress", dot: "bg-[#7047EB]" };
+      return { text: "Discovery in progress", dot: "bg-[#7047EB]" };
     default:
-      return { text: "Client Workspace", dot: "bg-[#2563EB]" };
+      return { text: "Workspace ready", dot: "bg-[#2563EB]" };
   }
 }
 
@@ -56,6 +57,7 @@ export function ClientSidebar({
   projectName,
   interviewStatus,
   actionCount = 0,
+  selectedProjectId,
   onContactSupport,
   compact = false,
 }: ClientSidebarProps) {
@@ -98,12 +100,15 @@ export function ClientSidebar({
         <nav aria-label="Client portal navigation" className="space-y-1">
           {navItems.map((item) => {
             const Icon = item.icon;
+            const href = selectedProjectId
+              ? `${item.href}?projectId=${encodeURIComponent(selectedProjectId)}`
+              : item.href;
             const active =
               pathname === item.href || (item.href === "/client/interview" && pathname === "/client/summary");
             return (
               <Link
                 key={item.href}
-                href={item.href}
+                href={href}
                 className={cn(
                   "group flex items-center justify-between rounded-[12px] px-3 py-2.5 text-[13.5px] font-medium transition-all",
                   active
@@ -137,7 +142,8 @@ export function ClientSidebar({
           <p className="text-[12.5px] font-bold text-[#0f172a]">Need Help?</p>
         </div>
         <p className="mt-1 text-[11.5px] leading-relaxed text-[#475569]">
-          Questions about scope or timeline? Reach your project developer or continue AI discovery.
+          Your developer reviews the shared project plan here. If something is unclear, continue discovery or review
+          your next steps.
         </p>
         <button
           type="button"

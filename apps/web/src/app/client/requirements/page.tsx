@@ -34,6 +34,18 @@ import { cn } from "@/lib/utils/cn";
 
 type StatusTab = "ALL" | "CONFIRMED" | "PENDING" | "SUGGESTED";
 
+function categoryLabel(category: RequirementCategory): string {
+  return category === "FUNCTIONAL"
+    ? "What the product should do"
+    : category === "NON_FUNCTIONAL"
+      ? "Quality and limits"
+      : "What will be delivered";
+}
+
+function approvalLabel(status: string): string {
+  return status === "APPROVED" ? "Reviewed" : status === "REJECTED" ? "Needs changes" : "Awaiting review";
+}
+
 export default function ClientRequirementsPage() {
   const prefersReducedMotion = useReducedMotion();
   const {
@@ -69,7 +81,6 @@ export default function ClientRequirementsPage() {
     (r) => r.classification === "UNCLEAR" || r.classification === "MISSING",
   ).length;
   const suggestedCount = requirements.filter((r) => r.classification === "SUGGESTED").length;
-  const readinessPct = totalCount > 0 ? Math.round((confirmedCount / totalCount) * 100) : 0;
 
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -212,20 +223,14 @@ export default function ClientRequirementsPage() {
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[12px] font-bold text-[#475569]">Readiness</span>
                   <span className="rounded-full border border-[#ddd6fe] bg-white/85 px-2.5 py-0.5 text-[10.5px] font-semibold text-[#5b21b6]">
-                    {totalCount === 0 ? "Empty" : readinessPct === 100 ? "Ready" : "In Progress"}
+                    {totalCount === 0 ? "Not started" : pendingCount === 0 ? "All clear" : "Needs your input"}
                   </span>
                 </div>
-                <p className="mt-2 text-[28px] font-extrabold text-[#0f172a]">{readinessPct}%</p>
-                <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-white/80">
-                  <motion.div
-                    initial={{ width: 0 }}
-                    animate={{ width: `${readinessPct}%` }}
-                    transition={{ duration: prefersReducedMotion ? 0 : 0.6, ease: "easeOut" }}
-                    className="h-full rounded-full bg-[linear-gradient(90deg,#2563EB_0%,#7C3AED_100%)]"
-                  />
-                </div>
+                <p className="mt-2 text-[22px] font-extrabold text-[#0f172a]">
+                  {confirmedCount} of {totalCount} clear
+                </p>
                 <p className="mt-2 text-[11.5px] text-[#475569]">
-                  {confirmedCount} of {totalCount} confirmed
+                  {pendingCount > 0 ? `${pendingCount} still need your answer.` : "No open requirement questions."}
                 </p>
               </div>
 
@@ -237,7 +242,7 @@ export default function ClientRequirementsPage() {
                   </span>
                 </div>
                 <p className="mt-2 text-[26px] font-extrabold text-[#0f172a]">{totalCount}</p>
-                <p className="mt-1 text-[11.5px] text-[#64748b]">Discovered items</p>
+                <p className="mt-1 text-[11.5px] text-[#64748b]">Items found so far</p>
               </GlassCard>
 
               <GlassCard className="p-5">
@@ -248,7 +253,7 @@ export default function ClientRequirementsPage() {
                   </span>
                 </div>
                 <p className="mt-2 text-[26px] font-extrabold text-[#16A34A]">{confirmedCount}</p>
-                <p className="mt-1 text-[11.5px] text-[#64748b]">Client confirmed</p>
+                <p className="mt-1 text-[11.5px] text-[#64748b]">You confirmed</p>
               </GlassCard>
 
               <GlassCard className="p-5">
@@ -259,7 +264,7 @@ export default function ClientRequirementsPage() {
                   </span>
                 </div>
                 <p className="mt-2 text-[26px] font-extrabold text-[#D97706]">{pendingCount}</p>
-                <p className="mt-1 text-[11.5px] text-[#64748b]">Needs clarification</p>
+                <p className="mt-1 text-[11.5px] text-[#64748b]">Need your answer</p>
               </GlassCard>
 
               <GlassCard className="p-5">
@@ -270,7 +275,7 @@ export default function ClientRequirementsPage() {
                   </span>
                 </div>
                 <p className="mt-2 text-[26px] font-extrabold text-[#7C3AED]">{suggestedCount}</p>
-                <p className="mt-1 text-[11.5px] text-[#64748b]">Recommended</p>
+                <p className="mt-1 text-[11.5px] text-[#64748b]">Ideas to review</p>
               </GlassCard>
             </motion.div>
 
@@ -405,10 +410,10 @@ export default function ClientRequirementsPage() {
                               <p className="text-[14px] font-semibold text-[#0f172a]">{req.description}</p>
                               <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px]">
                                 <span className="rounded-full border border-slate-200 bg-white/90 px-2.5 py-0.5 font-semibold text-[#334155]">
-                                  {req.category.replace(/_/g, " ")}
+                                  {categoryLabel(req.category)}
                                 </span>
                                 <span className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 font-medium text-[#64748b]">
-                                  Approval: {req.approvalStatus}
+                                  {approvalLabel(req.approvalStatus)}
                                 </span>
                                 <span className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 font-medium text-[#64748b]">
                                   v{req.version}

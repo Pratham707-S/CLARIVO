@@ -186,7 +186,11 @@ async function findValidLink(prisma: PrismaClient, token: string) {
 
 async function findSession(prisma: PrismaClient, sessionId: string, sessionToken: string) {
   const session = await prisma.intakeSession.findFirst({
-    where: { id: sessionId, sessionTokenHash: hashToken(sessionToken), revokedAt: null },
+    where: {
+      OR: [{ id: sessionId }, { interviewSessionId: sessionId }],
+      sessionTokenHash: hashToken(sessionToken),
+      revokedAt: null,
+    },
     include: { intakeLink: true },
   });
   if (

@@ -187,6 +187,19 @@ describe("adaptive client interview", () => {
       .send({ content: "A conflicting answer.", expectedStateVersion: stateVersion });
     expect(stale.status).toBe(409);
 
+    const refreshed = await owner.agent.get(`/api/v1/projects/${projectId}/interviews/${sessionId}`);
+    expect(refreshed.status).toBe(200);
+    const retried = await owner.agent
+      .post(`/api/v1/projects/${projectId}/interviews/${sessionId}/responses`)
+      .set("x-csrf-token", owner.csrf)
+      .set("idempotency-key", "interview-response-after-refresh")
+      .send({
+        content: "The form should also show a confirmation message.",
+        expectedStateVersion: refreshed.body.session.stateVersion,
+      });
+    expect(retried.status).toBe(201);
+    expect(retried.body.response.status).toBe("PROCESSED");
+
     const summary = await owner.agent.get(`/api/v1/projects/${projectId}/interviews/${sessionId}/summary`);
     expect(summary.status).toBe(200);
     expect(
@@ -195,7 +208,7 @@ describe("adaptive client interview", () => {
       ),
     ).toBe(true);
     expect(summary.body.questions[0].status).toBe("ANSWERED");
-    expect(summary.body.questions.some((question: { status: string }) => question.status === "OPEN")).toBe(true);
+    expect(summary.body.turns.filter((turn: { role: string }) => turn.role === "CLIENT")).toHaveLength(2);
   });
 
   it("isolates interview history by project membership", async () => {

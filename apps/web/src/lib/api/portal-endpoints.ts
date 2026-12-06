@@ -54,7 +54,42 @@ export interface ProjectReportResponse {
     errorCode: string | null;
     updatedAt: string;
   } | null;
-  brief: unknown | null;
+  brief: {
+    id: string;
+    projectId: string;
+    version: number;
+    content: ReportContent;
+    updatedAt?: string;
+  } | null;
+}
+
+export interface ReportContent {
+  projectTitle?: string | null;
+  projectSummary?: string | null;
+  confirmedRequirements?: ReportRequirement[];
+  unclearRequirements?: ReportRequirement[];
+  suggestedRequirements?: ReportRequirement[];
+  missingDecisions?: string[];
+  clarifications?: Array<{ id: string; question: string; priority: string; status: string }>;
+  conflicts?: Array<{ id: string; requirementId: string | null; description: string; status: string }>;
+  dependencies?: Array<{ id: string; fromRequirementId: string; toRequirementId: string; description: string; status: string }>;
+  blockers?: Array<{ id: string; requirementId: string | null; kind: string; description: string }>;
+  interviewSessionId?: string | null;
+  interviewStatus?: string | null;
+  generatedBy?: string;
+  [key: string]: unknown;
+}
+
+export interface ReportRequirement {
+  requirementId: string;
+  description: string;
+  category: string;
+  classification: string;
+  approvalStatus: string;
+  validationStatus: string;
+  version: number;
+  evidence: Array<{ id: string; sourceMessageId: string; quotation: string }>;
+  unresolvedDecisions: string[];
 }
 
 export const projectPortalApi = {

@@ -147,7 +147,10 @@ export default function ClientInterviewPage() {
     blocked?: boolean;
     needsAuth?: boolean;
   } | null>(null);
-  const [lastFailedMessage, setLastFailedMessage] = useState<string | null>(null);
+  const [lastFailedSubmission, setLastFailedSubmission] = useState<{
+    content: string;
+    idempotencyKey: string;
+  } | null>(null);
 
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
@@ -209,6 +212,21 @@ export default function ClientInterviewPage() {
               code: err.code,
               message:
                 "Your intake session has expired or is no longer valid. Please request a new authorized intake link.",
+              blocked: true,
+            });
+          }
+        }
+      } else if (existing.mode === "authenticated") {
+        try {
+          const fresh = await clientAuthenticatedApi.interview(existing.projectId, existing.sessionId);
+          const refreshed = { ...existing, session: fresh.session, updatedAt: new Date().toISOString() };
+          setSession(fresh.session);
+          saveStoredIntakeSession(refreshed);
+        } catch (err) {
+          if (err instanceof ClarivoApiError && (err.status === 401 || err.status === 403)) {
+            setError({
+              code: err.code,
+              message: "Your project session has expired or is no longer available. Please sign in again.",
               blocked: true,
             });
           }
@@ -449,7 +467,7 @@ export default function ClientInterviewPage() {
   );
 
   const sendMessage = useCallback(
-    async (text: string) => {
+    async (text: string, retryIdempotencyKey?: string) => {
       const trimmed = text.trim();
       const attachmentText = attachments
         .map((a) =>
@@ -477,7 +495,7 @@ export default function ClientInterviewPage() {
       setSending(true);
       setQuickOpen(false);
       setError(null);
-      setLastFailedMessage(null);
+      setLastFailedSubmission(null);
 
       const optimisticId = `client-opt-${Date.now()}`;
       const now = new Date().toISOString();
@@ -493,7 +511,7 @@ export default function ClientInterviewPage() {
       setDraft("");
       setAttachments([]);
 
-      const idempotencyKey = createIdempotencyKey("msg");
+      const idempotencyKey = retryIdempotencyKey ?? createIdempotencyKey("msg");
 
       try {
         let payload: PublicIntakeResponsePayload;
@@ -537,6 +555,7 @@ export default function ClientInterviewPage() {
         setReport(payload.report ?? report);
         setLastInterpretation(interpretation);
         setMessages(finalMessages);
+        setLastFailedSubmission(null);
 
         persistState({
           base: stored,
@@ -549,10 +568,10 @@ export default function ClientInterviewPage() {
       } catch (err) {
         setMessages(messages);
         setDraft(trimmed);
-        setLastFailedMessage(trimmed);
+        setLastFailedSubmission({ content: trimmed, idempotencyKey });
 
         if (err instanceof ClarivoApiError) {
-          if (err.code === "INTERVIEW_STATE_CONFLICT" || err.status === 409) {
+          if (err.code === "INTERVIEW_STATE_CONFLICT") {
             if (stored.mode === "public" && stored.sessionToken) {
               try {
                 const reloaded = (await publicIntakeApi.session(stored.sessionId, stored.sessionToken)) as {
@@ -573,6 +592,12 @@ export default function ClientInterviewPage() {
             setError({
               code: err.code,
               message: "The session state was updated. We refreshed your session — please retry sending your message.",
+              retryable: true,
+            });
+          } else if (err.code === "INTERVIEW_RESPONSE_IN_PROGRESS") {
+            setError({
+              code: err.code,
+              message: "Your previous message is still being processed. Wait a moment, then retry once.",
               retryable: true,
             });
           } else if (err.status === 401 || err.status === 403) {
@@ -1272,10 +1297,12 @@ export default function ClientInterviewPage() {
                       <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" />
                       <span>{error.message}</span>
                     </div>
-                    {error.retryable && lastFailedMessage ? (
+                    {error.retryable && lastFailedSubmission ? (
                       <button
                         type="button"
-                        onClick={() => void sendMessage(lastFailedMessage)}
+                        onClick={() =>
+                          void sendMessage(lastFailedSubmission.content, lastFailedSubmission.idempotencyKey)
+                        }
                         className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1 text-[11.5px] font-semibold text-white hover:bg-rose-700"
                       >
                         <RefreshCw className="h-3 w-3" />

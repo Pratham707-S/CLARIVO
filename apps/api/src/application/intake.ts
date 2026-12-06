@@ -1,0 +1,232 @@
+import { createHash, randomBytes } from "node:crypto";
+import type { PrismaClient } from "@prisma/client";
+import { AppError } from "../http/errors.js";
+import {
+  completeInterview,
+  ensureNextQuestion,
+  getInterviewView,
+  skipInterviewQuestion,
+  submitInterviewResponse,
+} from "./interview.js";
+
+const TOKEN_HEADER = "x-clarivo-intake-session";
+
+export function intakeSessionHeaderName(): string {
+  return TOKEN_HEADER;
+}
+
+export async function createIntakeLink(
+  prisma: PrismaClient,
+  input: { ownerUserId: string; projectId?: string; expiresInHours: number },
+) {
+  if (input.projectId) {
+    const membership = await prisma.projectMember.findUnique({
+      where: { projectId_userId: { projectId: input.projectId, userId: input.ownerUserId } },
+    });
+    if (!membership || !["OWNER", "COLLABORATOR"].includes(membership.role))
+      throw new AppError("PROJECT_NOT_FOUND", "The requested project could not be found.", 404);
+  }
+  const rawToken = randomBytes(32).toString("base64url");
+  const link = await prisma.$transaction(async (transaction) => {
+    const created = await transaction.intakeLink.create({
+      data: {
+        ownerUserId: input.ownerUserId,
+        ...(input.projectId ? { projectId: input.projectId } : {}),
+        tokenHash: hashToken(rawToken),
+        expiresAt: new Date(Date.now() + input.expiresInHours * 60 * 60 * 1000),
+      },
+    });
+    if (input.projectId)
+      await transaction.auditEvent.create({
+        data: {
+          projectId: input.projectId,
+          actorId: input.ownerUserId,
+          action: "INTAKE_LINK_CREATED",
+          metadata: { intakeLinkId: created.id },
+        },
+      });
+    return created;
+  });
+  return { token: rawToken, expiresAt: link.expiresAt };
+}
+
+export async function revokeIntakeLink(prisma: PrismaClient, input: { ownerUserId: string; linkId: string }) {
+  const link = await prisma.intakeLink.findFirst({ where: { id: input.linkId, ownerUserId: input.ownerUserId } });
+  if (!link) throw new AppError("INTAKE_LINK_NOT_FOUND", "The intake link was not found.", 404);
+  return prisma.intakeLink.update({ where: { id: link.id }, data: { revokedAt: new Date() } });
+}
+
+export async function startPublicIntake(
+  prisma: PrismaClient,
+  input: {
+    token: string;
+    projectName: string;
+    content: string;
+    idempotencyKey: string;
+    provider: Parameters<typeof submitInterviewResponse>[0]["provider"];
+    model: string;
+  },
+) {
+  const link = await findValidLink(prisma, input.token);
+  const requestHash = createHash("sha256")
+    .update(JSON.stringify({ projectName: input.projectName, content: input.content }))
+    .digest("hex");
+  const existing = await prisma.intakeSession.findUnique({
+    where: { intakeLinkId_idempotencyKey: { intakeLinkId: link.id, idempotencyKey: input.idempotencyKey } },
+  });
+  if (existing) {
+    if (existing.requestHash !== requestHash)
+      throw new AppError("IDEMPOTENCY_KEY_CONFLICT", "The idempotency key was used for different intake content.", 409);
+    throw new AppError(
+      "INTAKE_ALREADY_STARTED",
+      "This intake request already created a session. Continue with that session.",
+      409,
+    );
+  }
+  const rawSessionToken = randomBytes(32).toString("base64url");
+  let created: { projectId: string; interviewSessionId: string; intakeSessionId: string };
+  try {
+    created = await prisma.$transaction(async (transaction) => {
+      const project = link.projectId
+        ? await transaction.project.findUnique({ where: { id: link.projectId } })
+        : await transaction.project.create({ data: { name: input.projectName } });
+      if (!project) throw new AppError("PROJECT_NOT_FOUND", "The linked project no longer exists.", 404);
+      if (!link.projectId)
+        await transaction.projectMember.create({
+          data: { projectId: project.id, userId: link.ownerUserId, role: "OWNER" },
+        });
+      const interview = await transaction.interviewSession.create({ data: { projectId: project.id } });
+      const intakeSession = await transaction.intakeSession.create({
+        data: {
+          intakeLinkId: link.id,
+          projectId: project.id,
+          interviewSessionId: interview.id,
+          sessionTokenHash: hashToken(rawSessionToken),
+          idempotencyKey: input.idempotencyKey,
+          requestHash,
+        },
+      });
+      await transaction.auditEvent.create({
+        data: {
+          projectId: project.id,
+          actorId: link.ownerUserId,
+          action: "PUBLIC_INTAKE_STARTED",
+          metadata: { intakeSessionId: intakeSession.id },
+        },
+      });
+      return { projectId: project.id, interviewSessionId: interview.id, intakeSessionId: intakeSession.id };
+    });
+  } catch (error) {
+    if (isUniqueConstraint(error))
+      throw new AppError(
+        "INTAKE_ALREADY_STARTED",
+        "This intake request already created a session. Continue with that session.",
+        409,
+      );
+    throw error;
+  }
+  await ensureNextQuestion(prisma, created.interviewSessionId);
+  const response = await submitInterviewResponse(
+    { prisma, provider: input.provider, model: input.model },
+    {
+      sessionId: created.interviewSessionId,
+      userId: link.ownerUserId,
+      content: input.content,
+      expectedStateVersion: 1,
+      idempotencyKey: `public-intake-start-${input.idempotencyKey}`,
+      sourceChannel: "website-intake",
+    },
+  );
+  return { sessionToken: rawSessionToken, response };
+}
+
+export async function submitPublicIntakeMessage(
+  prisma: PrismaClient,
+  input: {
+    sessionId: string;
+    sessionToken: string;
+    content: string;
+    expectedStateVersion: number;
+    questionId?: string;
+    idempotencyKey: string;
+    provider: Parameters<typeof submitInterviewResponse>[0]["provider"];
+    model: string;
+  },
+) {
+  const access = await findSession(prisma, input.sessionId, input.sessionToken);
+  return submitInterviewResponse(
+    { prisma, provider: input.provider, model: input.model },
+    {
+      sessionId: access.interviewSessionId,
+      userId: access.ownerUserId,
+      content: input.content,
+      expectedStateVersion: input.expectedStateVersion,
+      ...(input.questionId ? { questionId: input.questionId } : {}),
+      idempotencyKey: input.idempotencyKey,
+      sourceChannel: "website-intake",
+    },
+  );
+}
+
+export async function skipPublicIntakeQuestion(
+  prisma: PrismaClient,
+  input: { sessionId: string; sessionToken: string; expectedStateVersion: number; reason: string },
+) {
+  const access = await findSession(prisma, input.sessionId, input.sessionToken);
+  return skipInterviewQuestion(prisma, {
+    sessionId: access.interviewSessionId,
+    userId: access.ownerUserId,
+    expectedStateVersion: input.expectedStateVersion,
+    reason: input.reason,
+  });
+}
+
+export async function getPublicIntakeSession(prisma: PrismaClient, input: { sessionId: string; sessionToken: string }) {
+  const access = await findSession(prisma, input.sessionId, input.sessionToken);
+  return getInterviewView(prisma, access.interviewSessionId);
+}
+
+export async function completePublicIntake(
+  prisma: PrismaClient,
+  input: { sessionId: string; sessionToken: string; expectedStateVersion: number },
+) {
+  const access = await findSession(prisma, input.sessionId, input.sessionToken);
+  return completeInterview(prisma, {
+    sessionId: access.interviewSessionId,
+    userId: access.ownerUserId,
+    expectedStateVersion: input.expectedStateVersion,
+  });
+}
+
+async function findValidLink(prisma: PrismaClient, token: string) {
+  const link = await prisma.intakeLink.findUnique({ where: { tokenHash: hashToken(token) } });
+  if (!link || link.revokedAt || (link.expiresAt && link.expiresAt <= new Date()))
+    throw new AppError("INTAKE_LINK_INVALID", "This intake link is invalid or expired.", 403);
+  return link;
+}
+
+async function findSession(prisma: PrismaClient, sessionId: string, sessionToken: string) {
+  const session = await prisma.intakeSession.findFirst({
+    where: {
+      OR: [{ id: sessionId }, { interviewSessionId: sessionId }],
+      sessionTokenHash: hashToken(sessionToken),
+      revokedAt: null,
+    },
+    include: { intakeLink: true },
+  });
+  if (
+    !session ||
+    session.intakeLink.revokedAt ||
+    (session.intakeLink.expiresAt && session.intakeLink.expiresAt <= new Date())
+  )
+    throw new AppError("INTAKE_SESSION_INVALID", "This intake session is no longer available.", 403);
+  return { ...session, ownerUserId: session.intakeLink.ownerUserId };
+}
+
+function hashToken(value: string): string {
+  return createHash("sha256").update(value).digest("hex");
+}
+
+function isUniqueConstraint(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "code" in error && error.code === "P2002";
+}

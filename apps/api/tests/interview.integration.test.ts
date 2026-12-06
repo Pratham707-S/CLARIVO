@@ -49,6 +49,7 @@ class InterviewProvider implements AIProvider {
     return {
       intent: "ANSWER",
       summary: "The client identified the required contact form fields.",
+      assistantMessage: "Samajh gaya — name aur email capture karna hai. Payment ya notification bhi chahiye?",
       requirementProposals: [
         {
           requirementId: input.requirements[0]!.id,
@@ -68,6 +69,40 @@ class InterviewProvider implements AIProvider {
       ],
       nextQuestion: null,
       requiresHumanReview: false,
+    };
+  }
+}
+
+class ReviewThenContinueProvider implements AIProvider {
+  async analyze(_input: AIAnalysisInput): Promise<AnalysisOutput> {
+    return {
+      projectObjective: "Clarify a mobile-friendly website.",
+      requirements: [],
+      clarificationQuestions: [],
+      clientResponsibilities: [],
+      scopeAmbiguities: [],
+      briefDraft: {
+        objective: "Clarify a mobile-friendly website.",
+        scope: [],
+        deliverables: [],
+        nonFunctionalRequirements: [],
+        clientResponsibilities: [],
+        unresolvedDecisions: [],
+      },
+    };
+  }
+
+  async interpretInterview(input: AIInterviewInput): Promise<InterviewInterpretation> {
+    const needsReview = input.response.includes("Android") || input.response.includes("iOS");
+    return {
+      intent: needsReview ? "CONTRADICTORY" : "ANSWER",
+      summary: needsReview ? "The requested scope needs developer review." : "The client clarified the revised scope.",
+      assistantMessage: needsReview
+        ? "I recorded the feasibility concern. You can still clarify the scope while it is under review."
+        : "Thanks — I recorded the revised website scope and timeline.",
+      requirementProposals: [],
+      nextQuestion: null,
+      requiresHumanReview: needsReview,
     };
   }
 }
@@ -129,6 +164,7 @@ describe("adaptive client interview", () => {
       .send({ content: answer, expectedStateVersion: stateVersion });
     expect(submitted.status).toBe(201);
     expect(submitted.body.response.status).toBe("PROCESSED");
+    expect(submitted.body.response.interpretation.assistantMessage).toContain("Samajh gaya");
 
     const requirements = await owner.agent.get(`/api/v1/projects/${projectId}/requirements`);
     expect(requirements.body.requirements[0].classification).toBe("CONFIRMED");
@@ -151,6 +187,19 @@ describe("adaptive client interview", () => {
       .send({ content: "A conflicting answer.", expectedStateVersion: stateVersion });
     expect(stale.status).toBe(409);
 
+    const refreshed = await owner.agent.get(`/api/v1/projects/${projectId}/interviews/${sessionId}`);
+    expect(refreshed.status).toBe(200);
+    const retried = await owner.agent
+      .post(`/api/v1/projects/${projectId}/interviews/${sessionId}/responses`)
+      .set("x-csrf-token", owner.csrf)
+      .set("idempotency-key", "interview-response-after-refresh")
+      .send({
+        content: "The form should also show a confirmation message.",
+        expectedStateVersion: refreshed.body.session.stateVersion,
+      });
+    expect(retried.status).toBe(201);
+    expect(retried.body.response.status).toBe("PROCESSED");
+
     const summary = await owner.agent.get(`/api/v1/projects/${projectId}/interviews/${sessionId}/summary`);
     expect(summary.status).toBe(200);
     expect(
@@ -159,6 +208,7 @@ describe("adaptive client interview", () => {
       ),
     ).toBe(true);
     expect(summary.body.questions[0].status).toBe("ANSWERED");
+    expect(summary.body.turns.filter((turn: { role: string }) => turn.role === "CLIENT")).toHaveLength(2);
   });
 
   it("isolates interview history by project membership", async () => {
@@ -180,5 +230,47 @@ describe("adaptive client interview", () => {
       `/api/v1/projects/${project.body.project.id}/interviews/${created.body.session.id}`,
     );
     expect(response.status).toBe(404);
+  });
+
+  it("accepts client clarification while a conflict is waiting for human review", async () => {
+    const app = createApp({ prisma, aiProvider: new ReviewThenContinueProvider() });
+    const owner = await register(app, `interview-review-${Date.now()}@example.com`);
+    const project = await owner.agent
+      .post("/api/v1/projects")
+      .set("x-csrf-token", owner.csrf)
+      .set("idempotency-key", "review-project")
+      .send({ name: "Conflict clarification" });
+    const projectId = project.body.project.id as string;
+    const created = await owner.agent
+      .post(`/api/v1/projects/${projectId}/interviews`)
+      .set("x-csrf-token", owner.csrf)
+      .set("idempotency-key", "review-session")
+      .send({});
+    const sessionId = created.body.session.id as string;
+
+    const conflict = await owner.agent
+      .post(`/api/v1/projects/${projectId}/interviews/${sessionId}/responses`)
+      .set("x-csrf-token", owner.csrf)
+      .set("idempotency-key", "review-conflict")
+      .send({
+        content: "I need a website, Android and iOS apps within INR 50,000 and 15 days.",
+        expectedStateVersion: created.body.session.stateVersion,
+      });
+    expect(conflict.status).toBe(201);
+    expect(conflict.body.session.status).toBe("NEEDS_HUMAN_REVIEW");
+
+    const clarification = await owner.agent
+      .post(`/api/v1/projects/${projectId}/interviews/${sessionId}/responses`)
+      .set("x-csrf-token", owner.csrf)
+      .set("idempotency-key", "review-clarification")
+      .send({
+        content: "Please continue with a mobile-friendly website and a 45-day deadline.",
+        expectedStateVersion: conflict.body.session.stateVersion,
+      });
+    expect(clarification.status).toBe(201);
+    expect(clarification.body.session.status).toBe("ACTIVE");
+
+    const history = await owner.agent.get(`/api/v1/projects/${projectId}/interviews/${sessionId}/history`);
+    expect(history.body.turns.some((turn: { content: string }) => turn.content.includes("45-day"))).toBe(true);
   });
 });

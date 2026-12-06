@@ -1,0 +1,29 @@
+services:
+  - type: web
+    name: clarivo-api
+    runtime: node
+    plan: free
+    branch: feature/release-preparation
+    buildCommand: >-
+      corepack pnpm install --frozen-lockfile &&
+      pnpm --filter @clarivo/contracts build &&
+      pnpm --filter @clarivo/domain build &&
+      pnpm --filter @clarivo/api build
+    startCommand: pnpm --filter @clarivo/api start
+    healthCheckPath: /health/live
+    autoDeploy: false
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: TRUST_PROXY
+        value: "true"
+      - key: CORS_ORIGINS
+        value: https://web-bice-rho-75.vercel.app,http://localhost:3001
+      - key: TELEGRAM_MODE
+        value: webhook
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: DATABASE_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false

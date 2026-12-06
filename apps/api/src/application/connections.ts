@@ -1,0 +1,76 @@
+import { createHash, randomBytes } from "node:crypto";
+import argon2 from "argon2";
+import type { PrismaClient } from "@prisma/client";
+import { AppError } from "../http/errors.js";
+
+const hash = (value: string) => createHash("sha256").update(value).digest("hex");
+
+export async function createDeveloperOnboardingLink(prisma: PrismaClient, developerId: string) {
+  const developerMembership = await prisma.projectMember.findFirst({
+    where: { userId: developerId, role: { in: ["OWNER", "COLLABORATOR"] } },
+    select: { userId: true },
+  });
+  if (!developerMembership)
+    throw new AppError("DEVELOPER_ROLE_REQUIRED", "Only a developer with an authorized project can create a client link.", 403);
+  const token = `${developerId}.${randomBytes(32).toString("base64url")}`;
+  await prisma.$transaction(async (tx) => {
+    await tx.developerConnectionInvite.updateMany({ where: { developerId, revokedAt: null }, data: { revokedAt: new Date() } });
+    await tx.developerConnectionInvite.create({ data: { developerId, tokenHash: hash(token) } });
+  });
+  return { token, developerId };
+}
+
+async function getInvite(prisma: PrismaClient, token: string) {
+  const invite = await prisma.developerConnectionInvite.findUnique({ where: { tokenHash: hash(token) }, include: { developer: true } });
+  if (!invite || invite.revokedAt) throw new AppError("CONNECTION_INVALID", "This developer connection link is invalid or revoked.", 410);
+  return invite;
+}
+
+export async function acceptDeveloperOnboardingLink(
+  prisma: PrismaClient,
+  token: string,
+  email: string,
+  password: string,
+  projectId?: string,
+) {
+  const invite = await getInvite(prisma, token);
+  const developerId = invite.developerId;
+  const normalizedEmail = email.trim().toLowerCase();
+  const passwordHash = await argon2.hash(password, { type: argon2.argon2id });
+  const sessionToken = randomBytes(32).toString("base64url");
+  const result = await prisma.$transaction(async (tx) => {
+    const developer = invite.developer;
+    const existing = await tx.user.findUnique({ where: { email: normalizedEmail } });
+    if (existing && !(await argon2.verify(existing.passwordHash, password)))
+      throw new AppError("INVALID_CREDENTIALS", "Email or password is incorrect.", 401);
+    const client = existing ?? (await tx.user.create({ data: { email: normalizedEmail, passwordHash } }));
+    await tx.developerClientConnection.upsert({
+      where: { developerId_clientId: { developerId, clientId: client.id } },
+      update: { status: "ACTIVE", lastUsedAt: new Date() },
+      create: { developerId, clientId: client.id, tokenHash: hash(`${developerId}:${client.id}`), status: "ACTIVE", lastUsedAt: new Date() },
+    });
+    if (projectId) {
+      const clientMembership = await tx.projectMember.findUnique({ where: { projectId_userId: { projectId, userId: client.id } } });
+      if (!clientMembership || clientMembership.role !== "OWNER")
+        throw new AppError("PROJECT_ACCESS_REQUIRED", "Choose a project you own before connecting it to a developer.", 403);
+      const existingDeveloperMembership = await tx.projectMember.findUnique({ where: { projectId_userId: { projectId, userId: developer.id } } });
+      if (!existingDeveloperMembership) {
+        await tx.projectMember.create({ data: { projectId, userId: developer.id, role: "COLLABORATOR" } });
+        await tx.auditEvent.create({ data: { projectId, actorId: client.id, action: "DEVELOPER_CONNECTED", metadata: { developerId: developer.id } } });
+      }
+    }
+    await tx.developerConnectionInvite.update({ where: { id: invite.id }, data: { revokedAt: null } });
+    await tx.session.create({ data: { id: hash(sessionToken), userId: client.id, expiresAt: new Date(Date.now() + 7 * 24 * 3600000) } });
+    return { user: { id: client.id, email: client.email }, developer: { id: developer.id, email: developer.email }, sessionToken };
+  });
+  return result;
+}
+
+export async function inspectDeveloperOnboardingLink(prisma: PrismaClient, token: string) {
+  const invite = await getInvite(prisma, token);
+  return { developerId: invite.developerId, status: "AVAILABLE" as const };
+}
+
+export async function revokeDeveloperOnboardingLinks(prisma: PrismaClient, developerId: string) {
+  await prisma.developerConnectionInvite.updateMany({ where: { developerId, revokedAt: null }, data: { revokedAt: new Date() } });
+}

@@ -69,7 +69,19 @@ export function AIAnalystClient() {
   }, [load, projectId]);
 
   const selectNav = (id: DashboardNavId) => {
-    const target = DASHBOARD_NAV_ITEMS.find((item) => item.id === id)?.href;
+    const target = {
+      overview: "/dashboard",
+      discovery: "/dashboard/discovery",
+      blueprint: "/dashboard/blueprint",
+      analyst: "/dashboard/ai-analyst",
+      interviews: "/dashboard/interviews",
+      telegram: "/dashboard/telegram",
+      requirements: "/dashboard/requirements",
+      readiness: "/dashboard/readiness",
+      brief: "/dashboard/brief",
+      history: "/dashboard/version-history",
+      settings: "/dashboard/settings",
+    }[id];
     if (target) router.push(projectId ? `${target}?projectId=${encodeURIComponent(projectId)}` : target);
   };
   const send = async (event: React.FormEvent) => {
@@ -135,7 +147,6 @@ export function AIAnalystClient() {
       onSearchChange={() => undefined}
       onNewProject={() => router.push("/dashboard")}
       user={user}
-      showAnalystPanel={false}
       onLogout={() => void clarivoApi.auth.logout().then(() => router.push("/login"))}
     >
       <div className="mx-auto grid max-w-[1400px] gap-4 xl:grid-cols-[minmax(0,1fr)_280px]">

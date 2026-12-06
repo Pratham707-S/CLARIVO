@@ -7,14 +7,8 @@ import { GlassCard } from "@/components/dashboard/glass-primitives";
 import { useClientPortalData } from "@/hooks/use-client-portal";
 
 export default function ClientBlueprintPage() {
-  const {
-    projects,
-    selectedProjectId,
-    setSelectedProjectId,
-    clientView,
-    actions,
-    intakeSession,
-  } = useClientPortalData();
+  const { projects, selectedProjectId, setSelectedProjectId, clientView, actions, intakeSession } =
+    useClientPortalData();
 
   const activeProjectName = clientView?.project?.name ?? intakeSession?.projectName ?? "Your Project";
   const activeStatus = clientView?.session?.status ?? intakeSession?.session?.status ?? null;
@@ -40,7 +34,9 @@ export default function ClientBlueprintPage() {
         <GlassCard strong className="p-6">
           <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
             <div>
-              <span className="text-[11px] font-bold tracking-wider text-[#5b3fd6] uppercase">Blueprint Architecture</span>
+              <span className="text-[11px] font-bold tracking-wider text-[#5b3fd6] uppercase">
+                Blueprint Architecture
+              </span>
               <h2 className="mt-1 text-[20px] font-extrabold text-[#0f172a]">{activeProjectName}</h2>
               <p className="mt-1 text-[13px] text-[#475569]">
                 {brief?.objective ||
@@ -87,19 +83,27 @@ export default function ClientBlueprintPage() {
           <GlassCard className="p-5">
             <h3 className="flex items-center gap-2 text-[14.5px] font-bold text-[#0f172a]">
               <Link2 className="h-4.5 w-4.5 text-[#7047EB]" />
-              <span>Quality & Standards ({nonFunctional.length + (brief?.nonFunctionalRequirements?.length ?? 0)})</span>
+              <span>
+                Quality & Standards ({nonFunctional.length + (brief?.nonFunctionalRequirements?.length ?? 0)})
+              </span>
             </h3>
             {nonFunctional.length === 0 && (brief?.nonFunctionalRequirements?.length ?? 0) === 0 ? (
               <p className="mt-3 text-[12.5px] text-[#64748b]">No non-functional standards mapped yet.</p>
             ) : (
               <ul className="mt-3 space-y-2">
                 {nonFunctional.map((req) => (
-                  <li key={req.id} className="rounded-[10px] border border-white/90 bg-white/80 p-3 text-[12.5px] text-[#0f172a]">
+                  <li
+                    key={req.id}
+                    className="rounded-[10px] border border-white/90 bg-white/80 p-3 text-[12.5px] text-[#0f172a]"
+                  >
                     {req.description}
                   </li>
                 ))}
                 {(brief?.nonFunctionalRequirements ?? []).map((item) => (
-                  <li key={item} className="rounded-[10px] border border-white/90 bg-white/80 p-3 text-[12.5px] text-[#0f172a]">
+                  <li
+                    key={item}
+                    className="rounded-[10px] border border-white/90 bg-white/80 p-3 text-[12.5px] text-[#0f172a]"
+                  >
                     {item}
                   </li>
                 ))}
@@ -113,16 +117,24 @@ export default function ClientBlueprintPage() {
               <span>Deliverables ({deliverables.length + (brief?.deliverables?.length ?? 0)})</span>
             </h3>
             {deliverables.length === 0 && (brief?.deliverables?.length ?? 0) === 0 ? (
-              <p className="mt-3 text-[12.5px] text-[#64748b]">Deliverables will appear as your project brief is generated.</p>
+              <p className="mt-3 text-[12.5px] text-[#64748b]">
+                Deliverables will appear as your project brief is generated.
+              </p>
             ) : (
               <ul className="mt-3 space-y-2">
                 {deliverables.map((req) => (
-                  <li key={req.id} className="rounded-[10px] border border-emerald-100 bg-white/80 p-3 text-[12.5px] text-[#0f172a]">
+                  <li
+                    key={req.id}
+                    className="rounded-[10px] border border-emerald-100 bg-white/80 p-3 text-[12.5px] text-[#0f172a]"
+                  >
                     {req.description}
                   </li>
                 ))}
                 {(brief?.deliverables ?? []).map((item) => (
-                  <li key={item} className="rounded-[10px] border border-emerald-100 bg-white/80 p-3 text-[12.5px] text-[#0f172a]">
+                  <li
+                    key={item}
+                    className="rounded-[10px] border border-emerald-100 bg-white/80 p-3 text-[12.5px] text-[#0f172a]"
+                  >
                     {item}
                   </li>
                 ))}

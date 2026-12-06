@@ -6,14 +6,8 @@ import { GlassCard } from "@/components/dashboard/glass-primitives";
 import { useClientPortalData } from "@/hooks/use-client-portal";
 
 export default function ClientUpdatesPage() {
-  const {
-    projects,
-    selectedProjectId,
-    setSelectedProjectId,
-    clientView,
-    actions,
-    intakeSession,
-  } = useClientPortalData();
+  const { projects, selectedProjectId, setSelectedProjectId, clientView, actions, intakeSession } =
+    useClientPortalData();
 
   const activeProjectName = clientView?.project?.name ?? intakeSession?.projectName ?? "Your Project";
   const activeStatus = clientView?.session?.status ?? intakeSession?.session?.status ?? null;
@@ -47,9 +41,7 @@ export default function ClientUpdatesPage() {
                 <li key={event.id} className="relative rounded-[12px] border border-white/90 bg-white/80 p-3.5">
                   <span className="absolute top-4 -left-[23px] h-3 w-3 rounded-full border-2 border-white bg-[#7047EB]" />
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[13.5px] font-bold text-[#0f172a]">
-                      {event.action.replace(/_/g, " ")}
-                    </span>
+                    <span className="text-[13.5px] font-bold text-[#0f172a]">{event.action.replace(/_/g, " ")}</span>
                     <span className="inline-flex items-center gap-1 text-[11.5px] text-[#64748b]">
                       <Clock className="h-3 w-3" />
                       {new Date(event.createdAt).toLocaleString()}

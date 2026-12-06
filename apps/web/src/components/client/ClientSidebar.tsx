@@ -85,9 +85,7 @@ export function ClientSidebar({
                 <FolderKanban className="h-4 w-4" />
               </div>
               <div className="min-w-0 flex-1">
-                <p className="truncate text-[13px] font-semibold text-[#0f172a]">
-                  {projectName || "Active Project"}
-                </p>
+                <p className="truncate text-[13px] font-semibold text-[#0f172a]">{projectName || "Active Project"}</p>
                 <div className="mt-1 flex items-center gap-1.5">
                   <span className={cn("h-2 w-2 rounded-full", status.dot)} />
                   <span className="truncate text-[11.5px] font-medium text-[#475569]">{status.text}</span>
@@ -100,7 +98,8 @@ export function ClientSidebar({
         <nav aria-label="Client portal navigation" className="space-y-1">
           {navItems.map((item) => {
             const Icon = item.icon;
-            const active = pathname === item.href || (item.href === "/client/interview" && pathname === "/client/summary");
+            const active =
+              pathname === item.href || (item.href === "/client/interview" && pathname === "/client/summary");
             return (
               <Link
                 key={item.href}

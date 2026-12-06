@@ -4,10 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { clarivoApi, type AuthUser, type ProjectSummary } from "@/lib/api/endpoints";
 import { projectPortalApi } from "@/lib/api/portal-endpoints";
 import type { ClientActionItem, ClientViewResponse } from "@/lib/api/client-portal";
-import {
-  loadStoredIntakeSession,
-  type StoredIntakeSession,
-} from "@/lib/client/intake-session-store";
+import { loadStoredIntakeSession, type StoredIntakeSession } from "@/lib/client/intake-session-store";
 
 export interface ClientPortalState {
   loading: boolean;
@@ -50,7 +47,7 @@ export function useClientPortalData(): ClientPortalState {
       const activeId =
         preferredProjectId && allProjects.some((p) => p.id === preferredProjectId)
           ? preferredProjectId
-          : allProjects[0]?.id ?? null;
+          : (allProjects[0]?.id ?? null);
 
       setSelectedProjectId(activeId);
 

@@ -10,16 +10,8 @@ import { clientAuthenticatedApi } from "@/lib/api/client-portal";
 import { ClarivoApiError } from "@/lib/api/errors";
 
 export default function ClientActionsPage() {
-  const {
-    loading,
-    projects,
-    selectedProjectId,
-    setSelectedProjectId,
-    clientView,
-    actions,
-    intakeSession,
-    refresh,
-  } = useClientPortalData();
+  const { loading, projects, selectedProjectId, setSelectedProjectId, clientView, actions, intakeSession, refresh } =
+    useClientPortalData();
 
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [submittingId, setSubmittingId] = useState<string | null>(null);
@@ -131,7 +123,10 @@ export default function ClientActionsPage() {
             {actions
               .filter((a) => a.type !== "ANSWER_CLARIFICATION")
               .map((action) => (
-                <GlassCard key={action.id} className="flex flex-col justify-between gap-3 p-5 sm:flex-row sm:items-center">
+                <GlassCard
+                  key={action.id}
+                  className="flex flex-col justify-between gap-3 p-5 sm:flex-row sm:items-center"
+                >
                   <div className="flex items-start gap-3">
                     <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#f5f3ff] text-[#5b3fd6]">
                       <BellDot className="h-4.5 w-4.5" />

@@ -1,9 +1,4 @@
-import type {
-  ClientRequirement,
-  InterviewSessionView,
-  InterviewTurn,
-  ReportStatusView,
-} from "@/lib/api/client-portal";
+import type { ClientRequirement, InterviewSessionView, InterviewTurn, ReportStatusView } from "@/lib/api/client-portal";
 import type { InterviewInterpretation } from "@clarivo/contracts";
 
 const STORAGE_KEY = "clarivo_client_intake_session_v1";

@@ -211,7 +211,9 @@ export default function ClientHomePage() {
 
     const trimmed = prompt.trim();
     const attachmentText = attachments
-      .map((a) => (a.contentSnippet ? `\n\n[Attached: ${a.name}]\n${a.contentSnippet}` : `\n\n[Attached file: ${a.name}]`))
+      .map((a) =>
+        a.contentSnippet ? `\n\n[Attached: ${a.name}]\n${a.contentSnippet}` : `\n\n[Attached file: ${a.name}]`,
+      )
       .join("");
     const fullContent = `${trimmed}${attachmentText}`.trim();
 
@@ -386,16 +388,8 @@ export default function ClientHomePage() {
             className="pointer-events-none absolute inset-0 hidden h-full w-full lg:block"
             fill="none"
           >
-            <path
-              d="M170 70 C 120 140, 120 210, 165 265"
-              stroke="rgba(148,163,184,0.35)"
-              strokeWidth="1.5"
-            />
-            <path
-              d="M950 75 C 1005 140, 1005 215, 955 270"
-              stroke="rgba(148,163,184,0.35)"
-              strokeWidth="1.5"
-            />
+            <path d="M170 70 C 120 140, 120 210, 165 265" stroke="rgba(148,163,184,0.35)" strokeWidth="1.5" />
+            <path d="M950 75 C 1005 140, 1005 215, 955 270" stroke="rgba(148,163,184,0.35)" strokeWidth="1.5" />
           </svg>
 
           {/* Left Floating Glass Cards */}

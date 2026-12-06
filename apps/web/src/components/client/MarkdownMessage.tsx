@@ -79,7 +79,10 @@ export function MarkdownMessage({ content, stream = false }: MarkdownMessageProp
         i++;
       }
       blocks.push(
-        <div key={`code-${i}`} className="my-2 overflow-hidden rounded-xl border border-slate-200/80 bg-[#0f172a] text-slate-100">
+        <div
+          key={`code-${i}`}
+          className="my-2 overflow-hidden rounded-xl border border-slate-200/80 bg-[#0f172a] text-slate-100"
+        >
           {lang ? (
             <div className="border-b border-slate-800 px-3.5 py-1.5 font-mono text-[11px] text-slate-400 uppercase">
               {lang}
@@ -95,7 +98,12 @@ export function MarkdownMessage({ content, stream = false }: MarkdownMessageProp
     }
 
     // Markdown table
-    if (trimmed.startsWith("|") && trimmed.endsWith("|") && i + 1 < lines.length && (lines[i + 1] ?? "").trim().startsWith("|")) {
+    if (
+      trimmed.startsWith("|") &&
+      trimmed.endsWith("|") &&
+      i + 1 < lines.length &&
+      (lines[i + 1] ?? "").trim().startsWith("|")
+    ) {
       const tableLines: string[] = [];
       while (i < lines.length && (lines[i] ?? "").trim().startsWith("|")) {
         tableLines.push((lines[i] ?? "").trim());

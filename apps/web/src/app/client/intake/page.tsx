@@ -3,15 +3,7 @@
 import { Suspense, useEffect, useState, type FormEvent } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { motion } from "framer-motion";
-import {
-  AlertCircle,
-  ArrowRight,
-  CheckCircle2,
-  KeyRound,
-  Loader2,
-  ShieldCheck,
-  Sparkles,
-} from "lucide-react";
+import { AlertCircle, ArrowRight, CheckCircle2, KeyRound, Loader2, ShieldCheck, Sparkles } from "lucide-react";
 import { DashboardBackground } from "@/components/dashboard/DashboardBackground";
 import { GlassCard, GradientButton } from "@/components/dashboard/glass-primitives";
 import { ClarivoLogo } from "@/components/shared/ClarivoLogo";
@@ -83,7 +75,10 @@ function IntakeContent() {
       return;
     }
     if (trimmedDesc.length < 20) {
-      setError({ message: "Please describe your business or project in at least 20 characters so CLARIVO can understand your goals." });
+      setError({
+        message:
+          "Please describe your business or project in at least 20 characters so CLARIVO can understand your goals.",
+      });
       return;
     }
 
@@ -152,17 +147,20 @@ function IntakeContent() {
         if (err.code === "INTAKE_LINK_INVALID" || err.status === 403) {
           setError({
             code: err.code,
-            message: "This intake link is invalid, expired, or has been revoked. Please request a new authorized link from your developer.",
+            message:
+              "This intake link is invalid, expired, or has been revoked. Please request a new authorized link from your developer.",
           });
         } else if (err.code === "INTAKE_ALREADY_STARTED" || err.status === 409) {
           setError({
             code: err.code,
-            message: "An intake session was already started with this request. You can resume your active session or adjust your description.",
+            message:
+              "An intake session was already started with this request. You can resume your active session or adjust your description.",
           });
         } else if (err.status === 503 || err.code.startsWith("AI_")) {
           setError({
             code: err.code,
-            message: "CLARIVO AI is temporarily busy. Your description is preserved below — please click Start Conversation to retry.",
+            message:
+              "CLARIVO AI is temporarily busy. Your description is preserved below — please click Start Conversation to retry.",
           });
         } else {
           setError({ code: err.code, message: err.message });
@@ -230,7 +228,10 @@ function IntakeContent() {
             <form onSubmit={handleSubmit} className="space-y-5">
               {!urlToken ? (
                 <div>
-                  <label htmlFor="intake-token" className="mb-1.5 flex items-center gap-1.5 text-[13px] font-semibold text-[#1e293b]">
+                  <label
+                    htmlFor="intake-token"
+                    className="mb-1.5 flex items-center gap-1.5 text-[13px] font-semibold text-[#1e293b]"
+                  >
                     <KeyRound className="h-3.5 w-3.5 text-[#7047EB]" />
                     <span>Authorized Intake Token</span>
                   </label>

@@ -9,15 +9,8 @@ import { clientAuthenticatedApi } from "@/lib/api/client-portal";
 import { ClarivoApiError } from "@/lib/api/errors";
 
 export default function ClientAgreementPage() {
-  const {
-    projects,
-    selectedProjectId,
-    setSelectedProjectId,
-    clientView,
-    actions,
-    intakeSession,
-    refresh,
-  } = useClientPortalData();
+  const { projects, selectedProjectId, setSelectedProjectId, clientView, actions, intakeSession, refresh } =
+    useClientPortalData();
 
   const [reason, setReason] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -65,8 +58,8 @@ export default function ClientAgreementPage() {
             <ShieldCheck className="mx-auto h-8 w-8 text-[#7047EB]" />
             <h2 className="mt-3 text-[18px] font-bold text-[#0f172a]">No Shared Snapshot Yet</h2>
             <p className="mt-2 text-[13.5px] text-[#475569]">
-              Once your developer reviews the AI-generated report and shares a brief snapshot, you can approve or request
-              changes here.
+              Once your developer reviews the AI-generated report and shares a brief snapshot, you can approve or
+              request changes here.
             </p>
           </GlassCard>
         ) : (

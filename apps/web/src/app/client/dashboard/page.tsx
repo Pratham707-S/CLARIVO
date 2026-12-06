@@ -18,16 +18,8 @@ import { GlassCard, GradientButton } from "@/components/dashboard/glass-primitiv
 import { useClientPortalData } from "@/hooks/use-client-portal";
 
 export default function ClientDashboardPage() {
-  const {
-    loading,
-    user,
-    projects,
-    selectedProjectId,
-    setSelectedProjectId,
-    clientView,
-    actions,
-    intakeSession,
-  } = useClientPortalData();
+  const { loading, user, projects, selectedProjectId, setSelectedProjectId, clientView, actions, intakeSession } =
+    useClientPortalData();
 
   const activeProjectName = clientView?.project?.name ?? intakeSession?.projectName ?? "Your Project";
   const activeStatus = clientView?.session?.status ?? intakeSession?.session?.status ?? null;
@@ -40,7 +32,8 @@ export default function ClientDashboardPage() {
   const confirmedCount = requirements.filter((r) => r.classification === "CONFIRMED").length;
   const suggestedCount = requirements.filter((r) => r.classification === "SUGGESTED").length;
   const openClarificationsCount =
-    clarifications.length + requirements.filter((r) => r.classification === "UNCLEAR" || r.classification === "MISSING").length;
+    clarifications.length +
+    requirements.filter((r) => r.classification === "UNCLEAR" || r.classification === "MISSING").length;
 
   if (loading) {
     return (
@@ -140,7 +133,10 @@ export default function ClientDashboardPage() {
               <CheckCircle2 className="h-4.5 w-4.5" />
             </div>
             <p className="mt-2 text-[26px] font-extrabold text-[#0f172a]">{confirmedCount}</p>
-            <Link href="/client/requirements" className="mt-1 inline-flex items-center gap-1 text-[12px] font-semibold text-[#2563EB] hover:underline">
+            <Link
+              href="/client/requirements"
+              className="mt-1 inline-flex items-center gap-1 text-[12px] font-semibold text-[#2563EB] hover:underline"
+            >
               <span>View all</span>
               <ArrowRight className="h-3 w-3" />
             </Link>
@@ -161,7 +157,10 @@ export default function ClientDashboardPage() {
               <HelpCircle className="h-4.5 w-4.5" />
             </div>
             <p className="mt-2 text-[26px] font-extrabold text-[#0f172a]">{openClarificationsCount}</p>
-            <Link href="/client/actions" className="mt-1 inline-flex items-center gap-1 text-[12px] font-semibold text-[#2563EB] hover:underline">
+            <Link
+              href="/client/actions"
+              className="mt-1 inline-flex items-center gap-1 text-[12px] font-semibold text-[#2563EB] hover:underline"
+            >
               <span>Action required ({actions.length})</span>
               <ArrowRight className="h-3 w-3" />
             </Link>
@@ -172,10 +171,11 @@ export default function ClientDashboardPage() {
               <span className="text-[12.5px] font-semibold text-[#475569]">Agreement Status</span>
               <ShieldCheck className="h-4.5 w-4.5" />
             </div>
-            <p className="mt-2 text-[17px] font-extrabold text-[#0f172a]">
-              {agreement?.status ?? "Pending Handover"}
-            </p>
-            <Link href="/client/agreement" className="mt-2 inline-flex items-center gap-1 text-[12px] font-semibold text-[#2563EB] hover:underline">
+            <p className="mt-2 text-[17px] font-extrabold text-[#0f172a]">{agreement?.status ?? "Pending Handover"}</p>
+            <Link
+              href="/client/agreement"
+              className="mt-2 inline-flex items-center gap-1 text-[12px] font-semibold text-[#2563EB] hover:underline"
+            >
               <span>Review approvals</span>
               <ArrowRight className="h-3 w-3" />
             </Link>
@@ -204,9 +204,14 @@ export default function ClientDashboardPage() {
             ) : (
               <ul className="mt-3 space-y-2.5">
                 {actions.slice(0, 4).map((action) => (
-                  <li key={action.id} className="flex items-start justify-between gap-3 rounded-[12px] border border-white/90 bg-white/80 p-3 text-[13px]">
+                  <li
+                    key={action.id}
+                    className="flex items-start justify-between gap-3 rounded-[12px] border border-white/90 bg-white/80 p-3 text-[13px]"
+                  >
                     <div>
-                      <span className="text-[10.5px] font-bold tracking-wide text-[#5b3fd6] uppercase">{action.type.replace(/_/g, " ")}</span>
+                      <span className="text-[10.5px] font-bold tracking-wide text-[#5b3fd6] uppercase">
+                        {action.type.replace(/_/g, " ")}
+                      </span>
                       <p className="mt-0.5 font-medium text-[#0f172a]">{action.description}</p>
                     </div>
                     <Link
@@ -267,15 +272,18 @@ export default function ClientDashboardPage() {
                 </Link>
               </div>
               {activity.length === 0 ? (
-                <p className="mt-3 text-[13px] text-[#64748b]">Project activity events will appear here as discovery progresses.</p>
+                <p className="mt-3 text-[13px] text-[#64748b]">
+                  Project activity events will appear here as discovery progresses.
+                </p>
               ) : (
                 <ul className="mt-3 space-y-2">
                   {activity.slice(0, 4).map((ev) => (
-                    <li key={ev.id} className="flex items-center justify-between rounded-[10px] bg-white/75 px-3 py-2 text-[12.5px]">
+                    <li
+                      key={ev.id}
+                      className="flex items-center justify-between rounded-[10px] bg-white/75 px-3 py-2 text-[12.5px]"
+                    >
                       <span className="font-medium text-[#1e293b]">{ev.action.replace(/_/g, " ")}</span>
-                      <span className="text-[11px] text-[#64748b]">
-                        {new Date(ev.createdAt).toLocaleDateString()}
-                      </span>
+                      <span className="text-[11px] text-[#64748b]">{new Date(ev.createdAt).toLocaleDateString()}</span>
                     </li>
                   ))}
                 </ul>

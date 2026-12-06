@@ -6,14 +6,8 @@ import { GlassCard } from "@/components/dashboard/glass-primitives";
 import { useClientPortalData } from "@/hooks/use-client-portal";
 
 export default function ClientBriefPage() {
-  const {
-    projects,
-    selectedProjectId,
-    setSelectedProjectId,
-    clientView,
-    actions,
-    intakeSession,
-  } = useClientPortalData();
+  const { projects, selectedProjectId, setSelectedProjectId, clientView, actions, intakeSession } =
+    useClientPortalData();
 
   const activeProjectName = clientView?.project?.name ?? intakeSession?.projectName ?? "Your Project";
   const activeStatus = clientView?.session?.status ?? intakeSession?.session?.status ?? null;

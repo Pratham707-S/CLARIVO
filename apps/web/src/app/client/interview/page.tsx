@@ -201,7 +201,8 @@ export default function ClientInterviewPage() {
           if (err instanceof ClarivoApiError && (err.status === 401 || err.status === 403)) {
             setError({
               code: err.code,
-              message: "Your intake session has expired or is no longer valid. Please request a new authorized intake link.",
+              message:
+                "Your intake session has expired or is no longer valid. Please request a new authorized intake link.",
               blocked: true,
             });
           }
@@ -441,7 +442,9 @@ export default function ClientInterviewPage() {
     async (text: string) => {
       const trimmed = text.trim();
       const attachmentText = attachments
-        .map((a) => (a.contentSnippet ? `\n\n[Attached: ${a.name}]\n${a.contentSnippet}` : `\n\n[Attached file: ${a.name}]`))
+        .map((a) =>
+          a.contentSnippet ? `\n\n[Attached: ${a.name}]\n${a.contentSnippet}` : `\n\n[Attached file: ${a.name}]`,
+        )
         .join("");
       const combinedContent = `${trimmed}${attachmentText}`.trim();
 
@@ -700,7 +703,7 @@ export default function ClientInterviewPage() {
         <ClientSidebar
           compact
           projectName={stored?.projectName ?? "New Project"}
-          interviewStatus={locallyPaused ? "PAUSED" : session?.status ?? null}
+          interviewStatus={locallyPaused ? "PAUSED" : (session?.status ?? null)}
         />
       </div>
 
@@ -712,7 +715,7 @@ export default function ClientInterviewPage() {
             <ClientSidebar
               compact
               projectName={stored?.projectName ?? "New Project"}
-              interviewStatus={locallyPaused ? "PAUSED" : session?.status ?? null}
+              interviewStatus={locallyPaused ? "PAUSED" : (session?.status ?? null)}
             />
             <button
               type="button"
@@ -770,7 +773,11 @@ export default function ClientInterviewPage() {
                             : "border border-slate-300 bg-white/90 text-slate-400",
                       )}
                     >
-                      {done ? <Check className="h-3.5 w-3.5" /> : current ? <ChevronRight className="h-3.5 w-3.5" /> : null}
+                      {done ? (
+                        <Check className="h-3.5 w-3.5" />
+                      ) : current ? (
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      ) : null}
                     </span>
                     <span
                       className={cn(
@@ -803,7 +810,11 @@ export default function ClientInterviewPage() {
                   onClick={() => setLocallyPaused((p) => !p)}
                   className="hidden cursor-pointer items-center gap-1.5 rounded-full border border-white/90 bg-white/85 px-3 py-1.5 text-[12px] font-semibold text-[#334155] shadow-xs transition hover:bg-white sm:inline-flex"
                 >
-                  {locallyPaused ? <Play className="h-3.5 w-3.5 text-emerald-600" /> : <Pause className="h-3.5 w-3.5" />}
+                  {locallyPaused ? (
+                    <Play className="h-3.5 w-3.5 text-emerald-600" />
+                  ) : (
+                    <Pause className="h-3.5 w-3.5" />
+                  )}
                   <span>{locallyPaused ? "Resume" : "Pause"}</span>
                 </button>
 
@@ -813,7 +824,11 @@ export default function ClientInterviewPage() {
                   disabled={completing || sending || session?.status !== "ACTIVE"}
                   onClick={() => void handleFinishDiscovery()}
                 >
-                  {completing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
+                  {completing ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                  )}
                   <span>Finish Discovery</span>
                 </GradientButton>
               </>
@@ -938,7 +953,11 @@ export default function ClientInterviewPage() {
                                 : "border-slate-200 bg-slate-50 text-[#334155] hover:bg-white",
                             )}
                           >
-                            {listening ? <MicOff className="h-3.5 w-3.5 animate-pulse" /> : <Mic className="h-3.5 w-3.5" />}
+                            {listening ? (
+                              <MicOff className="h-3.5 w-3.5 animate-pulse" />
+                            ) : (
+                              <Mic className="h-3.5 w-3.5" />
+                            )}
                             <span>{listening ? "Listening..." : "Voice"}</span>
                           </button>
                         </div>
@@ -1292,7 +1311,11 @@ export default function ClientInterviewPage() {
                                 : "border-slate-200 bg-white text-[#475569] hover:bg-slate-50",
                             )}
                           >
-                            {listening ? <MicOff className="h-3.5 w-3.5 animate-pulse" /> : <Mic className="h-3.5 w-3.5" />}
+                            {listening ? (
+                              <MicOff className="h-3.5 w-3.5 animate-pulse" />
+                            ) : (
+                              <Mic className="h-3.5 w-3.5" />
+                            )}
                           </button>
                           <button
                             type="button"

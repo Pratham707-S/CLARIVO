@@ -11,14 +11,8 @@ import { cn } from "@/lib/utils/cn";
 type FilterType = "ALL" | RequirementClassification;
 
 export default function ClientRequirementsPage() {
-  const {
-    projects,
-    selectedProjectId,
-    setSelectedProjectId,
-    clientView,
-    actions,
-    intakeSession,
-  } = useClientPortalData();
+  const { projects, selectedProjectId, setSelectedProjectId, clientView, actions, intakeSession } =
+    useClientPortalData();
 
   const [filter, setFilter] = useState<FilterType>("ALL");
 
@@ -30,9 +24,21 @@ export default function ClientRequirementsPage() {
 
   const tabs: { key: FilterType; label: string; count: number }[] = [
     { key: "ALL", label: "All", count: requirements.length },
-    { key: "CONFIRMED", label: "Confirmed", count: requirements.filter((r) => r.classification === "CONFIRMED").length },
-    { key: "SUGGESTED", label: "AI Suggestions", count: requirements.filter((r) => r.classification === "SUGGESTED").length },
-    { key: "UNCLEAR", label: "Needs Clarification", count: requirements.filter((r) => r.classification === "UNCLEAR").length },
+    {
+      key: "CONFIRMED",
+      label: "Confirmed",
+      count: requirements.filter((r) => r.classification === "CONFIRMED").length,
+    },
+    {
+      key: "SUGGESTED",
+      label: "AI Suggestions",
+      count: requirements.filter((r) => r.classification === "SUGGESTED").length,
+    },
+    {
+      key: "UNCLEAR",
+      label: "Needs Clarification",
+      count: requirements.filter((r) => r.classification === "UNCLEAR").length,
+    },
     { key: "MISSING", label: "Missing Info", count: requirements.filter((r) => r.classification === "MISSING").length },
   ];
 
@@ -106,7 +112,9 @@ export default function ClientRequirementsPage() {
                       <Quote className="h-3 w-3" />
                       <span>Source Evidence</span>
                     </p>
-                    <p className="mt-1 text-[12.5px] italic text-[#334155]">&ldquo;{req.evidence[0].quotation}&rdquo;</p>
+                    <p className="mt-1 text-[12.5px] italic text-[#334155]">
+                      &ldquo;{req.evidence[0].quotation}&rdquo;
+                    </p>
                   </div>
                 ) : null}
 

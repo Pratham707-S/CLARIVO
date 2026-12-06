@@ -202,14 +202,11 @@ export const clientAuthenticatedApi = {
       signal ? { signal } : {},
     ),
   createInterview: (projectId: string, idempotencyKey: string) =>
-    apiRequest<{ session: InterviewSessionView }>(
-      `/api/v1/projects/${encodeURIComponent(projectId)}/interviews`,
-      {
-        method: "POST",
-        body: {},
-        idempotencyKey,
-      },
-    ),
+    apiRequest<{ session: InterviewSessionView }>(`/api/v1/projects/${encodeURIComponent(projectId)}/interviews`, {
+      method: "POST",
+      body: {},
+      idempotencyKey,
+    }),
   interviewHistory: (projectId: string, sessionId: string, signal?: AbortSignal) =>
     apiRequest<{
       sessionId: string;
@@ -236,11 +233,7 @@ export const clientAuthenticatedApi = {
         idempotencyKey,
       },
     ),
-  skipQuestion: (
-    projectId: string,
-    sessionId: string,
-    input: { reason: string; expectedStateVersion: number },
-  ) =>
+  skipQuestion: (projectId: string, sessionId: string, input: { reason: string; expectedStateVersion: number }) =>
     apiRequest<InterviewSessionView>(
       `/api/v1/projects/${encodeURIComponent(projectId)}/interviews/${encodeURIComponent(sessionId)}/skip`,
       {

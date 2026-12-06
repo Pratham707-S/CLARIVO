@@ -64,9 +64,7 @@ export default function ClientSummaryPage() {
   const confirmed = stored.requirements.filter((r) => r.classification === "CONFIRMED");
   const suggested = stored.requirements.filter((r) => r.classification === "SUGGESTED");
   const unclear = stored.requirements.filter((r) => r.classification === "UNCLEAR" || r.classification === "MISSING");
-  const unresolvedDecisions = Array.from(
-    new Set(stored.requirements.flatMap((r) => r.unresolvedDecisions ?? [])),
-  );
+  const unresolvedDecisions = Array.from(new Set(stored.requirements.flatMap((r) => r.unresolvedDecisions ?? [])));
 
   const reportStatus = stored.report?.status ?? "NOT_STARTED";
 
@@ -181,7 +179,10 @@ export default function ClientSummaryPage() {
                     </li>
                   ))}
                   {unresolvedDecisions.map((d) => (
-                    <li key={d} className="flex items-start gap-2 rounded-[12px] border border-amber-100 bg-white/85 p-3 text-[13px] text-[#334155]">
+                    <li
+                      key={d}
+                      className="flex items-start gap-2 rounded-[12px] border border-amber-100 bg-white/85 p-3 text-[13px] text-[#334155]"
+                    >
                       <HelpCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
                       <span>{d}</span>
                     </li>
@@ -203,7 +204,10 @@ export default function ClientSummaryPage() {
               ) : (
                 <ul className="mt-3 space-y-2">
                   {suggested.map((req) => (
-                    <li key={req.id} className="rounded-[12px] border border-[#7047EB]/15 bg-white/85 p-3 text-[13px] text-[#1e293b]">
+                    <li
+                      key={req.id}
+                      className="rounded-[12px] border border-[#7047EB]/15 bg-white/85 p-3 text-[13px] text-[#1e293b]"
+                    >
                       {req.description}
                     </li>
                   ))}

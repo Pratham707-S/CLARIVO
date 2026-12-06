@@ -88,16 +88,10 @@ export function projectsRouter(dependencies: { prisma: PrismaClient }): Router {
         `project:create:${user.id}`,
         key,
         async (transaction) => {
-          const hasDeveloperRole = await transaction.projectMember.findFirst({
-            where: { userId: user.id, role: { in: ["OWNER", "COLLABORATOR"] } },
-            select: { userId: true },
+          const connection = await transaction.developerClientConnection.findFirst({
+            where: { clientId: user.id, status: "ACTIVE" },
+            select: { developerId: true },
           });
-          const connection = !hasDeveloperRole
-            ? await transaction.developerClientConnection.findFirst({
-                where: { clientId: user.id, status: "ACTIVE" },
-                select: { developerId: true },
-              })
-            : null;
           const project = await transaction.project.create({
             data: {
               name: body.name,

@@ -1,0 +1,118 @@
+import { describe, expect, it, beforeAll, afterAll } from "vitest";
+import request from "supertest";
+import { createApp } from "../src/app.js";
+import { createPrismaClient } from "../src/infrastructure/prisma.js";
+import { assertSafeDestructiveTestDatabase } from "./test-database-safety.js";
+
+const prisma = createPrismaClient();
+const app = createApp({ prisma });
+
+function cookieHeader(response: request.Response) {
+  return (response.headers["set-cookie"] ?? []).join("; ");
+}
+
+function csrf(cookie: string) {
+  return cookie.match(/clarivo_csrf=([^;]+)/)?.[1] ?? "";
+}
+
+async function register(email: string) {
+  const response = await request(app).post("/api/v1/auth/register").send({ email, password: "connection-test-password" });
+  expect(response.status).toBe(201);
+  const cookies = cookieHeader(response);
+  return { cookies, csrf: csrf(cookies) };
+}
+
+describe("persistent developer-client connections", () => {
+  beforeAll(async () => {
+    assertSafeDestructiveTestDatabase();
+    await prisma.$connect();
+    await prisma.developerConnectionInvite.deleteMany();
+    await prisma.developerClientConnection.deleteMany();
+    await prisma.idempotencyRecord.deleteMany();
+    await prisma.projectMember.deleteMany();
+    await prisma.project.deleteMany();
+    await prisma.session.deleteMany();
+    await prisma.user.deleteMany();
+  });
+
+  afterAll(async () => prisma.$disconnect());
+
+  it("connects an existing client project and associates future projects without replacing ownership", async () => {
+    const developer = await register("developer@connection.test");
+    const developerProject = await request(app)
+      .post("/api/v1/projects")
+      .set("Cookie", developer.cookies)
+      .set("X-CSRF-Token", developer.csrf)
+      .set("Idempotency-Key", "developer-project")
+      .send({ name: "Developer workspace" });
+    expect(developerProject.status).toBe(201);
+
+    const linkResponse = await request(app)
+      .post("/api/v1/developer/connections/link")
+      .set("Cookie", developer.cookies)
+      .set("X-CSRF-Token", developer.csrf)
+      .send();
+    expect(linkResponse.status).toBe(201);
+    const token = new URL(`http://localhost${linkResponse.body.url}`).searchParams.get("token");
+    expect(token).toBeTruthy();
+
+    const client = await register("client@connection.test");
+    const clientProject = await request(app)
+      .post("/api/v1/projects")
+      .set("Cookie", client.cookies)
+      .set("X-CSRF-Token", client.csrf)
+      .set("Idempotency-Key", "client-project")
+      .send({ name: "Restaurant project" });
+    expect(clientProject.status).toBe(201);
+    const existingProjectId = clientProject.body.project.id as string;
+
+    const accepted = await request(app)
+      .post(`/api/v1/developer/connections/${encodeURIComponent(token!)}/accept`)
+      .send({ email: "client@connection.test", password: "connection-test-password", projectId: existingProjectId });
+    expect(accepted.status).toBe(201);
+
+    const existingMemberships = await prisma.projectMember.findMany({ where: { projectId: existingProjectId } });
+    expect(existingMemberships).toEqual(expect.arrayContaining([
+      expect.objectContaining({ userId: accepted.body.user.id, role: "OWNER" }),
+      expect.objectContaining({ userId: accepted.body.developer.id, role: "COLLABORATOR" }),
+    ]));
+
+    const futureProject = await request(app)
+      .post("/api/v1/projects")
+      .set("Cookie", cookieHeader(accepted))
+      .set("X-CSRF-Token", csrf(cookieHeader(accepted)))
+      .set("Idempotency-Key", "future-client-project")
+      .send({ name: "Future connected project" });
+    expect(futureProject.status).toBe(201);
+    const futureMemberships = await prisma.projectMember.findMany({ where: { projectId: futureProject.body.project.id } });
+    expect(futureMemberships).toEqual(expect.arrayContaining([
+      expect.objectContaining({ userId: accepted.body.developer.id, role: "OWNER" }),
+      expect.objectContaining({ userId: accepted.body.user.id, role: "CLIENT" }),
+    ]));
+
+    const developerProjects = await request(app).get("/api/v1/projects").set("Cookie", developer.cookies);
+    expect(developerProjects.body.projects.map((project: { id: string }) => project.id)).toContain(futureProject.body.project.id);
+
+    const duplicate = await request(app)
+      .post(`/api/v1/developer/connections/${encodeURIComponent(token!)}/accept`)
+      .send({ email: "client@connection.test", password: "connection-test-password" });
+    expect(duplicate.status).toBe(201);
+    expect(await prisma.developerClientConnection.count({ where: { developerId: accepted.body.developer.id, clientId: accepted.body.user.id } })).toBe(1);
+
+    const revoked = await request(app)
+      .post("/api/v1/developer/connections/link/revoke")
+      .set("Cookie", developer.cookies)
+      .set("X-CSRF-Token", developer.csrf)
+      .send();
+    expect(revoked.status).toBe(204);
+    const inspectRevoked = await request(app).get(`/api/v1/developer/connections/${encodeURIComponent(token!)}`);
+    expect(inspectRevoked.status).toBe(410);
+  });
+
+  it("does not expose a connected project to an unrelated developer", async () => {
+    const unrelated = await register("unrelated@connection.test");
+    const project = await prisma.project.findFirstOrThrow({ where: { name: "Future connected project" } });
+    const response = await request(app).get(`/api/v1/projects/${project.id}`).set("Cookie", unrelated.cookies);
+    expect(response.status).toBe(404);
+  });
+});

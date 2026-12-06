@@ -96,7 +96,15 @@ export default function ClientHomePage() {
   const [showExamples, setShowExamples] = useState(false);
   const [listening, setListening] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [hasPendingStart, setHasPendingStart] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const pendingStartRef = useRef<{
+    projectId: string;
+    sessionId: string;
+    content: string;
+    expectedStateVersion: number;
+    idempotencyKey: string;
+  } | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -224,14 +232,26 @@ export default function ClientHomePage() {
 
     setSubmitting(true);
     try {
-      const projectName = deriveProjectName(trimmed || attachments[0]?.name || "New Project");
-      const { project } = await clarivoApi.projects.create(projectName, createIdempotencyKey("proj"));
-      const { session } = await clientAuthenticatedApi.createInterview(project.id, createIdempotencyKey("int"));
+      const pending = pendingStartRef.current;
+      const project = pending
+        ? { id: pending.projectId, name: deriveProjectName(trimmed || attachments[0]?.name || "New Project") }
+        : (await clarivoApi.projects.create(deriveProjectName(trimmed || attachments[0]?.name || "New Project"), createIdempotencyKey("proj"))).project;
+      const session = pending
+        ? { id: pending.sessionId, stateVersion: pending.expectedStateVersion }
+        : (await clientAuthenticatedApi.createInterview(project.id, createIdempotencyKey("int"))).session;
+      const responseKey = pending?.idempotencyKey ?? createIdempotencyKey("msg-init");
+      pendingStartRef.current = {
+        projectId: project.id,
+        sessionId: session.id,
+        content: pending?.content ?? fullContent,
+        expectedStateVersion: session.stateVersion,
+        idempotencyKey: responseKey,
+      };
       const responsePayload = await clientAuthenticatedApi.submitInterviewResponse(
         project.id,
         session.id,
-        { content: fullContent, expectedStateVersion: session.stateVersion },
-        createIdempotencyKey("msg-init"),
+        { content: pending?.content ?? fullContent, expectedStateVersion: session.stateVersion },
+        responseKey,
       );
 
       const now = new Date().toISOString();
@@ -279,10 +299,17 @@ export default function ClientHomePage() {
         updatedAt: now,
       });
 
+      pendingStartRef.current = null;
+      setHasPendingStart(false);
       router.push("/client/interview");
     } catch (err) {
       if (err instanceof ClarivoApiError) {
-        setError(err.message);
+        if (["AI_UNAVAILABLE", "AI_TIMEOUT", "AI_QUOTA_EXCEEDED"].includes(err.code)) {
+          setHasPendingStart(true);
+          setError("The AI provider was temporarily unavailable. Your request is saved; click Retry Conversation to continue without creating another project.");
+        } else {
+          setError(err.message);
+        }
       } else {
         setError("Unable to start your AI discovery conversation right now. Please try again.");
       }
@@ -572,7 +599,7 @@ export default function ClientHomePage() {
                   </>
                 ) : (
                   <>
-                    <span>Start Conversation</span>
+                    <span>{hasPendingStart ? "Retry Conversation" : "Start Conversation"}</span>
                     <ArrowRight className="h-4 w-4" />
                   </>
                 )}

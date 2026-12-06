@@ -37,6 +37,15 @@ export function ClientShell({
 }: ClientShellProps) {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [contactOpen, setContactOpen] = useState(false);
+  const interviewHref = selectedProjectId
+    ? `/client/interview?projectId=${encodeURIComponent(selectedProjectId)}`
+    : "/client/interview";
+  const nextStep =
+    actionCount > 0
+      ? { href: "/client/actions", label: "Review next steps" }
+      : interviewStatus === "COMPLETED"
+        ? { href: "/client/brief", label: "Review project plan" }
+        : { href: interviewHref, label: "Continue discovery" };
 
   return (
     <div className="relative min-h-dvh text-[#0f172a]">
@@ -50,6 +59,7 @@ export function ClientShell({
               projectName={projectName}
               interviewStatus={interviewStatus}
               actionCount={actionCount}
+              selectedProjectId={selectedProjectId}
               onContactSupport={() => setContactOpen(true)}
             />
           </div>
@@ -64,6 +74,7 @@ export function ClientShell({
                 projectName={projectName}
                 interviewStatus={interviewStatus}
                 actionCount={actionCount}
+                selectedProjectId={selectedProjectId}
                 onContactSupport={() => {
                   setMobileNavOpen(false);
                   setContactOpen(true);
@@ -120,11 +131,11 @@ export function ClientShell({
                 ) : null}
                 {headerRight}
                 <Link
-                  href="/client/interview"
+                  href={nextStep.href}
                   className="inline-flex items-center gap-1.5 rounded-[10px] bg-gradient-to-r from-[#2563EB] to-[#7047EB] px-3.5 py-2 text-[12.5px] font-semibold text-white shadow-[0_6px_18px_-6px_rgba(37,99,235,0.45)] transition hover:brightness-105"
                 >
                   <Sparkles className="h-3.5 w-3.5" />
-                  <span>AI Assistant</span>
+                  <span>{nextStep.label}</span>
                 </Link>
               </div>
             </div>

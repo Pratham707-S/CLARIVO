@@ -16,6 +16,13 @@ import { ClientShell } from "@/components/client/ClientShell";
 import { GlassCard, GradientButton } from "@/components/dashboard/glass-primitives";
 import { loadStoredIntakeSession, type StoredIntakeSession } from "@/lib/client/intake-session-store";
 
+function reportStatusLabel(status: string): string {
+  if (status === "SUCCEEDED") return "Report ready";
+  if (status === "PENDING" || status === "RUNNING") return "Preparing your report";
+  if (status === "FAILED" || status === "RETRYABLE_FAILED") return "Needs developer attention";
+  return "Not started";
+}
+
 export default function ClientSummaryPage() {
   const [stored, setStored] = useState<StoredIntakeSession | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -119,7 +126,7 @@ export default function ClientSummaryPage() {
                 <FileCheck2 className="h-5 w-5" />
               </div>
               <div>
-                <h3 className="text-[15px] font-bold text-[#0f172a]">Developer Handover Report Status</h3>
+                <h3 className="text-[15px] font-bold text-[#0f172a]">Your project report</h3>
                 <p className="text-[13px] text-[#475569]">
                   {reportStatus === "SUCCEEDED"
                     ? "Your draft project report has been automatically prepared and is now available in the Developer Portal."
@@ -132,7 +139,7 @@ export default function ClientSummaryPage() {
               </div>
             </div>
             <span className="shrink-0 rounded-full border border-[#7047EB]/25 bg-[#f5f3ff] px-3 py-1 font-mono text-[12px] font-bold text-[#5b3fd6]">
-              {reportStatus}
+              {reportStatusLabel(reportStatus)}
             </span>
           </div>
         </GlassCard>

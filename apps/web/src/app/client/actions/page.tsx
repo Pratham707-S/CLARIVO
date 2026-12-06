@@ -21,6 +21,12 @@ export default function ClientActionsPage() {
   const activeStatus = clientView?.session?.status ?? intakeSession?.session?.status ?? null;
   const clarifications = clientView?.clarifications ?? [];
 
+  function actionLabel(type: string): string {
+    if (type === "CONTINUE_INTERVIEW") return "Continue your project conversation";
+    if (type === "REVIEW_AGREEMENT") return "Review the project plan";
+    return "Next step";
+  }
+
   async function handleAnswerClarification(clarificationId: string) {
     if (!selectedProjectId) return;
     const answer = (answers[clarificationId] ?? "").trim();
@@ -54,6 +60,12 @@ export default function ClientActionsPage() {
       onSelectProject={setSelectedProjectId}
     >
       <div className="mx-auto max-w-4xl space-y-5">
+        <GlassCard className="border-[#ddd6fe] bg-[#f5f3ff]/70 p-4">
+          <p className="text-[13px] leading-relaxed text-[#334155]">
+            These are the choices that still need your input. Answer one at a time; CLARIVO will keep the item open
+            until your answer is saved.
+          </p>
+        </GlassCard>
         {error ? (
           <div className="rounded-[12px] border border-rose-200 bg-rose-50 px-4 py-3 text-[13px] text-rose-900">
             {error}
@@ -67,9 +79,10 @@ export default function ClientActionsPage() {
         ) : actions.length === 0 && clarifications.length === 0 ? (
           <GlassCard strong className="p-8 text-center">
             <CheckCircle2 className="mx-auto h-8 w-8 text-emerald-600" />
-            <h2 className="mt-3 text-[18px] font-bold text-[#0f172a]">You&apos;re all caught up</h2>
+            <h2 className="mt-3 text-[18px] font-bold text-[#0f172a]">Nothing needed from you right now</h2>
             <p className="mt-1.5 text-[13.5px] text-[#475569]">
-              There are no pending decisions or clarifications right now.
+              Your project can keep moving. We&apos;ll show a clear question here if your developer or CLARIVO needs a
+              decision.
             </p>
             <Link href="/client/interview" className="mt-4 inline-block">
               <GradientButton>
@@ -89,9 +102,9 @@ export default function ClientActionsPage() {
                   <div className="flex-1 space-y-3">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[11px] font-bold tracking-wide text-amber-800 uppercase">
-                        Clarification ({item.priority})
+                        Question for you
                       </span>
-                      <span className="text-[11px] text-[#64748b]">{item.status}</span>
+                      <span className="text-[11px] text-[#64748b]">Still open</span>
                     </div>
                     <p className="text-[14.5px] font-semibold text-[#0f172a]">{item.question}</p>
                     <div className="flex flex-col gap-2 sm:flex-row">
@@ -99,7 +112,7 @@ export default function ClientActionsPage() {
                         type="text"
                         value={answers[item.id] ?? ""}
                         onChange={(e) => setAnswers((prev) => ({ ...prev, [item.id]: e.target.value }))}
-                        placeholder="Type your decision or answer..."
+                        placeholder="Tell us what you prefer..."
                         className="flex-1 rounded-[10px] border border-white/90 bg-white/90 px-3.5 py-2 text-[13px] text-[#0f172a] focus:border-[#7047EB] focus:outline-none"
                       />
                       <GradientButton
@@ -112,7 +125,7 @@ export default function ClientActionsPage() {
                         ) : (
                           <Send className="h-3.5 w-3.5" />
                         )}
-                        <span>Submit Answer</span>
+                        <span>Save my answer</span>
                       </GradientButton>
                     </div>
                   </div>
@@ -133,7 +146,7 @@ export default function ClientActionsPage() {
                     </div>
                     <div>
                       <span className="text-[11px] font-bold tracking-wide text-[#5b3fd6] uppercase">
-                        {action.type.replace(/_/g, " ")}
+                        {actionLabel(action.type)}
                       </span>
                       <p className="mt-0.5 text-[14px] font-semibold text-[#0f172a]">{action.description}</p>
                     </div>

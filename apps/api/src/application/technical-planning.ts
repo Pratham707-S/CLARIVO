@@ -1,0 +1,241 @@
+import { createHash } from "node:crypto";
+import type { Prisma, PrismaClient } from "@prisma/client";
+import type { TechnicalPlanOutput } from "@clarivo/contracts";
+import { AIProviderError, type AIProvider } from "../integrations/ai/provider.js";
+import { AppError } from "../http/errors.js";
+
+type TechnicalPlanningDependencies = { prisma: PrismaClient; provider: AIProvider; model: string };
+
+export async function generateTechnicalPlan(
+  dependencies: TechnicalPlanningDependencies,
+  input: { projectId: string; actorId: string },
+) {
+  const project = await dependencies.prisma.project.findUnique({
+    where: { id: input.projectId },
+    include: {
+      briefDraft: true,
+      requirements: { orderBy: { createdAt: "asc" } },
+      dependencies: { orderBy: { createdAt: "asc" } },
+    },
+  });
+  if (!project) throw new AppError("PROJECT_NOT_FOUND", "The requested project could not be found.", 404);
+  if (!dependencies.provider.technicalPlan) {
+    throw new AppError(
+      "AI_PLANNING_UNAVAILABLE",
+      "Technical planning is not available from the configured AI provider.",
+      503,
+    );
+  }
+
+  const objective = readObjective(project.briefDraft?.content);
+  const requirements = project.requirements.map((requirement, index) => ({
+    reference: `req-${index + 1}`,
+    id: requirement.id,
+    version: requirement.version,
+    description: requirement.description,
+    category: requirement.category,
+    classification: requirement.classification,
+    approvalStatus: requirement.approvalStatus,
+    dependencyCandidates: readStringArray(requirement.dependencyCandidates),
+  }));
+  const dependenciesForPrompt = project.dependencies.map((dependency) => ({
+    description: dependency.description,
+    status: dependency.status,
+    fromReference: `req-${requirements.findIndex((item) => item.id === dependency.fromRequirementId) + 1}`,
+    toReference: dependency.toRequirementId
+      ? `req-${requirements.findIndex((item) => item.id === dependency.toRequirementId) + 1}`
+      : null,
+  }));
+  const inputHash = createHash("sha256")
+    .update(JSON.stringify({ objective, requirements, dependencies: dependenciesForPrompt }))
+    .digest("hex");
+
+  const existing = await dependencies.prisma.technicalPlan.findUnique({
+    where: { projectId_inputHash: { projectId: input.projectId, inputHash } },
+    include: { requirementReferences: true },
+  });
+  if (existing?.status === "PROPOSED" || existing?.status === "APPROVED") return toTechnicalPlanView(existing);
+  if (existing?.status === "PENDING")
+    throw new AppError("TECHNICAL_PLAN_IN_PROGRESS", "Technical planning is already in progress.", 409);
+
+  const plan = existing
+    ? await dependencies.prisma.technicalPlan.update({ where: { id: existing.id }, data: { status: "PENDING" } })
+    : await dependencies.prisma.technicalPlan.create({
+        data: {
+          projectId: input.projectId,
+          inputHash,
+          model: dependencies.model,
+          status: "PENDING",
+          recommendations: {},
+        },
+      });
+
+  try {
+    const output = await dependencies.provider.technicalPlan({
+      projectId: input.projectId,
+      objective,
+      requirements,
+      dependencies: dependenciesForPrompt,
+    });
+    const adapted = adaptTechnicalPlan(output, requirements);
+    const saved = await dependencies.prisma.$transaction(async (transaction) => {
+      const updated = await transaction.technicalPlan.update({
+        where: { id: plan.id },
+        data: { status: "PROPOSED", recommendations: adapted as unknown as Prisma.InputJsonValue },
+      });
+      await transaction.technicalPlanRequirement.createMany({
+        data: adapted.requirementReferences.map((reference) => ({
+          technicalPlanId: plan.id,
+          requirementId: reference.requirementId,
+          version: reference.version,
+        })),
+        skipDuplicates: true,
+      });
+      await transaction.auditEvent.create({
+        data: {
+          projectId: input.projectId,
+          actorId: input.actorId,
+          action: "TECHNICAL_PLAN_GENERATED",
+          metadata: { planId: plan.id, inputHash },
+        },
+      });
+      return transaction.technicalPlan.findUniqueOrThrow({
+        where: { id: updated.id },
+        include: { requirementReferences: true },
+      });
+    });
+    return toTechnicalPlanView(saved);
+  } catch (error) {
+    await dependencies.prisma.technicalPlan
+      .update({ where: { id: plan.id }, data: { status: "FAILED" } })
+      .catch(() => undefined);
+    if (error instanceof AIProviderError)
+      throw new AppError(
+        error.code,
+        error.message,
+        error.code === "AI_TIMEOUT" || error.code === "AI_UNAVAILABLE" || error.code === "AI_QUOTA_EXCEEDED"
+          ? 503
+          : 502,
+      );
+    throw error;
+  }
+}
+
+export async function latestTechnicalPlan(prisma: PrismaClient, projectId: string) {
+  const plan = await prisma.technicalPlan.findFirst({
+    where: { projectId, status: { in: ["PROPOSED", "APPROVED"] } },
+    orderBy: { createdAt: "desc" },
+    include: { requirementReferences: true },
+  });
+  return plan ? toTechnicalPlanView(plan) : null;
+}
+
+export async function reviewTechnicalPlan(
+  prisma: PrismaClient,
+  input: { projectId: string; planId: string; actorId: string; decision: "APPROVE" | "REJECT"; reason?: string },
+) {
+  const plan = await prisma.technicalPlan.findFirst({ where: { id: input.planId, projectId: input.projectId } });
+  if (!plan) throw new AppError("TECHNICAL_PLAN_NOT_FOUND", "The requested technical plan could not be found.", 404);
+  if (plan.status !== "PROPOSED")
+    throw new AppError("TECHNICAL_PLAN_NOT_REVIEWABLE", "Only a proposed technical plan can be reviewed.", 409);
+  const status = input.decision === "APPROVE" ? "APPROVED" : "REJECTED";
+  const updated = await prisma.$transaction(async (transaction) => {
+    const result = await transaction.technicalPlan.updateMany({
+      where: { id: plan.id, status: "PROPOSED" },
+      data: { status },
+    });
+    if (result.count !== 1)
+      throw new AppError("TECHNICAL_PLAN_CONFLICT", "The technical plan changed before review was saved.", 409);
+    await transaction.auditEvent.create({
+      data: {
+        projectId: input.projectId,
+        actorId: input.actorId,
+        action: `TECHNICAL_PLAN_${status}`,
+        metadata: { planId: plan.id, reason: input.reason ?? null },
+      },
+    });
+    return transaction.technicalPlan.findUniqueOrThrow({
+      where: { id: plan.id },
+      include: { requirementReferences: true },
+    });
+  });
+  return toTechnicalPlanView(updated);
+}
+
+function adaptTechnicalPlan(
+  output: TechnicalPlanOutput,
+  requirements: Array<{ reference: string; id: string; version: number }>,
+) {
+  const references = new Map(
+    requirements.map((requirement) => [
+      requirement.reference,
+      { requirementId: requirement.id, version: requirement.version },
+    ]),
+  );
+  const resolve = (items: string[]) =>
+    items.map((reference) => {
+      const resolved = references.get(reference);
+      if (!resolved)
+        throw new AppError(
+          "TECHNICAL_PLAN_INVALID_REFERENCE",
+          "The AI returned an unknown requirement reference.",
+          502,
+        );
+      return resolved;
+    });
+  const recommendation = (item: TechnicalPlanOutput["frontend"]) => ({
+    ...item,
+    requirementReferences: resolve(item.requirementReferences),
+  });
+  return {
+    frontend: recommendation(output.frontend),
+    backend: recommendation(output.backend),
+    database: recommendation(output.database),
+    integrations: output.integrations.map((item) => ({ name: item.name, ...recommendation(item) })),
+    architecture: recommendation(output.architecture),
+    modules: output.modules.map((item) => ({ ...item, requirementReferences: resolve(item.requirementReferences) })),
+    technicalDependencies: output.technicalDependencies.map((item) => ({
+      ...item,
+      status: "PROPOSED",
+      requirementReferences: resolve(item.requirementReferences),
+    })),
+    unresolvedTechnicalDecisions: output.unresolvedTechnicalDecisions,
+    requirementReferences: [
+      ...new Map(
+        [
+          ...output.frontend.requirementReferences,
+          ...output.backend.requirementReferences,
+          ...output.database.requirementReferences,
+          ...output.architecture.requirementReferences,
+          ...output.integrations.flatMap((item) => item.requirementReferences),
+          ...output.modules.flatMap((item) => item.requirementReferences),
+          ...output.technicalDependencies.flatMap((item) => item.requirementReferences),
+        ].map((reference) => [reference, references.get(reference)!]),
+      ).values(),
+    ],
+  };
+}
+
+function toTechnicalPlanView(plan: {
+  id: string;
+  projectId: string;
+  inputHash: string;
+  model: string;
+  status: string;
+  recommendations: unknown;
+  createdAt: Date;
+  updatedAt: Date;
+  requirementReferences: Array<{ requirementId: string; version: number }>;
+}) {
+  return { ...plan, recommendations: plan.recommendations, requirementReferences: plan.requirementReferences };
+}
+
+function readObjective(content: unknown): string | null {
+  if (!content || typeof content !== "object" || Array.isArray(content)) return null;
+  const objective = (content as { objective?: unknown }).objective;
+  return typeof objective === "string" && objective.trim() ? objective.trim() : null;
+}
+
+function readStringArray(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+}

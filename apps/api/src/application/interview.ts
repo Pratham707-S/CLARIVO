@@ -4,8 +4,9 @@ import { InterviewInterpretationSchema, type InterviewInterpretation } from "@cl
 import { AppError } from "../http/errors.js";
 import { detectConflicts, recomputeBlockers, reviseRequirement } from "./egrr.js";
 import { projectMembership } from "./projects.js";
-import type { AIProvider } from "../integrations/ai/provider.js";
+import type { AIProvider, AIProviderInvocationTelemetry } from "../integrations/ai/provider.js";
 import { AIProviderError } from "../integrations/ai/provider.js";
+import { enqueueReportRefresh } from "./report.js";
 
 type InterviewDependencies = { prisma: PrismaClient; provider: AIProvider; model: string };
 
@@ -99,11 +100,19 @@ export async function submitInterviewResponse(
     const question = questionRecord?.question ?? "Please tell us more about this project requirement.";
     const requirements = await dependencies.prisma.requirement.findMany({
       where: { projectId: context.projectId },
+      orderBy: { createdAt: "asc" },
+      take: 50,
       select: { id: true, description: true, classification: true, unresolvedDecisions: true },
     });
-    const provider = dependencies.provider.interpretInterview;
-    const interpretation = provider
-      ? await provider({
+    const recentSourceMessages = await dependencies.prisma.sourceMessage.findMany({
+      where: { projectId: context.projectId },
+      orderBy: { createdAt: "desc" },
+      take: 12,
+      select: { id: true, channel: true, content: true },
+    });
+    const providerStartedAt = Date.now();
+    const interpretation = dependencies.provider.interpretInterview
+      ? await dependencies.provider.interpretInterview({
           projectId: context.projectId,
           sessionId: input.sessionId,
           question,
@@ -111,12 +120,23 @@ export async function submitInterviewResponse(
           responseSourceMessageId: response.sourceMessageId,
           requirements,
           previousTurns: context.turns.map((turn) => ({ role: turn.role, content: turn.content })),
+          recentSourceMessages: recentSourceMessages.reverse().map((message) => ({
+            ...message,
+            content: message.content.slice(0, 1200),
+          })),
         })
       : fallbackInterpretation();
+    const providerMs = Date.now() - providerStartedAt;
     const parsed = InterviewInterpretationSchema.safeParse(interpretation);
     if (!parsed.success) throw new AIProviderError("INVALID_AI_OUTPUT", "The AI interview response was invalid.");
-    await applyInterpretation(dependencies.prisma, input, response.id, response.sourceMessageId, parsed.data);
-    return finalizeResponse(dependencies.prisma, { ...input, scope, requestHash }, parsed.data, response.id);
+    const conversational = withAssistantMessage(parsed.data);
+    await applyInterpretation(dependencies.prisma, input, response.id, response.sourceMessageId, conversational);
+    const providerTelemetry = dependencies.provider.getLastInvocationTelemetry?.();
+    return finalizeResponse(dependencies.prisma, { ...input, scope, requestHash }, conversational, response.id, {
+      providerMs,
+      contextMessages: recentSourceMessages.length,
+      ...(providerTelemetry ? { providerTelemetry } : {}),
+    });
   } catch (error) {
     await markResponseFailed(dependencies.prisma, response.id, scope, input.idempotencyKey, error);
     if (error instanceof AppError) throw error;
@@ -161,6 +181,33 @@ export async function requestHumanReview(
     pausedReason: input.reason,
     action: "INTERVIEW_HUMAN_REVIEW_REQUESTED",
   });
+}
+
+export async function completeInterview(
+  prisma: PrismaClient,
+  input: { sessionId: string; userId: string; expectedStateVersion: number },
+) {
+  const projectId = await prisma.$transaction(async (transaction) => {
+    const session = await transaction.interviewSession.findUnique({ where: { id: input.sessionId } });
+    if (!session) throw new AppError("INTERVIEW_NOT_FOUND", "The requested interview could not be found.", 404);
+    ensureStateVersion(session.stateVersion, input.expectedStateVersion);
+    if (session.status !== "ACTIVE") throw new AppError("INTERVIEW_NOT_ACTIVE", "This interview is not active.", 409);
+    await transaction.interviewSession.update({
+      where: { id: input.sessionId },
+      data: { status: "COMPLETED", stateVersion: { increment: 1 } },
+    });
+    await transaction.auditEvent.create({
+      data: {
+        projectId: session.projectId,
+        actorId: input.userId,
+        action: "INTERVIEW_COMPLETED",
+        metadata: { sessionId: input.sessionId },
+      },
+    });
+    return session.projectId;
+  });
+  const report = await enqueueReportRefresh(prisma, projectId, input.expectedStateVersion + 1);
+  return { session: await getInterviewView(prisma, input.sessionId), report };
 }
 
 export async function skipInterviewQuestion(
@@ -324,17 +371,22 @@ async function finalizeResponse(
   input: { sessionId: string; userId: string; idempotencyKey: string; scope: string; requestHash: string },
   interpretation: InterviewInterpretation,
   responseId: string,
+  telemetry: { providerMs: number; contextMessages: number; providerTelemetry?: AIProviderInvocationTelemetry },
 ) {
   const result = await prisma.$transaction(async (transaction) => {
     const response = await transaction.interviewResponse.findUniqueOrThrow({ where: { id: responseId } });
     const session = await transaction.interviewSession.findUniqueOrThrow({ where: { id: input.sessionId } });
-    if (response.questionId)
+    if (response.questionId && interpretation.answersCurrentQuestion)
       await transaction.interviewQuestion.update({
         where: { id: response.questionId },
         data: { status: "ANSWERED", answeredAt: new Date() },
       });
-    const status: "ACTIVE" | "NEEDS_HUMAN_REVIEW" =
-      interpretation.requiresHumanReview || interpretation.intent === "CONTRADICTORY" ? "NEEDS_HUMAN_REVIEW" : "ACTIVE";
+    const status: "ACTIVE" | "PAUSED" | "NEEDS_HUMAN_REVIEW" =
+      interpretation.conversationAction === "PAUSE"
+        ? "PAUSED"
+        : interpretation.requiresHumanReview || interpretation.intent === "CONTRADICTORY"
+          ? "NEEDS_HUMAN_REVIEW"
+          : "ACTIVE";
     await transaction.interviewResponse.update({
       where: { id: responseId },
       data: {
@@ -347,7 +399,12 @@ async function finalizeResponse(
       where: { id: input.sessionId },
       data: {
         status,
-        pausedReason: status === "NEEDS_HUMAN_REVIEW" ? "Human review is required for this response." : null,
+        pausedReason:
+          status === "PAUSED"
+            ? "The client requested a pause."
+            : status === "NEEDS_HUMAN_REVIEW"
+              ? "Human review is required for this response."
+              : null,
         summary: { lastInterpretation: interpretation } as Prisma.InputJsonValue,
       },
     });
@@ -363,11 +420,27 @@ async function finalizeResponse(
         metadata: { sessionId: input.sessionId, responseId, intent: interpretation.intent },
       },
     });
+    await transaction.auditEvent.create({
+      data: {
+        projectId: session.projectId,
+        actorId: input.userId,
+        action: "INTERVIEW_PROVIDER_TIMING_RECORDED",
+        metadata: {
+          sessionId: input.sessionId,
+          providerMs: telemetry.providerMs,
+          contextMessages: telemetry.contextMessages,
+          attempts: telemetry.providerTelemetry?.attempts,
+          providerOutcome: telemetry.providerTelemetry?.outcome,
+          usage: telemetry.providerTelemetry?.usage,
+        },
+      },
+    });
     return { projectId: session.projectId };
   });
   if (
     interpretation.nextQuestion &&
     result.projectId &&
+    interpretation.conversationAction === "ASK_QUESTION" &&
     interpretation.intent !== "CONTRADICTORY" &&
     !interpretation.requiresHumanReview
   )
@@ -378,15 +451,38 @@ async function finalizeResponse(
       interpretation.nextQuestion.priority,
       interpretation.nextQuestion.requirementIds[0],
     );
-  else if (interpretation.intent !== "CONTRADICTORY" && !interpretation.requiresHumanReview)
+  else if (
+    interpretation.conversationAction === "ASK_QUESTION" &&
+    interpretation.intent !== "CONTRADICTORY" &&
+    !interpretation.requiresHumanReview
+  )
     await ensureNextQuestion(prisma, input.sessionId);
   const session = await getInterviewView(prisma, input.sessionId);
+  const report = await enqueueReportRefresh(prisma, result.projectId, session.stateVersion);
   const requirements = await prisma.requirement.findMany({
     where: { projectId: result.projectId },
     orderBy: { createdAt: "asc" },
     include: { evidence: true },
   });
-  return { session, response: { id: responseId, status: "PROCESSED", interpretation }, requirements };
+  return { session, response: { id: responseId, status: "PROCESSED", interpretation }, requirements, report };
+}
+
+export function withAssistantMessage(interpretation: InterviewInterpretation): InterviewInterpretation {
+  if (interpretation.assistantMessage) return interpretation;
+  const question = interpretation.nextQuestion?.question;
+  const prefix =
+    interpretation.intent === "CONTRADICTORY"
+      ? "Thanks for clarifying. I noticed this may conflict with an earlier project detail, so I’ll keep it for review."
+      : interpretation.intent === "UNRELATED"
+        ? "I can help with the project scope. Let’s bring this back to the build so I can guide you properly."
+        : interpretation.intent === "UNCLEAR"
+          ? "Thanks for explaining that. I want to make sure I capture it correctly."
+          : "Thanks, that helps me understand the project better.";
+  return {
+    ...interpretation,
+    assistantMessage:
+      question && interpretation.conversationAction === "ASK_QUESTION" ? `${prefix} ${question}` : prefix,
+  };
 }
 
 export async function ensureNextQuestion(prisma: PrismaClient, sessionId: string) {
@@ -407,12 +503,18 @@ export async function ensureNextQuestion(prisma: PrismaClient, sessionId: string
 }
 
 async function chooseQuestion(prisma: PrismaClient, projectId: string, sessionId: string) {
-  const [clarifications, requirements, questions] = await Promise.all([
+  const [clarifications, requirements, questions, sourceMessages] = await Promise.all([
     prisma.clarification.findMany({ where: { projectId, status: "OPEN" }, orderBy: { createdAt: "asc" } }),
     prisma.requirement.findMany({ where: { projectId }, orderBy: { createdAt: "asc" } }),
     prisma.interviewQuestion.findMany({
       where: { sessionId },
       select: { clarificationId: true, requirementId: true, question: true },
+    }),
+    prisma.sourceMessage.findMany({
+      where: { projectId },
+      orderBy: { createdAt: "asc" },
+      take: 30,
+      select: { content: true },
     }),
   ]);
   const usedClarifications = new Set(questions.map((question) => question.clarificationId).filter(Boolean));
@@ -429,13 +531,67 @@ async function chooseQuestion(prisma: PrismaClient, projectId: string, sessionId
         item.validationStatus !== "VALID" ||
         (Array.isArray(item.unresolvedDecisions) && item.unresolvedDecisions.length > 0)),
   );
-  if (!unresolved) return undefined;
-  const decision = Array.isArray(unresolved.unresolvedDecisions) ? unresolved.unresolvedDecisions[0] : undefined;
-  return {
-    question: typeof decision === "string" ? decision : `Please clarify the requirement: ${unresolved.description}`,
-    priority: "HIGH" as const,
-    requirementId: unresolved.id,
-  };
+  if (unresolved) {
+    const decision = Array.isArray(unresolved.unresolvedDecisions) ? unresolved.unresolvedDecisions[0] : undefined;
+    return {
+      question: typeof decision === "string" ? decision : `Please clarify the requirement: ${unresolved.description}`,
+      priority: "HIGH" as const,
+      requirementId: unresolved.id,
+    };
+  }
+
+  const source = sourceMessages
+    .map((message) => message.content)
+    .join(" ")
+    .toLowerCase();
+  const askedTopics = new Set(questions.map((question) => questionTopic(question.question)).filter(Boolean));
+  const candidates: Array<{ topic: QuestionTopic; relevant: boolean; question: string }> = [
+    {
+      topic: "timeline",
+      relevant:
+        /jaldi|soon|urgent|asap|launch|deadline|ready|deliver/.test(source) &&
+        !/\b\d+\s*(day|days|week|weeks|month|months)\b|\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b/.test(source),
+      question: "When do you need the first usable version ready? An exact date or a rough number of days is enough.",
+    },
+    {
+      topic: "payment",
+      relevant:
+        /e-?commerce|shop|store|product|order|sell/.test(source) &&
+        !/payment|upi|card|cash on delivery|cod|razorpay|stripe/.test(source),
+      question: "How should customers pay: online payment, cash on delivery, or both?",
+    },
+    {
+      topic: "admin",
+      relevant:
+        /e-?commerce|shop|store|product|order|sell/.test(source) &&
+        !/admin|dashboard|manage products|inventory|catalog/.test(source),
+      question: "Who will add products and manage orders after the store goes live?",
+    },
+    {
+      topic: "audience",
+      relevant: !/customer|user|buyer|visitor|client|seller/.test(source),
+      question: "Who is the main audience for this project?",
+    },
+  ];
+  const next = candidates.find((candidate) => candidate.relevant && !askedTopics.has(candidate.topic));
+  return next ? { question: next.question, priority: "MEDIUM" as const } : undefined;
+}
+
+type QuestionTopic = "timeline" | "payment" | "admin" | "audience" | "scope";
+
+export function questionTopic(question: string): QuestionTopic | undefined {
+  const normalized = question.toLowerCase();
+  if (/when|deadline|date|ready|launch|how many days|how soon|timeline/.test(normalized)) return "timeline";
+  if (/pay|payment|upi|card|cash on delivery|cod|razorpay|stripe/.test(normalized)) return "payment";
+  if (/admin|dashboard|manage|product|inventory|catalog|orders/.test(normalized)) return "admin";
+  if (/audience|customer|user|buyer|visitor|seller|who will use/.test(normalized)) return "audience";
+  if (/scope|include|exclude|first version|must have|out of scope/.test(normalized)) return "scope";
+  return undefined;
+}
+
+export function isSemanticallyDuplicateQuestion(first: string, second: string): boolean {
+  const firstTopic = questionTopic(first);
+  return firstTopic !== undefined && firstTopic === questionTopic(second);
 }
 
 async function createQuestionIfRelevant(
@@ -452,6 +608,15 @@ async function createQuestionIfRelevant(
     where: { sessionId, question, status: { not: "SKIPPED" } },
   });
   if (duplicate) return duplicate;
+  const existingTopic = questionTopic(question);
+  if (existingTopic) {
+    const topicDuplicate = await prisma.interviewQuestion.findMany({
+      where: { sessionId, status: { not: "SKIPPED" } },
+      select: { id: true, question: true },
+    });
+    const semanticDuplicate = topicDuplicate.find((item) => isSemanticallyDuplicateQuestion(item.question, question));
+    if (semanticDuplicate) return prisma.interviewQuestion.findUniqueOrThrow({ where: { id: semanticDuplicate.id } });
+  }
   return prisma.$transaction(async (transaction) => {
     const maxQuestion = await transaction.interviewQuestion.aggregate({
       where: { sessionId },
@@ -539,8 +704,11 @@ function fallbackInterpretation(): InterviewInterpretation {
   return {
     intent: "UNCLEAR",
     summary: "The response needs clarification.",
+    assistantMessage: "Thanks for sharing that. Could you tell me a little more about the project requirement?",
     requirementProposals: [],
     nextQuestion: null,
+    conversationAction: "ASK_QUESTION",
+    answersCurrentQuestion: true,
     requiresHumanReview: false,
   };
 }

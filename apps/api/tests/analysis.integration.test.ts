@@ -3,10 +3,12 @@ import request, { type Agent } from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
 import { createPrismaClient } from "../src/infrastructure/prisma.js";
+import { assertSafeDestructiveTestDatabase } from "./test-database-safety.js";
 import { AIProviderError, type AIAnalysisInput, type AIProvider } from "../src/integrations/ai/provider.js";
 import type { AnalysisOutput } from "@clarivo/contracts";
 
 const prisma = createPrismaClient();
+assertSafeDestructiveTestDatabase();
 const validOutput = (messageId: string, otherMessageId: string, content: string): AnalysisOutput => ({
   projectObjective: "Create a customer website.",
   requirements: [

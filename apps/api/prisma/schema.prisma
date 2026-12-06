@@ -157,6 +157,14 @@ enum TelegramDeliveryStatus {
   FAILED
 }
 
+enum ReportJobStatus {
+  PENDING
+  RUNNING
+  SUCCEEDED
+  RETRYABLE_FAILED
+  FAILED
+}
+
 model User {
   id          String          @id @default(cuid())
   email       String          @unique
@@ -167,6 +175,9 @@ model User {
   interviewClients InterviewSession[] @relation("InterviewClient")
   telegramLinkTokens TelegramLinkToken[]
   telegramConnections TelegramConnection[]
+  ownedIntakeLinks IntakeLink[] @relation("IntakeLinkOwner")
+  analystConversations AnalystConversation[]
+  sentProjectInvitations ProjectInvitation[] @relation("InvitationSender")
 }
 
 model Session {
@@ -200,6 +211,28 @@ model Project {
   agreements ProjectAgreement[]
   telegramLinkTokens TelegramLinkToken[]
   telegramConnections TelegramConnection[]
+  intakeLinks IntakeLink[]
+  intakeSessions IntakeSession[]
+  reportJobs ReportJob[]
+  technicalPlans TechnicalPlan[]
+  analystConversations AnalystConversation[]
+  invitations ProjectInvitation[]
+}
+
+model ProjectInvitation {
+  id          String      @id @default(cuid())
+  projectId   String
+  email       String
+  role        ProjectRole @default(CLIENT)
+  tokenHash   String      @unique
+  expiresAt   DateTime
+  acceptedAt  DateTime?
+  revokedAt   DateTime?
+  invitedById String
+  createdAt   DateTime    @default(now())
+  project     Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  invitedBy   User        @relation("InvitationSender", fields: [invitedById], references: [id], onDelete: Cascade)
+  @@index([projectId, email, expiresAt])
 }
 
 model ProjectMember {
@@ -292,6 +325,7 @@ model Requirement {
   incomingDependencies  RequirementDependency[]  @relation("DependencyTo")
   clarifications        Clarification[]
   interviewQuestions    InterviewQuestion[]
+  technicalPlanReferences TechnicalPlanRequirement[]
   @@index([projectId, createdAt])
   @@index([analysisRunId])
 }
@@ -341,6 +375,24 @@ model BriefDraft {
   updatedAt      DateTime    @updatedAt
   project        Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
   analysisRun    AnalysisRun? @relation(fields: [analysisRunId], references: [id], onDelete: SetNull)
+}
+
+model ReportJob {
+  id                 String         @id @default(cuid())
+  projectId          String
+  sourceVersion      Int
+  status             ReportJobStatus @default(PENDING)
+  attempts           Int            @default(0)
+  maxAttempts        Int            @default(3)
+  nextAttemptAt      DateTime       @default(now())
+  lockedAt           DateTime?
+  errorCode          String?
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+  completedAt        DateTime?
+  project            Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  @@unique([projectId, sourceVersion])
+  @@index([status, nextAttemptAt])
 }
 
 model RequirementVersion {
@@ -422,6 +474,56 @@ model ReadinessEvaluation {
   @@index([projectId, createdAt])
 }
 
+model TechnicalPlan {
+  id                    String                    @id @default(cuid())
+  projectId             String
+  inputHash             String
+  model                 String
+  status                String                    @default("PENDING")
+  recommendations       Json
+  createdAt             DateTime                  @default(now())
+  updatedAt             DateTime                  @updatedAt
+  project               Project                   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  requirementReferences TechnicalPlanRequirement[]
+  @@unique([projectId, inputHash])
+  @@index([projectId, createdAt])
+}
+
+model TechnicalPlanRequirement {
+  technicalPlanId String
+  requirementId   String
+  version         Int
+  technicalPlan   TechnicalPlan @relation(fields: [technicalPlanId], references: [id], onDelete: Cascade)
+  requirement     Requirement   @relation(fields: [requirementId], references: [id], onDelete: Cascade)
+  @@id([technicalPlanId, requirementId, version])
+  @@index([requirementId, version])
+}
+
+model AnalystConversation {
+  id        String          @id @default(cuid())
+  projectId String
+  userId    String
+  createdAt DateTime        @default(now())
+  updatedAt DateTime        @updatedAt
+  project   Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user      User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages  AnalystMessage[]
+  @@index([projectId, updatedAt])
+  @@index([userId, updatedAt])
+}
+
+model AnalystMessage {
+  id             String              @id @default(cuid())
+  conversationId String
+  role           String
+  content        String
+  citations      Json?
+  actions        Json?
+  createdAt      DateTime            @default(now())
+  conversation   AnalystConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  @@index([conversationId, createdAt])
+}
+
 model BriefSnapshot {
   id            String   @id @default(cuid())
   projectId     String
@@ -481,8 +583,42 @@ model InterviewSession {
   turns           InterviewTurn[]
   questions       InterviewQuestion[]
   responses       InterviewResponse[]
+  intakeSession   IntakeSession?
   @@index([projectId, status])
   @@index([clientUserId, status])
+}
+
+model IntakeLink {
+  id          String   @id @default(cuid())
+  ownerUserId String
+  projectId   String?
+  tokenHash   String   @unique
+  expiresAt   DateTime?
+  revokedAt   DateTime?
+  createdAt   DateTime @default(now())
+  owner       User     @relation("IntakeLinkOwner", fields: [ownerUserId], references: [id], onDelete: Cascade)
+  project     Project? @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  sessions    IntakeSession[]
+  @@index([ownerUserId, revokedAt])
+  @@index([projectId, revokedAt])
+}
+
+model IntakeSession {
+  id                 String          @id @default(cuid())
+  intakeLinkId       String
+  projectId          String
+  interviewSessionId String          @unique
+  sessionTokenHash   String          @unique
+  idempotencyKey     String
+  requestHash        String
+  revokedAt          DateTime?
+  createdAt          DateTime        @default(now())
+  intakeLink         IntakeLink      @relation(fields: [intakeLinkId], references: [id], onDelete: Cascade)
+  project            Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  interviewSession   InterviewSession @relation(fields: [interviewSessionId], references: [id], onDelete: Cascade)
+  @@index([projectId, createdAt])
+  @@index([intakeLinkId, createdAt])
+  @@unique([intakeLinkId, idempotencyKey])
 }
 
 model InterviewTurn {

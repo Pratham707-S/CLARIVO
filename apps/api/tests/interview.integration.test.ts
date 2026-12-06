@@ -49,6 +49,7 @@ class InterviewProvider implements AIProvider {
     return {
       intent: "ANSWER",
       summary: "The client identified the required contact form fields.",
+      assistantMessage: "Samajh gaya — name aur email capture karna hai. Payment ya notification bhi chahiye?",
       requirementProposals: [
         {
           requirementId: input.requirements[0]!.id,
@@ -129,6 +130,7 @@ describe("adaptive client interview", () => {
       .send({ content: answer, expectedStateVersion: stateVersion });
     expect(submitted.status).toBe(201);
     expect(submitted.body.response.status).toBe("PROCESSED");
+    expect(submitted.body.response.interpretation.assistantMessage).toContain("Samajh gaya");
 
     const requirements = await owner.agent.get(`/api/v1/projects/${projectId}/requirements`);
     expect(requirements.body.requirements[0].classification).toBe("CONFIRMED");
@@ -159,6 +161,7 @@ describe("adaptive client interview", () => {
       ),
     ).toBe(true);
     expect(summary.body.questions[0].status).toBe("ANSWERED");
+    expect(summary.body.questions.some((question: { status: string }) => question.status === "OPEN")).toBe(true);
   });
 
   it("isolates interview history by project membership", async () => {

@@ -1,0 +1,525 @@
+import type {
+  CredentialsSchema,
+  DemoDeveloperSessionResponseSchema,
+  GuestAnalysisRequestSchema,
+  GuestAnalysisResponseSchema,
+  HealthResponseSchema,
+  ReadinessResponseSchema,
+} from "@clarivo/contracts";
+import { apiRequest } from "./client";
+
+export type CredentialsInput = (typeof CredentialsSchema)["_output"];
+export type DemoDeveloperSessionResult = (typeof DemoDeveloperSessionResponseSchema)["_output"];
+export type GuestAnalysisInput = (typeof GuestAnalysisRequestSchema)["_output"];
+export type GuestAnalysisResult = (typeof GuestAnalysisResponseSchema)["_output"];
+export type HealthStatus = (typeof HealthResponseSchema)["_output"];
+export type ReadinessStatus = (typeof ReadinessResponseSchema)["_output"];
+
+export interface AuthUser {
+  id: string;
+  email: string;
+}
+
+export interface AuthResponse {
+  user: AuthUser;
+}
+
+export interface ProjectSummary {
+  id: string;
+  name: string;
+  createdAt: string;
+  role?: string;
+}
+
+export interface ProjectListResponse {
+  projects: ProjectSummary[];
+}
+
+export interface ProjectInvitation {
+  email: string;
+  projectName: string;
+  expiresAt: string;
+}
+
+export interface ProjectSourceMessage {
+  id: string;
+  projectId: string;
+  content: string;
+  channel: string;
+  createdAt: string;
+}
+
+export interface ProjectDetail extends ProjectSummary {
+  members?: Array<{ user: AuthUser; role: string }>;
+  messages?: ProjectSourceMessage[];
+}
+
+export interface ProjectRequirementEvidence {
+  id: string;
+  sourceMessageId: string;
+  quotedText: string;
+  quotation?: string;
+  version: number;
+  startOffset?: number;
+  endOffset?: number;
+  validationStatus?: string;
+  validationReason?: string | null;
+}
+
+export interface ProjectRequirementItem {
+  id: string;
+  projectId: string;
+  description: string;
+  category: string;
+  classification: "CONFIRMED" | "UNCLEAR" | "MISSING" | "SUGGESTED";
+  approvalStatus: string;
+  validationStatus?: string;
+  clarificationStatus?: string;
+  version: number;
+  createdAt?: string;
+  evidence: ProjectRequirementEvidence[];
+  dependencyCandidates?: string[];
+  contradictionCandidates?: string[];
+}
+
+export interface ProjectClarificationItem {
+  id: string;
+  projectId: string;
+  requirementId: string | null;
+  question: string;
+  priority: "HIGH" | "MEDIUM" | "LOW";
+  status: string;
+  createdAt: string;
+}
+
+export interface ProjectConflictItem {
+  id: string;
+  projectId: string;
+  requirementId: string | null;
+  firstMessageId: string;
+  secondMessageId: string;
+  description: string;
+  status: string;
+  createdAt: string;
+  resolvedAt: string | null;
+}
+
+export interface ProjectDependencyItem {
+  id: string;
+  projectId: string;
+  fromRequirementId: string;
+  toRequirementId: string | null;
+  description: string;
+  status: "PROPOSED" | "VALIDATED" | "REJECTED";
+  source: "AI" | "HUMAN";
+}
+
+export interface ProjectReadinessCheck {
+  code: string;
+  label: string;
+  passed: boolean;
+  blocking: boolean;
+  details: string;
+  requirementIds: string[];
+  evidenceIds: string[];
+  recommendedAction: string | null;
+}
+
+export interface ProjectReadiness {
+  id: string;
+  projectId: string;
+  status: "BLOCKED" | "NEEDS_REVIEW" | "READY";
+  checks: ProjectReadinessCheck[];
+  blockingRequirementIds: string[];
+  recommendedActions: string[];
+}
+
+export interface TechnicalPlanReference {
+  requirementId: string;
+  version: number;
+}
+
+export interface TechnicalRecommendation {
+  recommendation: string;
+  reasoning: string;
+  alternatives: string[];
+  unresolvedDecisions: string[];
+  requirementReferences: TechnicalPlanReference[];
+}
+
+export interface TechnicalPlanView {
+  id: string;
+  projectId: string;
+  inputHash: string;
+  model: string;
+  status: "PENDING" | "PROPOSED" | "APPROVED" | "REJECTED";
+  recommendations: {
+    frontend: TechnicalRecommendation;
+    backend: TechnicalRecommendation;
+    database: TechnicalRecommendation;
+    integrations: Array<TechnicalRecommendation & { name: string }>;
+    architecture: TechnicalRecommendation;
+    modules: Array<TechnicalRecommendation & { name: string; description: string }>;
+    technicalDependencies: Array<{
+      fromModule: string;
+      toModule: string;
+      description: string;
+      status: "PROPOSED" | "VALIDATED";
+      reasoning: string;
+      requirementReferences: TechnicalPlanReference[];
+    }>;
+    unresolvedTechnicalDecisions: string[];
+    requirementReferences: TechnicalPlanReference[];
+  };
+  requirementReferences: TechnicalPlanReference[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AnalystConversationMessage {
+  id: string;
+  role: "USER" | "ASSISTANT";
+  content: string;
+  citations: Array<{ requirementId: string | null; sourceMessageId: string | null; quotation: string | null }> | null;
+  actions: Array<{ type: string; label: string; targetId: string | null }> | null;
+  createdAt: string;
+}
+export interface AnalystResponseView {
+  answer: string;
+  citations: Array<{ requirementId: string | null; sourceMessageId: string | null; quotation: string | null }>;
+  actions: Array<{ type: string; label: string; targetId: string | null }>;
+  needsHumanReview: boolean;
+}
+
+export interface InterviewQuestionView {
+  id: string;
+  sequence: number;
+  question: string;
+  status: string;
+  answer: string | null;
+  createdAt: string;
+}
+
+export interface InterviewTurnView {
+  id: string;
+  role: "AI" | "CLIENT" | string;
+  content: string;
+  sequence: number;
+  createdAt: string;
+}
+
+export interface InterviewSessionView {
+  id: string;
+  projectId: string;
+  clientUserId: string | null;
+  status: string;
+  stateVersion: number;
+  currentQuestion: InterviewQuestionView | null;
+  remainingCriticalBlockers: number;
+  turns?: InterviewTurnView[];
+  questions?: InterviewQuestionView[];
+  summary?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export const clarivoApi = {
+  health: {
+    live: (signal?: AbortSignal) => apiRequest<HealthStatus>("/health/live", signal ? { signal } : {}),
+    ready: (signal?: AbortSignal) => apiRequest<ReadinessStatus>("/health/ready", signal ? { signal } : {}),
+  },
+  demo: {
+    createDeveloperSession: () =>
+      apiRequest<DemoDeveloperSessionResult>("/api/v1/demo/developer-session", {
+        method: "POST",
+        includeCsrf: false,
+      }),
+  },
+  guest: {
+    analyze: (input: GuestAnalysisInput, signal?: AbortSignal) =>
+      apiRequest<GuestAnalysisResult>("/api/v1/guest/analysis", {
+        method: "POST",
+        body: input,
+        includeCsrf: false,
+        ...(signal ? { signal } : {}),
+      }),
+  },
+  auth: {
+    register: (input: CredentialsInput) =>
+      apiRequest<AuthResponse>("/api/v1/auth/register", {
+        method: "POST",
+        body: input,
+        includeCsrf: false,
+      }),
+    login: (input: CredentialsInput) =>
+      apiRequest<AuthResponse>("/api/v1/auth/login", {
+        method: "POST",
+        body: input,
+        includeCsrf: false,
+      }),
+    logout: () =>
+      apiRequest<void>("/api/v1/auth/logout", {
+        method: "POST",
+      }),
+    me: (signal?: AbortSignal) => apiRequest<AuthResponse>("/api/v1/auth/me", signal ? { signal } : {}),
+  },
+  invitations: {
+    get: (token: string, signal?: AbortSignal) =>
+      apiRequest<{ invitation: ProjectInvitation }>(
+        `/api/v1/invitations/${encodeURIComponent(token)}`,
+        signal ? { signal } : {},
+      ),
+    accept: (token: string, password: string) =>
+      apiRequest<{
+        user: AuthUser;
+        project: { id: string; name: string };
+      }>(`/api/v1/invitations/${encodeURIComponent(token)}/accept`, {
+        method: "POST",
+        body: { password },
+        includeCsrf: false,
+      }),
+    create: (projectId: string, email: string, expiresInHours = 72) =>
+      apiRequest<{
+        member: { user: AuthUser; role: string } | null;
+        invitation: (ProjectInvitation & { token: string; url: string }) | null;
+      }>(`/api/v1/projects/${encodeURIComponent(projectId)}/invitations`, {
+        method: "POST",
+        body: { email, expiresInHours },
+      }),
+  },
+  projects: {
+    list: (signal?: AbortSignal) => apiRequest<ProjectListResponse>("/api/v1/projects", signal ? { signal } : {}),
+    create: (name: string, idempotencyKey: string) =>
+      apiRequest<{ project: ProjectSummary }>("/api/v1/projects", {
+        method: "POST",
+        body: { name },
+        idempotencyKey,
+      }),
+    get: (projectId: string, signal?: AbortSignal) =>
+      apiRequest<{ project: ProjectDetail }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}`,
+        signal ? { signal } : {},
+      ),
+    addMessage: (projectId: string, content: string, idempotencyKey: string) =>
+      apiRequest<{ message: { id: string; content: string; createdAt: string } }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/messages`,
+        {
+          method: "POST",
+          body: { content },
+          idempotencyKey,
+        },
+      ),
+    runAnalysis: (projectId: string, idempotencyKey: string) =>
+      apiRequest<unknown>(`/api/v1/projects/${encodeURIComponent(projectId)}/analysis`, {
+        method: "POST",
+        idempotencyKey,
+      }),
+    createIntakeLink: (projectId: string, expiresInHours = 72) =>
+      apiRequest<{ token: string; expiresAt: string }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/intake-links`,
+        {
+          method: "POST",
+          body: { expiresInHours },
+        },
+      ),
+    requirements: (projectId: string, signal?: AbortSignal) =>
+      apiRequest<{ requirements: ProjectRequirementItem[] }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/requirements`,
+        signal ? { signal } : {},
+      ),
+    clarifications: (projectId: string, signal?: AbortSignal) =>
+      apiRequest<{ clarifications: ProjectClarificationItem[] }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/clarifications`,
+        signal ? { signal } : {},
+      ),
+    conflicts: (projectId: string, signal?: AbortSignal) =>
+      apiRequest<{ conflicts: ProjectConflictItem[] }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/conflicts`,
+        signal ? { signal } : {},
+      ),
+    dependencies: (projectId: string, signal?: AbortSignal) =>
+      apiRequest<{ dependencies: ProjectDependencyItem[] }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/dependencies`,
+        signal ? { signal } : {},
+      ),
+    readiness: (projectId: string, signal?: AbortSignal) =>
+      apiRequest<{ readiness: ProjectReadiness }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/readiness`,
+        signal ? { signal } : {},
+      ),
+    technicalPlan: (projectId: string, signal?: AbortSignal) =>
+      apiRequest<{ plan: TechnicalPlanView | null }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/technical-plan`,
+        signal ? { signal } : {},
+      ),
+    generateTechnicalPlan: (projectId: string) =>
+      apiRequest<{ plan: TechnicalPlanView }>(`/api/v1/projects/${encodeURIComponent(projectId)}/technical-plan`, {
+        method: "POST",
+      }),
+    reviewTechnicalPlan: (projectId: string, planId: string, decision: "APPROVE" | "REJECT", idempotencyKey: string) =>
+      apiRequest<{ plan: TechnicalPlanView }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/technical-plan/${encodeURIComponent(planId)}/review`,
+        { method: "POST", body: { decision }, idempotencyKey },
+      ),
+    analystConversation: (projectId: string, conversationId?: string, signal?: AbortSignal) =>
+      apiRequest<{ conversation: { id: string; messages: AnalystConversationMessage[] } | null }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/analyst${conversationId ? `?conversationId=${encodeURIComponent(conversationId)}` : ""}`,
+        signal ? { signal } : {},
+      ),
+    askAnalyst: (projectId: string, message: string, idempotencyKey: string, conversationId?: string) =>
+      apiRequest<{ conversationId: string; response: AnalystResponseView }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/analyst/messages`,
+        { method: "POST", body: { message, ...(conversationId ? { conversationId } : {}) }, idempotencyKey },
+      ),
+    detectConflicts: (projectId: string) =>
+      apiRequest<{ conflicts: ProjectConflictItem[] }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/conflicts/detect`,
+        { method: "POST" },
+      ),
+    approveRequirement: (
+      projectId: string,
+      requirementId: string,
+      expectedVersion: number,
+      idempotencyKey: string,
+      reason?: string,
+    ) =>
+      apiRequest<unknown>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/requirements/${encodeURIComponent(requirementId)}/approve`,
+        {
+          method: "POST",
+          body: { expectedVersion, ...(reason ? { reason } : {}) },
+          idempotencyKey,
+        },
+      ),
+    rejectRequirement: (
+      projectId: string,
+      requirementId: string,
+      expectedVersion: number,
+      idempotencyKey: string,
+      reason?: string,
+    ) =>
+      apiRequest<unknown>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/requirements/${encodeURIComponent(requirementId)}/reject`,
+        {
+          method: "POST",
+          body: { expectedVersion, ...(reason ? { reason } : {}) },
+          idempotencyKey,
+        },
+      ),
+    requirementHistory: (projectId: string, requirementId: string, signal?: AbortSignal) =>
+      apiRequest<{
+        requirementId: string;
+        currentVersion: number;
+        versions: Array<{
+          id: string;
+          version: number;
+          description: string;
+          createdAt: string;
+        }>;
+      }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/requirements/${encodeURIComponent(requirementId)}/history`,
+        signal ? { signal } : {},
+      ),
+    requirementEvidence: (projectId: string, requirementId: string, signal?: AbortSignal) =>
+      apiRequest<{
+        requirementId: string;
+        evidence: Array<{
+          id: string;
+          sourceMessageId: string;
+          quotation: string;
+          startOffset: number;
+          endOffset: number;
+          validationStatus: string;
+          semanticSupport: boolean;
+          validationReason: string | null;
+        }>;
+      }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/requirements/${encodeURIComponent(requirementId)}/evidence`,
+        signal ? { signal } : {},
+      ),
+    reviseRequirement: (
+      projectId: string,
+      requirementId: string,
+      body: {
+        description: string;
+        classification: ProjectRequirementItem["classification"];
+        evidence: Array<{ sourceMessageId: string; quotation: string; startOffset: number; endOffset: number }>;
+        unresolvedDecisions: string[];
+        changeReason: string;
+        expectedVersion: number;
+      },
+      idempotencyKey: string,
+    ) =>
+      apiRequest<unknown>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/requirements/${encodeURIComponent(requirementId)}/revisions`,
+        { method: "POST", body, idempotencyKey },
+      ),
+    telegramConnections: (projectId: string, signal?: AbortSignal) =>
+      apiRequest<{
+        connections: Array<{
+          id: string;
+          projectId: string;
+          clientUserId: string;
+          telegramChatId: string | null;
+          status: string;
+          createdAt: string;
+          revokedAt: string | null;
+        }>;
+      }>(`/api/v1/projects/${encodeURIComponent(projectId)}/telegram/connections`, signal ? { signal } : {}),
+    status: (signal?: AbortSignal) =>
+      apiRequest<{
+        configured: boolean;
+        mode: "webhook" | "polling";
+        webhookConfigured: boolean;
+        bot: { id: number; username: string | null; firstName: string } | null;
+      }>("/api/v1/telegram/status", signal ? { signal } : {}),
+    createLinkToken: (projectId: string, clientUserId: string) =>
+      apiRequest<{ token: string; expiresAt: string }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/telegram/link-tokens`,
+        { method: "POST", body: { clientUserId } },
+      ),
+    createClientTelegramLink: (projectId: string, idempotencyKey: string) =>
+      apiRequest<{
+        project: { id: string };
+        session: { id: string; status: string };
+        telegram: { token: string; expiresAt: string };
+      }>(`/api/v1/projects/${encodeURIComponent(projectId)}/telegram/client-link`, {
+        method: "POST",
+        body: {},
+        idempotencyKey,
+      }),
+    revokeTelegramConnection: (projectId: string, connectionId: string) =>
+      apiRequest<{ connection: unknown }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/telegram/connections/${encodeURIComponent(connectionId)}/revoke`,
+        { method: "POST", body: {} },
+      ),
+    createInterview: (projectId: string, idempotencyKey: string, clientUserId?: string) =>
+      apiRequest<{ session: InterviewSessionView }>(`/api/v1/projects/${encodeURIComponent(projectId)}/interviews`, {
+        method: "POST",
+        body: clientUserId ? { clientUserId } : {},
+        idempotencyKey,
+      }),
+    activeInterview: (projectId: string, signal?: AbortSignal) =>
+      apiRequest<{ session: InterviewSessionView | null }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/interviews/active`,
+        signal ? { signal } : {},
+      ),
+    interview: (projectId: string, sessionId: string, signal?: AbortSignal) =>
+      apiRequest<{ session: InterviewSessionView }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/interviews/${encodeURIComponent(sessionId)}`,
+        signal ? { signal } : {},
+      ),
+    interviewHistory: (projectId: string, sessionId: string, signal?: AbortSignal) =>
+      apiRequest<{
+        sessionId: string;
+        status: string;
+        turns: InterviewTurnView[];
+        questions: InterviewQuestionView[];
+        remainingCriticalBlockers: number;
+        summary: string | null;
+      }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/interviews/${encodeURIComponent(sessionId)}/history`,
+        signal ? { signal } : {},
+      ),
+  },
+} as const;

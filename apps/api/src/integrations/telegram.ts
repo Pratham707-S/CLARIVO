@@ -3,7 +3,13 @@ import type { PrismaClient } from "@prisma/client";
 import { TelegramWebhookUpdateSchema } from "@clarivo/contracts";
 import type { Env } from "../config/env.js";
 import { AppError } from "../http/errors.js";
-import { createInterviewSession, getInterviewView, submitInterviewResponse } from "../application/interview.js";
+import {
+  createInterviewSession,
+  getInterviewView,
+  pauseInterview,
+  resumeInterview,
+  submitInterviewResponse,
+} from "../application/interview.js";
 import type { AIProvider } from "./ai/provider.js";
 
 type TelegramUpdate = ReturnType<typeof TelegramWebhookUpdateSchema.parse>;
@@ -12,7 +18,55 @@ export interface TelegramBotClient {
   sendMessage(chatId: string, text: string): Promise<void>;
 }
 
-export class TelegramApiClient implements TelegramBotClient {
+export interface TelegramBotStatus {
+  configured: boolean;
+  mode: "webhook" | "polling";
+  webhookConfigured: boolean;
+  bot: { id: number; username: string | null; firstName: string } | null;
+}
+
+export async function getTelegramBotStatus(
+  env: Pick<Env, "TELEGRAM_BOT_TOKEN" | "TELEGRAM_MODE" | "TELEGRAM_WEBHOOK_URL" | "TELEGRAM_API_TIMEOUT_MS">,
+): Promise<TelegramBotStatus> {
+  if (!env.TELEGRAM_BOT_TOKEN) {
+    return {
+      configured: false,
+      mode: env.TELEGRAM_MODE,
+      webhookConfigured: Boolean(env.TELEGRAM_WEBHOOK_URL),
+      bot: null,
+    };
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), env.TELEGRAM_API_TIMEOUT_MS);
+  try {
+    const response = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/getMe`, {
+      signal: controller.signal,
+    });
+    const body = (await response.json()) as {
+      ok?: boolean;
+      result?: { id: number; username?: string; first_name: string };
+    };
+    if (!response.ok || !body.ok || !body.result)
+      throw new AppError("TELEGRAM_STATUS_UNAVAILABLE", "Telegram bot status is unavailable.", 503);
+    return {
+      configured: true,
+      mode: env.TELEGRAM_MODE,
+      webhookConfigured: Boolean(env.TELEGRAM_WEBHOOK_URL),
+      bot: { id: body.result.id, username: body.result.username ?? null, firstName: body.result.first_name },
+    };
+  } catch (error) {
+    if (error instanceof AppError) throw error;
+    throw new AppError("TELEGRAM_STATUS_UNAVAILABLE", "Telegram bot status is unavailable.", 503);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export interface TelegramPollingClient extends TelegramBotClient {
+  getUpdates(offset: number | undefined, timeoutSeconds: number, signal: AbortSignal): Promise<TelegramUpdate[]>;
+}
+
+export class TelegramApiClient implements TelegramPollingClient {
   constructor(
     private readonly token: string,
     private readonly timeoutMs: number,
@@ -44,6 +98,31 @@ export class TelegramApiClient implements TelegramBotClient {
     void lastError;
     throw new AppError("TELEGRAM_DELIVERY_FAILED", "Telegram could not receive the message.", 503);
   }
+
+  async getUpdates(offset: number | undefined, timeoutSeconds: number, signal: AbortSignal): Promise<TelegramUpdate[]> {
+    const query = new URLSearchParams({
+      timeout: String(timeoutSeconds),
+      allowed_updates: JSON.stringify(["message"]),
+    });
+    if (offset !== undefined) query.set("offset", String(offset));
+    for (let attempt = 1; attempt <= this.maxAttempts; attempt += 1) {
+      try {
+        const response = await fetch(`https://api.telegram.org/bot${this.token}/getUpdates?${query}`, { signal });
+        const payload = (await response.json()) as { ok?: boolean; result?: unknown };
+        if (!response.ok || payload.ok !== true || !Array.isArray(payload.result))
+          throw new Error("TELEGRAM_API_ERROR");
+        const updates = payload.result
+          .map((item) => TelegramWebhookUpdateSchema.safeParse(item))
+          .filter((item): item is { success: true; data: TelegramUpdate } => item.success)
+          .map((item) => item.data);
+        return updates;
+      } catch (error) {
+        if (signal.aborted) throw error;
+        if (attempt < this.maxAttempts) await new Promise((resolve) => setTimeout(resolve, 100 * attempt));
+      }
+    }
+    throw new AppError("TELEGRAM_POLL_FAILED", "Telegram updates could not be retrieved.", 503);
+  }
 }
 
 export function createTelegramClient(
@@ -52,6 +131,89 @@ export function createTelegramClient(
   return env.TELEGRAM_BOT_TOKEN
     ? new TelegramApiClient(env.TELEGRAM_BOT_TOKEN, env.TELEGRAM_API_TIMEOUT_MS, env.TELEGRAM_MAX_ATTEMPTS)
     : undefined;
+}
+
+export type TelegramPollingLogger = Pick<Console, "info" | "warn">;
+
+export class TelegramPollingRunner {
+  private stopped = false;
+  private offset: number | undefined;
+  private activeRequest: AbortController | undefined;
+
+  constructor(
+    private readonly client: TelegramPollingClient,
+    private readonly processUpdate: (update: TelegramUpdate) => Promise<unknown>,
+    private readonly timeoutSeconds: number,
+    private readonly intervalMs: number,
+    private readonly logger: TelegramPollingLogger = console,
+  ) {}
+
+  async start(): Promise<void> {
+    this.logger.info("Telegram polling started.");
+    while (!this.stopped) {
+      this.activeRequest = new AbortController();
+      try {
+        const updates = await this.client.getUpdates(this.offset, this.timeoutSeconds, this.activeRequest.signal);
+        for (const update of updates) {
+          if (this.stopped) break;
+          let processed = false;
+          for (let attempt = 1; attempt <= 2 && !processed; attempt += 1) {
+            try {
+              await this.processUpdate(update);
+              processed = true;
+            } catch (error) {
+              if (attempt === 2) {
+                this.logger.warn(`Telegram update ${update.update_id} failed after bounded retries.`);
+                void error;
+              }
+            }
+          }
+          // Advance exactly once after the bounded processing attempt. Database
+          // update-id deduplication prevents duplicate AI work on re-delivery.
+          this.offset = update.update_id + 1;
+        }
+      } catch (error) {
+        if (!this.stopped) this.logger.warn("Telegram polling request failed; retrying.");
+        void error;
+      } finally {
+        this.activeRequest = undefined;
+      }
+      if (!this.stopped) await new Promise((resolve) => setTimeout(resolve, this.intervalMs));
+    }
+    this.logger.info("Telegram polling stopped.");
+  }
+
+  stop(): void {
+    this.stopped = true;
+    this.activeRequest?.abort();
+  }
+}
+
+export function createTelegramPollingRunner(
+  prisma: PrismaClient,
+  provider: AIProvider,
+  env: Pick<
+    Env,
+    | "TELEGRAM_BOT_TOKEN"
+    | "TELEGRAM_API_TIMEOUT_MS"
+    | "TELEGRAM_MAX_ATTEMPTS"
+    | "TELEGRAM_POLL_TIMEOUT_SEC"
+    | "TELEGRAM_POLL_INTERVAL_MS"
+    | "TELEGRAM_WEBHOOK_URL"
+  >,
+  logger?: TelegramPollingLogger,
+): TelegramPollingRunner | undefined {
+  if (!env.TELEGRAM_BOT_TOKEN) return undefined;
+  if (env.TELEGRAM_WEBHOOK_URL)
+    throw new AppError("TELEGRAM_MODE_CONFLICT", "Polling requires an empty webhook URL.", 409);
+  const client = new TelegramApiClient(env.TELEGRAM_BOT_TOKEN, env.TELEGRAM_API_TIMEOUT_MS, env.TELEGRAM_MAX_ATTEMPTS);
+  return new TelegramPollingRunner(
+    client,
+    (update) => processTelegramUpdate(prisma, client, provider, update),
+    env.TELEGRAM_POLL_TIMEOUT_SEC,
+    env.TELEGRAM_POLL_INTERVAL_MS,
+    logger,
+  );
 }
 
 export async function createTelegramLinkToken(
@@ -193,7 +355,9 @@ async function processNewUpdate(
       bot,
       connection.id,
       chatId,
-      session.currentQuestion?.question ?? "Your project interview is ready.",
+      session.currentQuestion
+        ? `Hi, I’m CLARIVO, an AI Business Analyst. I’ll help turn your project idea into a clear brief. ${session.currentQuestion.question}`
+        : "Hi, I’m CLARIVO, an AI Business Analyst. I’ll help turn your project idea into a clear brief. Tell me what you want to build.",
     );
     return { connectionId: connection.id };
   }
@@ -215,8 +379,71 @@ async function processNewUpdate(
     return { connectionId: connection.id };
   }
   const session = await activeInterview(prisma, connection.projectId, connection.clientUserId);
-  if (!session.currentQuestion) {
-    await deliver(prisma, bot, connection.id, chatId, "There are no open clarification questions right now.");
+  if (text === "/pause") {
+    try {
+      await pauseInterview(prisma, {
+        sessionId: session.id,
+        userId: connection.clientUserId,
+        expectedStateVersion: session.stateVersion,
+        reason: "Client requested a pause from Telegram.",
+      });
+      await deliver(
+        prisma,
+        bot,
+        connection.id,
+        chatId,
+        "No problem — I’ll pause here. Send /resume whenever you’re ready.",
+      );
+    } catch (error) {
+      await deliver(
+        prisma,
+        bot,
+        connection.id,
+        chatId,
+        error instanceof AppError && error.code === "INTERVIEW_STATE_CONFLICT"
+          ? "This interview changed in another session. Please try /pause again."
+          : "I couldn’t pause the interview right now. Please try again.",
+      );
+    }
+    return { connectionId: connection.id };
+  }
+  if (text === "/resume") {
+    try {
+      const resumed = await resumeInterview(prisma, {
+        sessionId: session.id,
+        userId: connection.clientUserId,
+        expectedStateVersion: session.stateVersion,
+      });
+      await deliver(
+        prisma,
+        bot,
+        connection.id,
+        chatId,
+        resumed.currentQuestion
+          ? `Welcome back — we can continue. ${resumed.currentQuestion.question}`
+          : "Welcome back — tell me when you’re ready to continue the project discussion.",
+      );
+    } catch (error) {
+      await deliver(
+        prisma,
+        bot,
+        connection.id,
+        chatId,
+        error instanceof AppError && error.code === "INTERVIEW_STATE_CONFLICT"
+          ? "This interview changed in another session. Please try /resume again."
+          : "I couldn’t resume the interview right now. Please try again.",
+      );
+    }
+    return { connectionId: connection.id };
+  }
+  if (text === "/help") {
+    await deliver(
+      prisma,
+      bot,
+      connection.id,
+      chatId,
+      "Send your project details naturally. Use /pause to take a break, /resume to continue, or /stop to unlink Telegram.",
+    );
     return { connectionId: connection.id };
   }
   try {
@@ -230,11 +457,28 @@ async function processNewUpdate(
         idempotencyKey: `telegram-update-${update.update_id}`,
         sourceChannel: "telegram",
       },
-    )) as { session: { status: string; currentQuestion: { question: string } | null } };
+    )) as {
+      session: { status: string; currentQuestion: { question: string } | null };
+      response?: {
+        interpretation?: { assistantMessage?: string; conversationAction?: string };
+      };
+    };
+    const interpretation = result.response?.interpretation;
+    const generatedMessage = interpretation?.assistantMessage;
+    const followUpQuestion = result.session.currentQuestion?.question;
+    const conversationalReply =
+      generatedMessage &&
+      interpretation?.conversationAction === "ASK_QUESTION" &&
+      followUpQuestion &&
+      !/[?？]/.test(generatedMessage)
+        ? `${generatedMessage} ${followUpQuestion}`
+        : generatedMessage;
     const reply =
       result.session.status === "NEEDS_HUMAN_REVIEW"
-        ? "Your response was recorded. A project analyst will review it."
-        : (result.session.currentQuestion?.question ?? "Your response was recorded. No further question is open.");
+        ? "Thanks, I’ve recorded that. It may conflict with an earlier detail, so a project analyst will review it before we continue."
+        : (conversationalReply ??
+          followUpQuestion ??
+          "Thanks, I’ve recorded that. I’ll keep the project details ready for your review.");
     await deliver(prisma, bot, connection.id, chatId, reply);
   } catch (error) {
     const message =

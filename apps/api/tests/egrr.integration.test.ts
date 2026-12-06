@@ -4,10 +4,12 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { AnalysisOutput } from "@clarivo/contracts";
 import { createApp } from "../src/app.js";
 import { createPrismaClient } from "../src/infrastructure/prisma.js";
+import { assertSafeDestructiveTestDatabase } from "./test-database-safety.js";
 import { MockAIProvider } from "../src/integrations/ai/mock.js";
 import type { AIAnalysisInput, AIProvider } from "../src/integrations/ai/provider.js";
 
 const prisma = createPrismaClient();
+assertSafeDestructiveTestDatabase();
 const sourceText = "The website must support account login for customers.";
 const output: AnalysisOutput = {
   projectObjective: "Create a customer website.",

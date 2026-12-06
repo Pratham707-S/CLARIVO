@@ -1,0 +1,157 @@
+"use client";
+
+import { useState } from "react";
+import Link from "next/link";
+import { ArrowRight, BellDot, CheckCircle2, HelpCircle, Loader2, Send } from "lucide-react";
+import { ClientShell } from "@/components/client/ClientShell";
+import { GlassCard, GradientButton } from "@/components/dashboard/glass-primitives";
+import { useClientPortalData } from "@/hooks/use-client-portal";
+import { clientAuthenticatedApi } from "@/lib/api/client-portal";
+import { ClarivoApiError } from "@/lib/api/errors";
+
+export default function ClientActionsPage() {
+  const { loading, projects, selectedProjectId, setSelectedProjectId, clientView, actions, intakeSession, refresh } =
+    useClientPortalData();
+
+  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [submittingId, setSubmittingId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const activeProjectName = clientView?.project?.name ?? intakeSession?.projectName ?? "Your Project";
+  const activeStatus = clientView?.session?.status ?? intakeSession?.session?.status ?? null;
+  const clarifications = clientView?.clarifications ?? [];
+
+  async function handleAnswerClarification(clarificationId: string) {
+    if (!selectedProjectId) return;
+    const answer = (answers[clarificationId] ?? "").trim();
+    if (!answer) return;
+
+    setSubmittingId(clarificationId);
+    setError(null);
+    try {
+      await clientAuthenticatedApi.answerClarification(selectedProjectId, clarificationId, {
+        status: "RESOLVED",
+        answer,
+      });
+      setAnswers((prev) => ({ ...prev, [clarificationId]: "" }));
+      await refresh();
+    } catch (err) {
+      setError(err instanceof ClarivoApiError ? err.message : "Could not submit your answer.");
+    } finally {
+      setSubmittingId(null);
+    }
+  }
+
+  return (
+    <ClientShell
+      title="Action Required"
+      subtitle="Pending decisions, clarifications, and approvals waiting for your input"
+      projectName={activeProjectName}
+      interviewStatus={activeStatus}
+      actionCount={actions.length}
+      projects={projects}
+      selectedProjectId={selectedProjectId}
+      onSelectProject={setSelectedProjectId}
+    >
+      <div className="mx-auto max-w-4xl space-y-5">
+        {error ? (
+          <div className="rounded-[12px] border border-rose-200 bg-rose-50 px-4 py-3 text-[13px] text-rose-900">
+            {error}
+          </div>
+        ) : null}
+
+        {loading ? (
+          <GlassCard className="p-8 text-center">
+            <Loader2 className="mx-auto h-6 w-6 animate-spin text-[#7047EB]" />
+          </GlassCard>
+        ) : actions.length === 0 && clarifications.length === 0 ? (
+          <GlassCard strong className="p-8 text-center">
+            <CheckCircle2 className="mx-auto h-8 w-8 text-emerald-600" />
+            <h2 className="mt-3 text-[18px] font-bold text-[#0f172a]">You&apos;re all caught up</h2>
+            <p className="mt-1.5 text-[13.5px] text-[#475569]">
+              There are no pending decisions or clarifications right now.
+            </p>
+            <Link href="/client/interview" className="mt-4 inline-block">
+              <GradientButton>
+                <span>Open AI Discovery</span>
+                <ArrowRight className="h-4 w-4" />
+              </GradientButton>
+            </Link>
+          </GlassCard>
+        ) : (
+          <>
+            {clarifications.map((item) => (
+              <GlassCard key={item.id} strong className="p-5">
+                <div className="flex items-start gap-3">
+                  <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-700">
+                    <HelpCircle className="h-4.5 w-4.5" />
+                  </div>
+                  <div className="flex-1 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold tracking-wide text-amber-800 uppercase">
+                        Clarification ({item.priority})
+                      </span>
+                      <span className="text-[11px] text-[#64748b]">{item.status}</span>
+                    </div>
+                    <p className="text-[14.5px] font-semibold text-[#0f172a]">{item.question}</p>
+                    <div className="flex flex-col gap-2 sm:flex-row">
+                      <input
+                        type="text"
+                        value={answers[item.id] ?? ""}
+                        onChange={(e) => setAnswers((prev) => ({ ...prev, [item.id]: e.target.value }))}
+                        placeholder="Type your decision or answer..."
+                        className="flex-1 rounded-[10px] border border-white/90 bg-white/90 px-3.5 py-2 text-[13px] text-[#0f172a] focus:border-[#7047EB] focus:outline-none"
+                      />
+                      <GradientButton
+                        size="sm"
+                        disabled={submittingId === item.id || !(answers[item.id] ?? "").trim()}
+                        onClick={() => void handleAnswerClarification(item.id)}
+                      >
+                        {submittingId === item.id ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Send className="h-3.5 w-3.5" />
+                        )}
+                        <span>Submit Answer</span>
+                      </GradientButton>
+                    </div>
+                  </div>
+                </div>
+              </GlassCard>
+            ))}
+
+            {actions
+              .filter((a) => a.type !== "ANSWER_CLARIFICATION")
+              .map((action) => (
+                <GlassCard
+                  key={action.id}
+                  className="flex flex-col justify-between gap-3 p-5 sm:flex-row sm:items-center"
+                >
+                  <div className="flex items-start gap-3">
+                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#f5f3ff] text-[#5b3fd6]">
+                      <BellDot className="h-4.5 w-4.5" />
+                    </div>
+                    <div>
+                      <span className="text-[11px] font-bold tracking-wide text-[#5b3fd6] uppercase">
+                        {action.type.replace(/_/g, " ")}
+                      </span>
+                      <p className="mt-0.5 text-[14px] font-semibold text-[#0f172a]">{action.description}</p>
+                    </div>
+                  </div>
+                  <Link
+                    href={action.type === "REVIEW_AGREEMENT" ? "/client/agreement" : "/client/interview"}
+                    className="shrink-0"
+                  >
+                    <GradientButton size="sm">
+                      <span>Take Action</span>
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </GradientButton>
+                  </Link>
+                </GlassCard>
+              ))}
+          </>
+        )}
+      </div>
+    </ClientShell>
+  );
+}

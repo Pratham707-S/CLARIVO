@@ -1,5 +1,0 @@
-{
-  "installCommand": "corepack pnpm install --frozen-lockfile",
-  "buildCommand": "pnpm --filter @clarivo/web build",
-  "framework": null
-}

@@ -163,6 +163,12 @@ export function RoleSelection() {
                     <Link href="/login?next=/client/dashboard" className="font-semibold text-[#2563EB] hover:underline">
                       Sign in as existing client →
                     </Link>
+                    <Link
+                      href="/signup?next=/client/dashboard"
+                      className="font-semibold text-[#7047EB] hover:underline"
+                    >
+                      Create client account →
+                    </Link>
                   </div>
                 </div>
               ) : null

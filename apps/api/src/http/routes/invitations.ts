@@ -9,6 +9,7 @@ import {
 } from "../../application/invitations.js";
 import { projectMembership, requireRole } from "../../application/projects.js";
 import { requireAuth, requireCsrf } from "../auth.js";
+import { AppError } from "../errors.js";
 import { parseBody } from "../validation.js";
 import { setAuthCookies } from "../cookies.js";
 
@@ -28,11 +29,21 @@ export function invitationsRouter(dependencies: { prisma: PrismaClient; secureCo
           where: { email: body.email.trim().toLowerCase() },
         });
         if (existing) {
-          const added = await dependencies.prisma.projectMember.upsert({
+          const currentMembership = await dependencies.prisma.projectMember.findUnique({
             where: { projectId_userId: { projectId, userId: existing.id } },
-            update: { role: "CLIENT" },
-            create: { projectId, userId: existing.id, role: "CLIENT" },
           });
+          if (currentMembership && currentMembership.role !== "CLIENT") {
+            throw new AppError(
+              "MEMBER_ROLE_PROTECTED",
+              "This account already has a protected project role and cannot be converted to a client.",
+              409,
+            );
+          }
+          const added =
+            currentMembership ??
+            (await dependencies.prisma.projectMember.create({
+              data: { projectId, userId: existing.id, role: "CLIENT" },
+            }));
           response
             .status(201)
             .json({ member: { user: { id: existing.id, email: existing.email }, role: added.role }, invitation: null });
@@ -65,7 +76,7 @@ export function invitationsRouter(dependencies: { prisma: PrismaClient; secureCo
       const body = parseBody(AcceptProjectInvitationSchema, request.body);
       const result = await acceptProjectInvitation(dependencies.prisma, String(request.params.token), body.password);
       setAuthCookies(response, result.sessionToken, randomBytes(32).toString("base64url"), dependencies.secureCookies);
-      response.status(201).json({ user: result.user });
+      response.status(201).json({ user: result.user, project: result.project });
     } catch (error) {
       next(error);
     }

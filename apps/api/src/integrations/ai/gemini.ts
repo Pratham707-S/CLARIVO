@@ -222,16 +222,19 @@ const interviewJsonSchema = {
 };
 
 const technicalPlanJsonSchema = {
+  // Gemini rejects deeply constrained nested arrays with INVALID_ARGUMENT
+  // ("too many states"). The response is still validated by the strict
+  // TechnicalPlanOutputSchema below; these model-facing hints stay compact.
   type: "object",
   properties: {
     frontend: { $ref: "#/definitions/recommendation" },
     backend: { $ref: "#/definitions/recommendation" },
     database: { $ref: "#/definitions/recommendation" },
-    integrations: { type: "array", items: { $ref: "#/definitions/namedRecommendation" }, maxItems: 20 },
+    integrations: { type: "array", items: { $ref: "#/definitions/namedRecommendation" } },
     architecture: { $ref: "#/definitions/recommendation" },
-    modules: { type: "array", items: { $ref: "#/definitions/module" }, maxItems: 50 },
-    technicalDependencies: { type: "array", items: { $ref: "#/definitions/dependency" }, maxItems: 100 },
-    unresolvedTechnicalDecisions: { type: "array", items: { type: "string" }, maxItems: 30 },
+    modules: { type: "array", items: { $ref: "#/definitions/module" } },
+    technicalDependencies: { type: "array", items: { $ref: "#/definitions/dependency" } },
+    unresolvedTechnicalDecisions: { type: "array", items: { type: "string" } },
   },
   required: [
     "frontend",
@@ -249,9 +252,9 @@ const technicalPlanJsonSchema = {
       properties: {
         recommendation: { type: "string" },
         reasoning: { type: "string" },
-        alternatives: { type: "array", items: { type: "string" }, maxItems: 5 },
-        unresolvedDecisions: { type: "array", items: { type: "string" }, maxItems: 10 },
-        requirementReferences: { type: "array", items: { type: "string" }, maxItems: 50 },
+        alternatives: { type: "array", items: { type: "string" } },
+        unresolvedDecisions: { type: "array", items: { type: "string" } },
+        requirementReferences: { type: "array", items: { type: "string" } },
       },
       required: ["recommendation", "reasoning", "alternatives", "unresolvedDecisions", "requirementReferences"],
     },
@@ -756,6 +759,8 @@ function buildAnalystPrompt(input: AIAnalystInput, maxChars: number): string {
 
 function isTransient(error: unknown): boolean {
   if (error instanceof AIProviderError) return error.retryable;
+  const status = providerStatus(error);
+  if (status !== undefined && [408, 429, 500, 502, 503, 504].includes(status)) return true;
   const text = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
   return (
     text.includes("429") ||
@@ -768,8 +773,20 @@ function isTransient(error: unknown): boolean {
 }
 
 function isQuotaError(error: unknown): boolean {
+  if (providerStatus(error) === 429) return true;
   const text = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
   return text.includes("429") || text.includes("quota") || text.includes("resource_exhausted");
+}
+
+function providerStatus(error: unknown): number | undefined {
+  if (!error || typeof error !== "object") return undefined;
+  const status = (error as { status?: unknown }).status;
+  if (typeof status === "number") return status;
+  if (typeof status === "string" && /^[0-9]+$/.test(status)) return Number(status);
+  const code = (error as { code?: unknown }).code;
+  if (typeof code === "number") return code;
+  if (typeof code === "string" && /^[0-9]+$/.test(code)) return Number(code);
+  return undefined;
 }
 
 function delay(ms: number): Promise<void> {

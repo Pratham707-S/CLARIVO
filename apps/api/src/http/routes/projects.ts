@@ -105,7 +105,17 @@ export function projectsRouter(dependencies: { prisma: PrismaClient }): Router {
           where: { projectId },
           orderBy: { updatedAt: "desc" },
           take: 5,
-          select: { id: true, status: true, stateVersion: true, updatedAt: true },
+          select: {
+            id: true,
+            status: true,
+            stateVersion: true,
+            updatedAt: true,
+            turns: {
+              orderBy: { createdAt: "desc" },
+              take: 1,
+              select: { sourceMessage: { select: { channel: true } } },
+            },
+          },
         }),
         dependencies.prisma.projectBlocker.findMany({
           where: { projectId, status: "OPEN" },
@@ -122,7 +132,10 @@ export function projectsRouter(dependencies: { prisma: PrismaClient }): Router {
       response.json({
         project,
         requirementCounts: countClassifications(requirements),
-        interviews,
+        interviews: interviews.map(({ turns, ...interview }) => ({
+          ...interview,
+          channel: turns[0]?.sourceMessage?.channel ?? "website",
+        })),
         blockers,
         brief,
         reportJob,

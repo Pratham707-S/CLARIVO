@@ -40,6 +40,7 @@ import { ClarivoApiError } from "@/lib/api/errors";
 import { projectPortalApi, type ProjectOverviewResponse, type ProjectReportResponse } from "@/lib/api/portal-endpoints";
 
 type SessionFilter = "ALL" | "ACTIVE" | "PAUSED" | "COMPLETED";
+type ChannelFilter = "ALL" | "WEBSITE" | "TELEGRAM";
 
 function makeIdempotencyKey(prefix: string) {
   return `${prefix}-${typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : Date.now()}`;
@@ -109,6 +110,7 @@ export function ClientInterviewsClient() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [sessionFilter, setSessionFilter] = useState<SessionFilter>("ALL");
+  const [channelFilter, setChannelFilter] = useState<ChannelFilter>("ALL");
   const [search, setSearch] = useState("");
   const [creating, setCreating] = useState(false);
   const [linking, setLinking] = useState(false);
@@ -212,9 +214,14 @@ export function ClientInterviewsClient() {
         sessionFilter === "ALL" ||
         normalized === sessionFilter ||
         (sessionFilter === "ACTIVE" && ["CREATED", "IN_PROGRESS"].includes(normalized));
-      return matchesFilter && (!query || item.id.toLowerCase().includes(query));
+      const matchesChannel = channelFilter === "ALL" || item.channel.toUpperCase().includes(channelFilter);
+      return (
+        matchesFilter &&
+        matchesChannel &&
+        (!query || item.id.toLowerCase().includes(query) || item.channel.toLowerCase().includes(query))
+      );
     });
-  }, [overview, search, sessionFilter]);
+  }, [channelFilter, overview, search, sessionFilter]);
   const turns = history?.turns ?? [];
   const openClarifications = clarifications.filter(
     (item) => !["RESOLVED", "CLOSED"].includes(item.status.toUpperCase()),
@@ -449,6 +456,18 @@ export function ClientInterviewsClient() {
                   </button>
                 ))}
               </div>
+              <div className="mt-2 flex gap-1 overflow-x-auto pb-1">
+                {(["ALL", "WEBSITE", "TELEGRAM"] as ChannelFilter[]).map((value) => (
+                  <button
+                    type="button"
+                    key={value}
+                    onClick={() => setChannelFilter(value)}
+                    className={`rounded-full px-2.5 py-1 text-[10.5px] font-semibold ${channelFilter === value ? "bg-[#7047EB] text-white" : "bg-white/70 text-[#526080]"}`}
+                  >
+                    {value === "ALL" ? "All channels" : statusLabel(value)}
+                  </button>
+                ))}
+              </div>
               <div className="mt-3 space-y-2">
                 {sessions.length === 0 ? (
                   <div className="rounded-2xl border border-dashed border-white/95 bg-white/45 p-5 text-center">
@@ -469,7 +488,7 @@ export function ClientInterviewsClient() {
                           <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-blue-50 text-[#2563EB]">
                             <Bot className="h-4 w-4" />
                           </span>
-                          Session {item.id.slice(0, 8)}
+                          Session {item.id.slice(0, 8)} · {statusLabel(item.channel)}
                         </span>
                         <span
                           className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${statusTone(item.status)}`}

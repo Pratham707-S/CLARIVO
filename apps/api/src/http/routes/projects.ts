@@ -88,18 +88,38 @@ export function projectsRouter(dependencies: { prisma: PrismaClient }): Router {
         `project:create:${user.id}`,
         key,
         async (transaction) => {
+          const hasDeveloperRole = await transaction.projectMember.findFirst({
+            where: { userId: user.id, role: { in: ["OWNER", "COLLABORATOR"] } },
+            select: { userId: true },
+          });
+          const connection = !hasDeveloperRole
+            ? await transaction.developerClientConnection.findFirst({
+                where: { clientId: user.id, status: "ACTIVE" },
+                select: { developerId: true },
+              })
+            : null;
           const project = await transaction.project.create({
-            data: { name: body.name, members: { create: { userId: user.id, role: "OWNER" } } },
+            data: {
+              name: body.name,
+              members: {
+                create: connection
+                  ? [
+                      { userId: connection.developerId, role: "OWNER" },
+                      { userId: user.id, role: "CLIENT" },
+                    ]
+                  : [{ userId: user.id, role: "OWNER" }],
+              },
+            },
           });
           await transaction.auditEvent.create({
             data: {
               projectId: project.id,
               actorId: user.id,
               action: "PROJECT_CREATED",
-              metadata: { name: project.name },
+              metadata: { name: project.name, connectedDeveloperId: connection?.developerId ?? null },
             },
           });
-          return { project: { id: project.id, name: project.name, role: "OWNER" } };
+          return { project: { id: project.id, name: project.name, role: connection ? "CLIENT" : "OWNER" } };
         },
       );
       response.status(201).json(result);

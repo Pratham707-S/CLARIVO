@@ -27,6 +27,7 @@ export function SettingsWorkspaceClient() {
   >([]);
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteResult, setInviteResult] = useState<string | null>(null);
+  const [developerLink, setDeveloperLink] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -73,6 +74,18 @@ export function SettingsWorkspaceClient() {
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : "The invitation could not be created.");
+    }
+  }
+
+  async function createDeveloperLink() {
+    setError(null);
+    try {
+      const result = await clarivoApi.connections.createDeveloperLink();
+      const absolute = `${window.location.origin}${result.url}`;
+      setDeveloperLink(absolute);
+      await navigator.clipboard?.writeText(absolute);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "The developer connection link could not be created.");
     }
   }
 
@@ -155,6 +168,14 @@ export function SettingsWorkspaceClient() {
                   )}
                 </div>
                 <div className="mt-5 border-t border-indigo-100/70 pt-4">
+                  <p className="text-sm font-bold text-[#10152E]">Reusable client onboarding</p>
+                  <p className="mt-1 text-xs text-[#526080]">Share one secure link so authorized clients can connect once and create future projects with you.</p>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <GradientButton onClick={() => void createDeveloperLink()}>Create client connection link</GradientButton>
+                    {developerLink ? <button type="button" onClick={() => void navigator.clipboard?.writeText(developerLink)} className="rounded-xl border border-indigo-200 bg-white/75 px-3 py-2 text-xs font-semibold text-[#4F46E5]">Copy link</button> : null}
+                  </div>
+                  {developerLink ? <p className="mt-2 break-all text-xs text-emerald-700">Link ready: {developerLink}</p> : null}
+                  <div className="my-5 border-t border-indigo-100/70" />
                   <p className="text-sm font-bold text-[#10152E]">Invite client</p>
                   <p className="mt-1 text-xs text-[#526080]">
                     Add a registered client or create a secure expiring invitation.

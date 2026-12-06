@@ -466,7 +466,13 @@ export default function ClientInterviewPage() {
         return;
       }
 
-      if (session.status !== "ACTIVE") return;
+      if (session.status !== "ACTIVE" && session.status !== "NEEDS_HUMAN_REVIEW") {
+        setError({
+          code: "INTERVIEW_NOT_ACTIVE",
+          message: "This interview is paused or complete. Resume it before sending another message.",
+        });
+        return;
+      }
 
       setSending(true);
       setQuickOpen(false);

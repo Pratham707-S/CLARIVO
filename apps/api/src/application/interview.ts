@@ -304,8 +304,9 @@ async function claimResponse(
           });
       if (input.questionId && !question)
         throw new AppError("INTERVIEW_QUESTION_NOT_FOUND", "The requested interview question could not be found.", 409);
+      const canContinueDuringReview = session.status === "NEEDS_HUMAN_REVIEW";
       const canRevisitCompleted = session.status === "COMPLETED" && question?.status === "SKIPPED";
-      if (session.status !== "ACTIVE" && !canRevisitCompleted)
+      if (session.status !== "ACTIVE" && !canContinueDuringReview && !canRevisitCompleted)
         throw new AppError("INTERVIEW_NOT_ACTIVE", "This interview is not accepting responses.", 409);
       if (question?.status === "SKIPPED")
         await transaction.interviewQuestion.update({

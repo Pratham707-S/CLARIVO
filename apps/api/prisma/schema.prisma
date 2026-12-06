@@ -212,6 +212,7 @@ model Project {
   intakeLinks IntakeLink[]
   intakeSessions IntakeSession[]
   reportJobs ReportJob[]
+  technicalPlans TechnicalPlan[]
 }
 
 model ProjectMember {
@@ -304,6 +305,7 @@ model Requirement {
   incomingDependencies  RequirementDependency[]  @relation("DependencyTo")
   clarifications        Clarification[]
   interviewQuestions    InterviewQuestion[]
+  technicalPlanReferences TechnicalPlanRequirement[]
   @@index([projectId, createdAt])
   @@index([analysisRunId])
 }
@@ -450,6 +452,31 @@ model ReadinessEvaluation {
   createdAt             DateTime        @default(now())
   project               Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
   @@index([projectId, createdAt])
+}
+
+model TechnicalPlan {
+  id                    String                    @id @default(cuid())
+  projectId             String
+  inputHash             String
+  model                 String
+  status                String                    @default("PENDING")
+  recommendations       Json
+  createdAt             DateTime                  @default(now())
+  updatedAt             DateTime                  @updatedAt
+  project               Project                   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  requirementReferences TechnicalPlanRequirement[]
+  @@unique([projectId, inputHash])
+  @@index([projectId, createdAt])
+}
+
+model TechnicalPlanRequirement {
+  technicalPlanId String
+  requirementId   String
+  version         Int
+  technicalPlan   TechnicalPlan @relation(fields: [technicalPlanId], references: [id], onDelete: Cascade)
+  requirement     Requirement   @relation(fields: [requirementId], references: [id], onDelete: Cascade)
+  @@id([technicalPlanId, requirementId, version])
+  @@index([requirementId, version])
 }
 
 model BriefSnapshot {

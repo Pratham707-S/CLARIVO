@@ -211,6 +211,11 @@ export const clientAuthenticatedApi = {
       `/api/v1/projects/${encodeURIComponent(projectId)}/interviews/active`,
       signal ? { signal } : {},
     ),
+  interview: (projectId: string, sessionId: string, signal?: AbortSignal) =>
+    apiRequest<{ session: InterviewSessionView }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/interviews/${encodeURIComponent(sessionId)}`,
+      signal ? { signal } : {},
+    ),
   createInterview: (projectId: string, idempotencyKey: string) =>
     apiRequest<{ session: InterviewSessionView }>(`/api/v1/projects/${encodeURIComponent(projectId)}/interviews`, {
       method: "POST",

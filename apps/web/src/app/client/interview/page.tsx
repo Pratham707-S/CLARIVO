@@ -562,6 +562,13 @@ export default function ClientInterviewPage() {
               } catch {
                 // ignore
               }
+            } else if (stored.mode === "authenticated") {
+              try {
+                const reloaded = await clientAuthenticatedApi.interview(stored.projectId, stored.sessionId);
+                setSession(reloaded.session);
+              } catch {
+                // Keep the original conflict message when the refresh itself fails.
+              }
             }
             setError({
               code: err.code,

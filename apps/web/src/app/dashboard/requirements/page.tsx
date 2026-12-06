@@ -1,11 +1,10 @@
-import { PortalPlaceholder } from "@/components/shared/PortalPlaceholder";
+import { Suspense } from "react";
+import { RequirementsWorkspaceClient } from "@/components/requirements/RequirementsWorkspaceClient";
 
 export default function RequirementsPage() {
   return (
-    <PortalPlaceholder
-      area="Developer Portal"
-      title="Requirements"
-      description="Use the EGRR contracts for evidence, revisions and review state."
-    />
+    <Suspense fallback={<div className="min-h-dvh" />}>
+      <RequirementsWorkspaceClient />
+    </Suspense>
   );
 }

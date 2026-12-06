@@ -153,6 +153,7 @@ function toRequirementView(requirement: RequirementWithEvidence) {
     validationStatus: requirement.validationStatus,
     clarificationStatus: requirement.clarificationStatus,
     version: requirement.version,
+    createdAt: requirement.createdAt,
     evidence: requirement.evidence.filter((item) => item.version === requirement.version),
     dependencyCandidates: requirement.dependencyCandidates ?? [],
     contradictionCandidates: requirement.contradictionCandidates ?? [],

@@ -52,7 +52,10 @@ export interface ProjectRequirementEvidence {
   id: string;
   sourceMessageId: string;
   quotedText: string;
+  quotation?: string;
   version: number;
+  startOffset?: number;
+  endOffset?: number;
   validationStatus?: string;
   validationReason?: string | null;
 }
@@ -67,6 +70,7 @@ export interface ProjectRequirementItem {
   validationStatus?: string;
   clarificationStatus?: string;
   version: number;
+  createdAt?: string;
   evidence: ProjectRequirementEvidence[];
   dependencyCandidates?: string[];
   contradictionCandidates?: string[];
@@ -385,6 +389,40 @@ export const clarivoApi = {
       }>(
         `/api/v1/projects/${encodeURIComponent(projectId)}/requirements/${encodeURIComponent(requirementId)}/history`,
         signal ? { signal } : {},
+      ),
+    requirementEvidence: (projectId: string, requirementId: string, signal?: AbortSignal) =>
+      apiRequest<{
+        requirementId: string;
+        evidence: Array<{
+          id: string;
+          sourceMessageId: string;
+          quotation: string;
+          startOffset: number;
+          endOffset: number;
+          validationStatus: string;
+          semanticSupport: boolean;
+          validationReason: string | null;
+        }>;
+      }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/requirements/${encodeURIComponent(requirementId)}/evidence`,
+        signal ? { signal } : {},
+      ),
+    reviseRequirement: (
+      projectId: string,
+      requirementId: string,
+      body: {
+        description: string;
+        classification: ProjectRequirementItem["classification"];
+        evidence: Array<{ sourceMessageId: string; quotation: string; startOffset: number; endOffset: number }>;
+        unresolvedDecisions: string[];
+        changeReason: string;
+        expectedVersion: number;
+      },
+      idempotencyKey: string,
+    ) =>
+      apiRequest<unknown>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/requirements/${encodeURIComponent(requirementId)}/revisions`,
+        { method: "POST", body, idempotencyKey },
       ),
     telegramConnections: (projectId: string, signal?: AbortSignal) =>
       apiRequest<{

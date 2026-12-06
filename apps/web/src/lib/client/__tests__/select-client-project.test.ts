@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { selectClientProject } from "../select-client-project";
+import { requestedClientProjectId, selectClientProject } from "../select-client-project";
 
 const projects = [
   { id: "owner", name: "Owner project", createdAt: "2026-12-06T00:00:00.000Z", role: "OWNER" },
@@ -8,6 +8,11 @@ const projects = [
 ];
 
 describe("selectClientProject", () => {
+  it("reads a project selection from the current route", () => {
+    expect(requestedClientProjectId("https://example.test/client/actions?projectId=client-b")).toBe("client-b");
+    expect(requestedClientProjectId("https://example.test/client/actions")).toBeNull();
+  });
+
   it("honors the authorized project from the URL", () => {
     expect(selectClientProject(projects, "client-b")?.id).toBe("client-b");
   });

@@ -6,6 +6,7 @@ import { ClarivoApiError } from "@/lib/api/errors";
 import { projectPortalApi } from "@/lib/api/portal-endpoints";
 import type { ClientActionItem, ClientViewResponse } from "@/lib/api/client-portal";
 import { loadStoredIntakeSession, type StoredIntakeSession } from "@/lib/client/intake-session-store";
+import { requestedClientProjectId } from "@/lib/client/select-client-project";
 
 export interface ClientPortalState {
   loading: boolean;
@@ -109,7 +110,8 @@ export function useClientPortalData(): ClientPortalState {
   }, []);
 
   useEffect(() => {
-    void loadData(null);
+    const requestedProjectId = typeof window === "undefined" ? null : requestedClientProjectId(window.location.href);
+    void loadData(requestedProjectId);
   }, [loadData]);
 
   const handleSelectProject = useCallback(

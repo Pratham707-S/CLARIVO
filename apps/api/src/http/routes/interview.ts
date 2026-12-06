@@ -1,6 +1,7 @@
 import { Router } from "express";
 import type { PrismaClient } from "@prisma/client";
 import {
+  CompleteInterviewSchema,
   CreateInterviewSessionSchema,
   PauseInterviewSchema,
   SkipInterviewQuestionSchema,
@@ -9,6 +10,7 @@ import {
 import {
   getInterviewSummary,
   getInterviewView,
+  completeInterview,
   ensureNextQuestion,
   pauseInterview,
   requestHumanReview,
@@ -175,6 +177,31 @@ export function interviewRouter(dependencies: { prisma: PrismaClient; provider: 
             userId: request.user!.id,
             expectedStateVersion: body.expectedStateVersion,
             reason: body.reason,
+          }),
+        );
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.post(
+    "/api/v1/projects/:projectId/interviews/:sessionId/complete",
+    requireCsrf,
+    async (request, response, next) => {
+      try {
+        const session = await authorizeSession(
+          dependencies.prisma,
+          param(request.params.projectId),
+          param(request.params.sessionId),
+          request.user!.id,
+        );
+        const body = parseBody(CompleteInterviewSchema, request.body);
+        response.json(
+          await completeInterview(dependencies.prisma, {
+            sessionId: session.id,
+            userId: request.user!.id,
+            expectedStateVersion: body.expectedStateVersion,
           }),
         );
       } catch (error) {

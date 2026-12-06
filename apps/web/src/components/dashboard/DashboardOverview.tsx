@@ -1,6 +1,7 @@
 "use client";
 
 import type { RefObject } from "react";
+import { useRouter } from "next/navigation";
 import type { AuthUser, ProjectSummary } from "@/lib/api/endpoints";
 import type { ProjectOverviewResponse } from "@/lib/api/portal-endpoints";
 import { IncomingReportsCard, type IncomingReportItem } from "./IncomingReportsCard";
@@ -12,6 +13,7 @@ import { RequirementsAndActivityRow, type RequirementChangeItem } from "./Requir
 
 export interface DashboardOverviewProps {
   user?: AuthUser | null;
+  isDemoWorkspace?: boolean;
   projects: ProjectSummary[];
   overviewsByProject: Record<string, ProjectOverviewResponse>;
   telegramConnectionsByProject?: Record<string, number>;
@@ -33,6 +35,7 @@ export interface DashboardOverviewProps {
 
 export function DashboardOverview({
   user,
+  isDemoWorkspace = false,
   projects,
   overviewsByProject,
   telegramConnectionsByProject = {},
@@ -51,6 +54,8 @@ export function DashboardOverview({
   onRefreshWorkspace,
   onNewProject,
 }: DashboardOverviewProps) {
+  const router = useRouter();
+
   const overviewList = projects
     .map((p) => ({ project: p, overview: overviewsByProject[p.id] ?? null }))
     .filter((entry) => entry.overview !== null);
@@ -111,30 +116,27 @@ export function DashboardOverview({
   const latestReportProjectId =
     incomingReports.find((r) => r.status === "SUCCEEDED")?.projectId ?? incomingReports[0]?.projectId ?? null;
 
-  // Recent Projects
+  // Recent Projects with real counts
   const recentProjects: RecentProjectItem[] = filteredProjects.map((project) => {
     const ov = overviewsByProject[project.id];
     const hasReadyReport = ov?.reportJob?.status === "SUCCEEDED" || Boolean(ov?.brief);
     const hasActiveInterview = Boolean(
       ov?.interviews.some((i) => ["IN_PROGRESS", "ACTIVE", "CREATED"].includes(i.status.toUpperCase())),
     );
+    const requirementCount = ov ? Object.values(ov.requirementCounts).reduce((sum, n) => sum + n, 0) : 0;
 
-    let statusLabel = "Draft";
-    let statusClass = "bg-slate-100 text-slate-600";
-    let subtitle = "Ready for discovery";
+    let statusLabel = "Active";
+    let statusClass = "bg-slate-100 text-slate-700";
 
     if (hasReadyReport) {
       statusLabel = "Report Ready";
       statusClass = "bg-emerald-100/85 text-emerald-700";
-      subtitle = "Requirements & brief available";
     } else if (hasActiveInterview) {
-      statusLabel = "Interview";
+      statusLabel = "Interview Active";
       statusClass = "bg-[#EDE9FE] text-[#7047EB]";
-      subtitle = "Client interview in progress";
-    } else if (ov && Object.values(ov.requirementCounts).some((n) => n > 0)) {
-      statusLabel = "In Progress";
+    } else if (requirementCount > 0) {
+      statusLabel = "In Discovery";
       statusClass = "bg-[#DBEAFE] text-[#2563EB]";
-      subtitle = "Requirements extracted";
     }
 
     return {
@@ -142,8 +144,11 @@ export function DashboardOverview({
       name: project.name,
       statusLabel,
       statusClass,
-      subtitle,
       updatedAt: ov?.project?.updatedAt ?? project.createdAt,
+      interviewCount: ov?.interviews.length ?? 0,
+      reportCount: ov?.reportJob || ov?.brief ? 1 : 0,
+      requirementCount,
+      isDemoProject: isDemoWorkspace && project.name.toLowerCase().includes("demo"),
     };
   });
 
@@ -165,10 +170,20 @@ export function DashboardOverview({
     (projects[0] ? overviewsByProject[projects[0].id] : undefined) ??
     null;
 
+  const handleViewReportsAction = () => {
+    if (latestReportProjectId) {
+      router.push(`/dashboard/reports?projectId=${encodeURIComponent(latestReportProjectId)}`);
+      return;
+    }
+    const target = document.getElementById("incoming-ai-reports");
+    target?.scrollIntoView({ behavior: "smooth", block: "center" });
+  };
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 lg:space-y-5">
       <OverviewHeroWorkspace
         user={user ?? null}
+        isDemoWorkspace={isDemoWorkspace}
         projects={projects}
         selectedProjectId={selectedProjectId}
         onSelectProject={onSelectProject}
@@ -179,6 +194,7 @@ export function DashboardOverview({
         onToggleWorkspace={onToggleWorkspace}
         {...(textareaRef ? { textareaRef } : {})}
         onRefreshWorkspace={onRefreshWorkspace}
+        onViewReports={handleViewReportsAction}
       />
 
       <OverviewMetricsRow
@@ -189,20 +205,25 @@ export function DashboardOverview({
         loading={loadingData}
       />
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      {/* Balanced 2-Column Primary Section: Left = Your Projects, Right = Incoming AI Reports */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:gap-5">
+        <RecentProjectsCard
+          projects={recentProjects}
+          loading={loadingData}
+          searchQuery={searchQuery}
+          onNewProject={onNewProject}
+        />
+
         <IncomingReportsCard
           reports={incomingReports}
           loading={loadingData}
           {...(retryingJobId ? { retryingJobId } : {})}
           onRetryReport={onRetryReport}
           onRefresh={() => void onRefreshWorkspace()}
-        />
-
-        <RecentProjectsCard
-          projects={recentProjects}
-          loading={loadingData}
-          searchQuery={searchQuery}
-          onNewProject={onNewProject}
+          onStartClientInterview={() => {
+            onWorkspaceTabChange("interview");
+            onToggleWorkspace(true);
+          }}
         />
       </div>
 
@@ -219,15 +240,6 @@ export function DashboardOverview({
       <OverviewBottomRow
         activeTelegramConnections={Object.values(telegramConnectionsByProject).reduce((sum, count) => sum + count, 0)}
         loadingTelegram={loadingData && projects.length > 0}
-        onNewDiscovery={() => {
-          onWorkspaceTabChange("paste");
-          onToggleWorkspace(true);
-          setTimeout(() => textareaRef?.current?.focus(), 60);
-        }}
-        onStartInterview={() => {
-          onWorkspaceTabChange("interview");
-          onToggleWorkspace(true);
-        }}
       />
     </div>
   );

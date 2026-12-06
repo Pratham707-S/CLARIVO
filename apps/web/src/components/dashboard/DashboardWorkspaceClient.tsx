@@ -332,6 +332,11 @@ export function DashboardWorkspaceClient() {
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
         onNewProject={() => setNewProjectModalOpen(true)}
+        onQuickStartGuide={() => {
+          setWorkspaceTab("paste");
+          setWorkspaceExpanded(true);
+          setTimeout(() => textareaRef.current?.focus(), 80);
+        }}
         user={user}
         isDemoWorkspace={isDemoWorkspace}
         notifications={notifications}
@@ -360,6 +365,7 @@ export function DashboardWorkspaceClient() {
 
         <DashboardOverview
           user={user}
+          isDemoWorkspace={isDemoWorkspace}
           projects={projects}
           overviewsByProject={overviewsByProject}
           telegramConnectionsByProject={telegramConnectionsByProject}

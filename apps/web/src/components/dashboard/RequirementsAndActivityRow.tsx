@@ -114,22 +114,16 @@ export function RequirementsAndActivityRow({
           <div className="mt-4 flex flex-col items-center gap-5 sm:flex-row">
             <RequirementDonutChart segments={segments} total={totalClassified} />
 
-            <div className="w-full flex-1 space-y-2">
-              {segments.map((seg) => {
-                const pct = totalClassified > 0 ? Math.round((seg.value / totalClassified) * 100) : 0;
-                return (
-                  <div key={seg.id} className="flex items-center justify-between gap-2 text-[12.5px]">
-                    <div className="flex items-center gap-2">
-                      <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: seg.color }} />
-                      <span className="font-medium text-[#10152E]">{seg.label}</span>
-                    </div>
-                    <div className="flex items-center gap-3 tabular-nums">
-                      <span className="font-bold text-[#10152E]">{seg.value}</span>
-                      <span className="w-8 text-right text-[11px] font-medium text-[#526080]">{pct}%</span>
-                    </div>
+            <div className="w-full flex-1 space-y-2.5">
+              {segments.map((seg) => (
+                <div key={seg.id} className="flex items-center justify-between gap-2 text-[13px]">
+                  <div className="flex items-center gap-2">
+                    <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: seg.color }} />
+                    <span className="font-medium text-[#10152E]">{seg.label}</span>
                   </div>
-                );
-              })}
+                  <span className="font-bold text-[#10152E] tabular-nums">{seg.value}</span>
+                </div>
+              ))}
 
               {/* Separate AI Suggestions indicator (never mixed with Confirmed) */}
               <div className="mt-2 flex items-center justify-between border-t border-white/75 pt-2 text-[12px]">

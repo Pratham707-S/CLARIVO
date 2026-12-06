@@ -153,9 +153,17 @@ test("get-started page renders role cards, interactive demo, and safe auth/clien
   await page.getByRole("button", { name: /Try as Client/i }).click();
   await expect(page.getByRole("button", { name: /Open Demo Client Intake/i })).toBeVisible();
 
+  await page.route("**/api/v1/auth/me", (route) =>
+    route.fulfill({
+      status: 401,
+      contentType: "application/json",
+      body: JSON.stringify({ error: { code: "UNAUTHENTICATED", message: "Auth required", requestId: "e2e" } }),
+    }),
+  );
+
   // Unauthenticated client entry shows honest token/sign-in panel
   await page.getByRole("button", { name: /Continue as Client/i }).click();
-  await expect(page.getByText("Client Access Required")).toBeVisible({ timeout: 15000 });
+  await expect(page.getByText("Client Access Required")).toBeVisible({ timeout: 10000 });
 });
 
 test("login and signup pages render validated forms and password visibility toggle", async ({ page }) => {
@@ -173,30 +181,15 @@ test("login and signup pages render validated forms and password visibility togg
 });
 
 test("production dashboard enforces authentication gate when unauthenticated", async ({ page }) => {
-  await page.route("**/api/v1/projects/*/telegram/connections", (route) => {
-    const isFirst = route.request().url().includes("proj-1");
-    return route.fulfill({
-      status: 200,
+  await page.route("**/api/v1/auth/me", (route) =>
+    route.fulfill({
+      status: 401,
       contentType: "application/json",
-      body: JSON.stringify({
-        connections: isFirst
-          ? [
-              {
-                id: "tg-1",
-                projectId: "proj-1",
-                clientUserId: "client-1",
-                telegramChatId: "123456789",
-                status: "ACTIVE",
-                createdAt: "2026-12-06T05:00:00.000Z",
-                revokedAt: null,
-              },
-            ]
-          : [],
-      }),
-    });
-  });
+      body: JSON.stringify({ error: { code: "UNAUTHENTICATED", message: "Auth required", requestId: "e2e" } }),
+    }),
+  );
 
-  await page.goto("/dashboard", { waitUntil: "networkidle" });
+  await page.goto("/dashboard", { waitUntil: "domcontentloaded" });
   await expect(page.getByRole("heading", { name: /Sign in to access your workspace/i })).toBeVisible();
   await expect(page.getByRole("link", { name: /Sign In/i })).toHaveAttribute("href", "/login?next=/dashboard");
   await expect(page.getByRole("link", { name: /Create Account/i })).toHaveAttribute("href", "/signup?next=/dashboard");
@@ -287,21 +280,32 @@ test("authenticated developer overview dashboard renders metrics, reports, proje
     });
   });
 
-  await page.goto("/dashboard", { waitUntil: "networkidle" });
+  await page.route("**/api/v1/projects/*/requirements", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ requirements: [] }),
+    }),
+  );
 
-  await expect(page.getByRole("heading", { name: "What are we building today?" })).toBeVisible();
+  await page.goto("/dashboard", { waitUntil: "domcontentloaded" });
+
+  await expect(page.getByRole("heading", { name: /Welcome back, pratham\./i })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Analyze a Request" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Interview a Client" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Review AI Reports" })).toBeVisible();
   await expect(page.getByText("Total Projects")).toBeVisible();
-  await expect(page.getByText("Active Client Interviews")).toBeVisible();
+  await expect(page.getByText("Active Interviews")).toBeVisible();
   await expect(page.getByText("AI Reports Ready")).toBeVisible();
-  await expect(page.getByText("Pending Developer Reviews")).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Incoming Reports" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Recent Projects" })).toBeVisible();
+  await expect(page.getByText("Pending Reviews")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Your Projects" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Incoming AI Reports" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Requirements Snapshot" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Telegram Integration" })).toBeVisible();
   await expect(page.getByText("Connected", { exact: true })).toBeVisible();
 
-  // Open 3-tab AI workspace
-  await page.getByRole("button", { name: /Start New Discovery/i }).click();
+  // Open 3-tab AI workspace via Card 1 CTA
+  await page.getByRole("button", { name: /Start Analysis/i }).click();
   await expect(page.getByRole("button", { name: "Paste Request" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Upload Files" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Start Interview" })).toBeVisible();
@@ -309,20 +313,20 @@ test("authenticated developer overview dashboard renders metrics, reports, proje
   await page.getByRole("button", { name: "Upload Files" }).click();
   await expect(page.getByText("Document Upload Parsing Not Yet Available")).toBeVisible();
 
-  await page.getByRole("button", { name: "Collapse", exact: true }).click();
+  await page.getByRole("button", { name: "Close workspace panel" }).click();
 
   if (!isMobile) {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.locator("header").scrollIntoViewIfNeeded();
     await page.screenshot({
-      path: "/Users/pratham/.gemini/antigravity/brain/faee2c33-66c4-43b2-bf7e-71e3e3168a85/overview-dashboard-desktop-1440.png",
+      path: "/Users/pratham/.gemini/antigravity/brain/faee2c33-66c4-43b2-bf7e-71e3e3168a85/overview-v4-desktop-1440.png",
     });
   } else {
     const hasOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
     expect(hasOverflow).toBe(false);
     await page.locator("header").scrollIntoViewIfNeeded();
     await page.screenshot({
-      path: "/Users/pratham/.gemini/antigravity/brain/faee2c33-66c4-43b2-bf7e-71e3e3168a85/overview-dashboard-mobile-390.png",
+      path: "/Users/pratham/.gemini/antigravity/brain/faee2c33-66c4-43b2-bf7e-71e3e3168a85/overview-v4-mobile-390.png",
     });
   }
 });

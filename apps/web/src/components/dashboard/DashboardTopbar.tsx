@@ -55,8 +55,10 @@ export function DashboardTopbar({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  const emailLocalPart = user?.email ? (user.email.split("@")[0] ?? user.email) : "Developer";
-  const initials = user?.email ? user.email.slice(0, 2).toUpperCase() : "DV";
+  const rawLocalPart = user?.email ? (user.email.split("@")[0] ?? user.email) : "Developer";
+  const displayName = isDemoWorkspace ? "Guest Developer" : rawLocalPart;
+  const displayEmail = isDemoWorkspace ? "Isolated Judge Demo Session" : (user?.email ?? "Preview Session");
+  const initials = isDemoWorkspace ? "GD" : rawLocalPart.slice(0, 2).toUpperCase();
 
   return (
     <header className="relative z-20 flex items-center justify-between gap-3 rounded-[16px] border border-white/80 bg-[linear-gradient(145deg,rgba(255,255,255,0.52)_0%,rgba(238,242,255,0.42)_100%)] px-4 py-2.5 shadow-[0_8px_28px_rgba(99,102,241,0.08),inset_0_1px_0_rgba(255,255,255,0.88)] backdrop-blur-xl sm:px-5">
@@ -72,11 +74,14 @@ export function DashboardTopbar({
         </button>
 
         <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <h1 className="truncate text-[16px] font-bold tracking-tight text-[#10152E]">Project Workspace</h1>
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            <h1 className="truncate text-[14px] font-bold tracking-tight text-[#10152E] sm:text-[16px]">
+              Project Workspace
+            </h1>
             {isDemoWorkspace ? (
-              <span className="shrink-0 rounded-md border border-blue-200 bg-blue-50/85 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[#2563EB]">
-                Demo Workspace
+              <span className="shrink-0 whitespace-nowrap rounded-md border border-blue-200 bg-blue-50/85 px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-wider text-[#2563EB] sm:px-2 sm:text-[10px]">
+                <span className="sm:hidden">Demo</span>
+                <span className="hidden sm:inline">Demo Workspace</span>
               </span>
             ) : previewMode ? (
               <span className="shrink-0 rounded-md border border-[#DDD6FE] bg-white/75 px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-wider text-[#7047EB]">
@@ -185,8 +190,8 @@ export function DashboardTopbar({
               {initials}
             </span>
             <span className="hidden leading-tight sm:block">
-              <span className="block max-w-[130px] truncate text-[12px] font-semibold text-[#10152E]">
-                {emailLocalPart}
+              <span className="block max-w-[140px] truncate text-[12px] font-semibold text-[#10152E]">
+                {displayName}
               </span>
               <span className="block text-[10px] font-medium text-[#526080]">Developer</span>
             </span>
@@ -203,10 +208,8 @@ export function DashboardTopbar({
                 className="absolute right-0 mt-2 w-56 rounded-[14px] border border-white/90 bg-white/95 p-2 shadow-[0_18px_40px_-10px_rgba(37,99,235,0.2)] backdrop-blur-xl"
               >
                 <div className="border-b border-slate-200/70 px-2.5 py-2">
-                  <p className="truncate text-[12px] font-bold text-[#10152E]">{user?.email ?? "Preview Session"}</p>
-                  <p className="text-[11px] text-[#526080]">
-                    {previewMode ? "Isolated UI Preview" : "Authenticated Workspace"}
-                  </p>
+                  <p className="truncate text-[12px] font-bold text-[#10152E]">{displayName}</p>
+                  <p className="truncate text-[11px] text-[#526080]">{displayEmail}</p>
                 </div>
                 {user && onLogout ? (
                   <button

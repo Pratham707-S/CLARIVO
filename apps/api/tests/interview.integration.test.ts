@@ -107,6 +107,56 @@ class ReviewThenContinueProvider implements AIProvider {
   }
 }
 
+class ConversationExtractionProvider implements AIProvider {
+  async analyze(input: AIAnalysisInput): Promise<AnalysisOutput> {
+    const source = input.messages[0]!;
+    return {
+      projectObjective: "Understand an unfamiliar membership service.",
+      requirements: [
+        {
+          description: "The membership service must let customers reserve a recurring session.",
+          category: "FUNCTIONAL",
+          classification: "CONFIRMED",
+          evidence: [
+            {
+              sourceMessageId: source.id,
+              quotation: "Customers can reserve a recurring session.",
+              startOffset: source.content.indexOf("Customers can reserve a recurring session."),
+              endOffset: source.content.indexOf("Customers can reserve a recurring session.") +
+                Array.from("Customers can reserve a recurring session.").length,
+            },
+          ],
+          unresolvedDecisions: [],
+          dependencyCandidates: [],
+          contradictionCandidates: [],
+        },
+      ],
+      clarificationQuestions: [],
+      clientResponsibilities: [],
+      scopeAmbiguities: [],
+      briefDraft: {
+        objective: "Understand an unfamiliar membership service.",
+        scope: [],
+        deliverables: [],
+        nonFunctionalRequirements: [],
+        clientResponsibilities: [],
+        unresolvedDecisions: [],
+      },
+    };
+  }
+
+  async interpretInterview(): Promise<InterviewInterpretation> {
+    return {
+      intent: "ANSWER",
+      summary: "The client provided more project context.",
+      assistantMessage: "Thanks, I recorded that project detail.",
+      requirementProposals: [],
+      nextQuestion: null,
+      requiresHumanReview: false,
+    };
+  }
+}
+
 async function register(app: ReturnType<typeof createApp>, email: string) {
   const agent = request.agent(app);
   const response = await agent.post("/api/v1/auth/register").send({ email, password: "correct horse battery staple" });
@@ -272,5 +322,115 @@ describe("adaptive client interview", () => {
 
     const history = await owner.agent.get(`/api/v1/projects/${projectId}/interviews/${sessionId}/history`);
     expect(history.body.turns.some((turn: { content: string }) => turn.content.includes("45-day"))).toBe(true);
+  });
+
+  it("extracts requirements from conversation-only projects and deduplicates repeated passes", async () => {
+    const app = createApp({ prisma, aiProvider: new ConversationExtractionProvider() });
+    const owner = await register(app, `interview-extraction-${Date.now()}@example.com`);
+    const project = await owner.agent
+      .post("/api/v1/projects")
+      .set("x-csrf-token", owner.csrf)
+      .set("idempotency-key", "conversation-extraction-project")
+      .send({ name: "Membership service" });
+    expect(project.status).toBe(201);
+    const projectId = project.body.project.id as string;
+    const sourceContent = "Customers can reserve a recurring session.";
+    const source = await owner.agent
+      .post(`/api/v1/projects/${projectId}/messages`)
+      .set("x-csrf-token", owner.csrf)
+      .set("idempotency-key", "conversation-extraction-source")
+      .send({ content: sourceContent, channel: "website" });
+    expect(source.status).toBe(201);
+
+    const created = await owner.agent
+      .post(`/api/v1/projects/${projectId}/interviews`)
+      .set("x-csrf-token", owner.csrf)
+      .set("idempotency-key", "conversation-extraction-session")
+      .send({});
+    expect(created.status).toBe(201);
+    const sessionId = created.body.session.id as string;
+    const response = await owner.agent
+      .post(`/api/v1/projects/${projectId}/interviews/${sessionId}/responses`)
+      .set("x-csrf-token", owner.csrf)
+      .set("idempotency-key", "conversation-extraction-response")
+      .send({ content: "The service should support weekly reservations.", expectedStateVersion: 1 });
+    expect(response.status).toBe(201);
+
+    const requirements = await prisma.requirement.findMany({
+      where: { projectId },
+      include: { evidence: true },
+    });
+    expect(requirements).toHaveLength(1);
+    expect(requirements[0]!.classification).toBe("CONFIRMED");
+    expect(requirements[0]!.validationStatus).toBe("VALID");
+    expect(requirements[0]!.evidence).toHaveLength(1);
+
+    const secondSource = await owner.agent
+      .post(`/api/v1/projects/${projectId}/messages`)
+      .set("x-csrf-token", owner.csrf)
+      .set("idempotency-key", "conversation-extraction-source-2")
+      .send({ content: sourceContent, channel: "website" });
+    expect(secondSource.status).toBe(201);
+    const rerun = await owner.agent
+      .post(`/api/v1/projects/${projectId}/analysis`)
+      .set("x-csrf-token", owner.csrf)
+      .set("idempotency-key", "conversation-extraction-rerun")
+      .send({});
+    expect(rerun.status).toBe(201);
+    expect(await prisma.requirement.count({ where: { projectId } })).toBe(1);
+  });
+
+  it("commits interview turn even when downstream analysis fails and retries analysis without duplicates", async () => {
+    let failAnalysis = true;
+    class PartialFailureProvider extends ConversationExtractionProvider {
+      override async analyze(input: AIAnalysisInput): Promise<AnalysisOutput> {
+        if (failAnalysis) {
+          throw new AIProviderError("AI_UNAVAILABLE", "Simulated downstream analysis failure.", true);
+        }
+        return super.analyze(input);
+      }
+    }
+
+    const app = createApp({ prisma, aiProvider: new PartialFailureProvider() });
+    const owner = await register(app, `interview-partial-${Date.now()}@example.com`);
+    const project = await owner.agent
+      .post("/api/v1/projects")
+      .set("x-csrf-token", owner.csrf)
+      .set("idempotency-key", "partial-failure-project")
+      .send({ name: "Furniture Store" });
+    expect(project.status).toBe(201);
+    const projectId = project.body.project.id as string;
+
+    const created = await owner.agent
+      .post(`/api/v1/projects/${projectId}/interviews`)
+      .set("x-csrf-token", owner.csrf)
+      .set("idempotency-key", "partial-failure-session")
+      .send({});
+    expect(created.status).toBe(201);
+    const sessionId = created.body.session.id as string;
+
+    const response = await owner.agent
+      .post(`/api/v1/projects/${projectId}/interviews/${sessionId}/responses`)
+      .set("x-csrf-token", owner.csrf)
+      .set("idempotency-key", "partial-failure-response")
+      .send({ content: "Customers can reserve a recurring session.", expectedStateVersion: 1 });
+    expect(response.status).toBe(201);
+    expect(response.body.response.status).toBe("PROCESSED");
+    expect(response.body.analysisStatus).toBe("FAILED");
+    expect(await prisma.sourceMessage.count({ where: { projectId } })).toBe(1);
+    expect(await prisma.interviewTurn.count({ where: { sessionId } })).toBe(2);
+    expect(await prisma.requirement.count({ where: { projectId } })).toBe(0);
+
+    // Retry downstream analysis safely without duplicating messages, turns, or requirements
+    failAnalysis = false;
+    const retryAnalysis = await owner.agent
+      .post(`/api/v1/projects/${projectId}/analysis`)
+      .set("x-csrf-token", owner.csrf)
+      .set("idempotency-key", "partial-failure-retry-analysis")
+      .send({});
+    expect(retryAnalysis.status).toBe(201);
+    expect(await prisma.sourceMessage.count({ where: { projectId } })).toBe(1);
+    expect(await prisma.interviewTurn.count({ where: { sessionId } })).toBe(2);
+    expect(await prisma.requirement.count({ where: { projectId } })).toBe(1);
   });
 });

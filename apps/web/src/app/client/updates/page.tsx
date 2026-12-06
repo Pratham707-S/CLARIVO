@@ -42,6 +42,10 @@ export default function ClientUpdatesPage() {
   const snapshot = clientView?.latestSharedSnapshot ?? null;
   const agreement = clientView?.agreement ?? null;
   const activity = useMemo(() => clientView?.activity ?? [], [clientView?.activity]);
+  const requirementChanges = useMemo(
+    () => clientView?.requirementChanges ?? [],
+    [clientView?.requirementChanges],
+  );
 
   const milestones: MilestoneItem[] = useMemo(() => {
     const projectCreated = Boolean(clientView?.project || intakeSession?.projectId);
@@ -96,15 +100,36 @@ export default function ClientUpdatesPage() {
   const progressPct = Math.round((completedCount / milestones.length) * 100);
   const currentMilestone = milestones.find((m) => m.status === "In Progress") ?? milestones[completedCount - 1] ?? null;
 
+  const combinedEvents = useMemo(() => {
+    const auditItems = activity.map((ev) => ({
+      id: ev.id,
+      action: ev.action,
+      createdAt: ev.createdAt,
+      title: ev.action.replace(/_/g, " "),
+      detail: null as string | null,
+    }));
+    const revisionItems = requirementChanges.map((rev) => ({
+      id: `rev-${rev.id}`,
+      action: "REQUIREMENT_REVISED",
+      createdAt: rev.createdAt,
+      title: `Requirement updated to v${rev.version}`,
+      detail: `${rev.description}${rev.changeReason ? ` (${rev.changeReason})` : ""}`,
+    }));
+    const seenIds = new Set(auditItems.map((i) => i.id));
+    return [...auditItems, ...revisionItems.filter((r) => !seenIds.has(r.id))].sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+    );
+  }, [activity, requirementChanges]);
+
   const filteredActivity = useMemo(() => {
-    if (filter === "ALL") return activity;
-    return activity.filter((ev) => {
+    if (filter === "ALL") return combinedEvents;
+    return combinedEvents.filter((ev) => {
       if (filter === "DISCOVERY") return ev.action.includes("INTERVIEW") || ev.action.includes("SOURCE_MESSAGE");
       if (filter === "REQUIREMENTS") return ev.action.includes("REQUIREMENT");
-      if (filter === "APPROVALS") return ev.action.includes("BRIEF") || ev.action.includes("AGREEMENT");
+      if (filter === "APPROVALS") return ev.action.includes("BRIEF") || ev.action.includes("AGREEMENT") || ev.action.includes("TECHNICAL_PLAN");
       return true;
     });
-  }, [activity, filter]);
+  }, [combinedEvents, filter]);
 
   function categorizeEvent(action: string): { label: string; className: string } {
     if (action.includes("REQUIREMENT")) {

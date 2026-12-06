@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import { AppError } from "../http/errors.js";
+import { getProjectClientView } from "./client-view.js";
 import {
   completeInterview,
   ensureNextQuestion,
@@ -184,6 +185,53 @@ export async function skipPublicIntakeQuestion(
 export async function getPublicIntakeSession(prisma: PrismaClient, input: { sessionId: string; sessionToken: string }) {
   const access = await findSession(prisma, input.sessionId, input.sessionToken);
   return getInterviewView(prisma, access.interviewSessionId);
+}
+
+export async function getPublicIntakeClientView(
+  prisma: PrismaClient,
+  input: { sessionId: string; sessionToken: string },
+) {
+  const access = await findSession(prisma, input.sessionId, input.sessionToken);
+  return getProjectClientView(prisma, {
+    projectId: access.projectId,
+    interviewSessionId: access.interviewSessionId,
+  });
+}
+
+export async function answerPublicIntakeClarification(
+  prisma: PrismaClient,
+  input: { sessionId: string; sessionToken: string; clarificationId: string; answer: string },
+) {
+  const access = await findSession(prisma, input.sessionId, input.sessionToken);
+  const answer = input.answer.trim();
+  if (!answer) throw new AppError("VALIDATION_ERROR", "An answer is required.", 400);
+  const existing = await prisma.clarification.findFirst({
+    where: { id: input.clarificationId, projectId: access.projectId },
+  });
+  if (!existing) throw new AppError("CLARIFICATION_NOT_FOUND", "The requested clarification was not found.", 404);
+  return prisma.$transaction(async (transaction) => {
+    const sourceMessage = await transaction.sourceMessage.create({
+      data: { projectId: access.projectId, content: answer, channel: "website-intake" },
+    });
+    const updated = await transaction.clarification.update({
+      where: { id: existing.id },
+      data: { status: "RESOLVED" },
+    });
+    await transaction.auditEvent.create({
+      data: {
+        projectId: access.projectId,
+        actorId: access.ownerUserId,
+        action: "CLARIFICATION_RESOLVED",
+        metadata: {
+          clarificationId: existing.id,
+          answer,
+          sourceMessageId: sourceMessage.id,
+          channel: "public-intake",
+        },
+      },
+    });
+    return { clarification: updated };
+  });
 }
 
 export async function completePublicIntake(

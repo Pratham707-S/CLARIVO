@@ -119,7 +119,8 @@ export async function refreshDraftReport(prisma: PrismaClient, projectId: string
   const content = {
     ...previous,
     projectTitle: project.name,
-    projectSummary: previous.projectSummary ?? null,
+    objective: previous.objective ?? previous.projectSummary ?? null,
+    projectSummary: previous.projectSummary ?? previous.objective ?? null,
     requirements,
     confirmedRequirements: requirements.filter((item) => item.classification === "CONFIRMED"),
     unclearRequirements: requirements.filter((item) => item.classification === "UNCLEAR"),

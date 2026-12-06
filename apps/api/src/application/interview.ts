@@ -7,6 +7,7 @@ import { projectMembership } from "./projects.js";
 import type { AIProvider, AIProviderInvocationTelemetry } from "../integrations/ai/provider.js";
 import { AIProviderError } from "../integrations/ai/provider.js";
 import { enqueueReportRefresh } from "./report.js";
+import { runProjectAnalysis } from "./analysis.js";
 
 type InterviewDependencies = { prisma: PrismaClient; provider: AIProvider; model: string };
 
@@ -139,7 +140,7 @@ export async function submitInterviewResponse(
     const conversational = withAssistantMessage(parsed.data);
     await applyInterpretation(dependencies.prisma, input, response.id, response.sourceMessageId, conversational);
     const providerTelemetry = dependencies.provider.getLastInvocationTelemetry?.();
-    return finalizeResponse(dependencies.prisma, { ...input, scope, requestHash }, conversational, response.id, {
+    return finalizeResponse(dependencies, { ...input, scope, requestHash }, conversational, response.id, {
       providerMs,
       contextMessages: recentSourceMessages.length,
       ...(providerTelemetry ? { providerTelemetry } : {}),
@@ -388,12 +389,13 @@ async function applyInterpretation(
 }
 
 async function finalizeResponse(
-  prisma: PrismaClient,
+  dependencies: InterviewDependencies,
   input: { sessionId: string; userId: string; idempotencyKey: string; scope: string; requestHash: string },
   interpretation: InterviewInterpretation,
   responseId: string,
   telemetry: { providerMs: number; contextMessages: number; providerTelemetry?: AIProviderInvocationTelemetry },
 ) {
+  const { prisma } = dependencies;
   const result = await prisma.$transaction(async (transaction) => {
     const response = await transaction.interviewResponse.findUniqueOrThrow({ where: { id: responseId } });
     const session = await transaction.interviewSession.findUniqueOrThrow({ where: { id: input.sessionId } });
@@ -479,13 +481,22 @@ async function finalizeResponse(
   )
     await ensureNextQuestion(prisma, input.sessionId);
   const session = await getInterviewView(prisma, input.sessionId);
+  let analysisStatus: "SUCCEEDED" | "FAILED" | "IN_PROGRESS" = "SUCCEEDED";
+  try {
+    await runProjectAnalysis(
+      dependencies,
+      { projectId: result.projectId, idempotencyKey: `interview-analysis-${input.sessionId}-${session.stateVersion}` },
+    );
+  } catch (error) {
+    analysisStatus = error instanceof AppError && error.code === "ANALYSIS_IN_PROGRESS" ? "IN_PROGRESS" : "FAILED";
+  }
   const report = await enqueueReportRefresh(prisma, result.projectId, session.stateVersion);
   const requirements = await prisma.requirement.findMany({
     where: { projectId: result.projectId },
     orderBy: { createdAt: "asc" },
     include: { evidence: true },
   });
-  return { session, response: { id: responseId, status: "PROCESSED", interpretation }, requirements, report };
+  return { session, response: { id: responseId, status: "PROCESSED", interpretation }, requirements, report, analysisStatus };
 }
 
 export function withAssistantMessage(interpretation: InterviewInterpretation): InterviewInterpretation {

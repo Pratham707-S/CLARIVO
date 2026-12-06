@@ -240,7 +240,7 @@ export default function ClientInterviewPage() {
     try {
       await clarivoApi.auth.me();
       setIsAuthenticated(true);
-      const projectsRes = await clarivoApi.projects.list();
+      const projectsRes = await clarivoApi.projects.list(undefined, "client");
       const requestedProjectId = new URLSearchParams(window.location.search).get("projectId");
       const clientProject = selectClientProject(projectsRes.projects, requestedProjectId);
       if (!clientProject) {
@@ -508,28 +508,30 @@ export default function ClientInterviewPage() {
 
       const nextMessages = [...messages, optimisticMsg];
       setMessages(nextMessages);
-      setDraft("");
-      setAttachments([]);
 
       const idempotencyKey = retryIdempotencyKey ?? createIdempotencyKey("msg");
 
       try {
-        let payload: PublicIntakeResponsePayload;
+        let payload: PublicIntakeResponsePayload & { analysisStatus?: "SUCCEEDED" | "FAILED" | "IN_PROGRESS" };
         if (stored.mode === "public" && stored.sessionToken) {
           payload = (await publicIntakeApi.message(
             stored.sessionId,
             stored.sessionToken,
             { content: combinedContent, expectedStateVersion: session.stateVersion },
             idempotencyKey,
-          )) as PublicIntakeResponsePayload;
+          )) as PublicIntakeResponsePayload & { analysisStatus?: "SUCCEEDED" | "FAILED" | "IN_PROGRESS" };
         } else {
-          payload = await clientAuthenticatedApi.submitInterviewResponse(
+          payload = (await clientAuthenticatedApi.submitInterviewResponse(
             stored.projectId,
             stored.sessionId,
             { content: combinedContent, expectedStateVersion: session.stateVersion },
             idempotencyKey,
-          );
+          )) as PublicIntakeResponsePayload & { analysisStatus?: "SUCCEEDED" | "FAILED" | "IN_PROGRESS" };
         }
+
+        // Clear the composer only after the backend confirms persistence.
+        setDraft("");
+        setAttachments([]);
 
         const interpretation = payload.response?.interpretation ?? null;
         const assistantContent =
@@ -606,10 +608,15 @@ export default function ClientInterviewPage() {
               message: "Your intake session is invalid or expired. Please request a new authorized link.",
               blocked: true,
             });
-          } else if (err.status === 503 || err.code.startsWith("AI_")) {
+          } else if (
+            err.status === 502 ||
+            err.status === 503 ||
+            err.code === "INVALID_AI_OUTPUT" ||
+            err.code.startsWith("AI_")
+          ) {
             setError({
               code: err.code,
-              message: "CLARIVO AI is temporarily unavailable. Your message is preserved — click Retry to send it.",
+              message: "We couldn't finish processing that message right now. Your draft is preserved — click Retry.",
               retryable: true,
             });
           } else {
@@ -1232,21 +1239,27 @@ export default function ClientInterviewPage() {
                               {session.currentQuestion.question}
                             </p>
                             <div className="mt-3 flex flex-wrap gap-2">
-                              <button
-                                type="button"
-                                onClick={() => void sendMessage("Yes, I need this for my project.")}
-                                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[linear-gradient(135deg,#2563EB_0%,#7C3AED_100%)] px-3.5 py-1.5 text-[12px] font-semibold text-white shadow-xs transition hover:brightness-105"
-                              >
-                                <Check className="h-3.5 w-3.5" />
-                                <span>Yes, I need this</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => void sendMessage("No, this is not required for my project.")}
-                                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 py-1.5 text-[12px] font-semibold text-[#334155] transition hover:bg-slate-50"
-                              >
-                                <span>Not required</span>
-                              </button>
+                              {/^(do|does|did|would|will|should|can|could|is|are|have|has)\b/i.test(
+                                session.currentQuestion.question.trim(),
+                              ) ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => void sendMessage("Yes, I need this for my project.")}
+                                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[linear-gradient(135deg,#2563EB_0%,#7C3AED_100%)] px-3.5 py-1.5 text-[12px] font-semibold text-white shadow-xs transition hover:brightness-105"
+                                  >
+                                    <Check className="h-3.5 w-3.5" />
+                                    <span>Yes, I need this</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => void sendMessage("No, this is not required for my project.")}
+                                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 py-1.5 text-[12px] font-semibold text-[#334155] transition hover:bg-slate-50"
+                                  >
+                                    <span>Not required</span>
+                                  </button>
+                                </>
+                              ) : null}
                               <button
                                 type="button"
                                 onClick={() =>

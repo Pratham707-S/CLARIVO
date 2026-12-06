@@ -654,7 +654,7 @@ export function TelegramIntegrationClient() {
                       >
                         <div className="flex items-center justify-between gap-3">
                           <span className="text-[11px] font-bold">
-                            {turn.role === "CLIENT" ? "Client · Telegram" : "CLARIVO AI"}
+                            {turn.role === "CLIENT" ? "Client" : "CLARIVO AI"}
                           </span>
                           <time className="text-[10px] text-[#8190B0]">{formatDate(turn.createdAt)}</time>
                         </div>

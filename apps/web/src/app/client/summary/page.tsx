@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import { ClientShell } from "@/components/client/ClientShell";
 import { GlassCard, GradientButton } from "@/components/dashboard/glass-primitives";
-import { loadStoredIntakeSession, type StoredIntakeSession } from "@/lib/client/intake-session-store";
+import { useClientPortalData } from "@/hooks/use-client-portal";
 
 function reportStatusLabel(status: string): string {
   if (status === "SUCCEEDED") return "Report ready";
@@ -24,15 +24,10 @@ function reportStatusLabel(status: string): string {
 }
 
 export default function ClientSummaryPage() {
-  const [stored, setStored] = useState<StoredIntakeSession | null>(null);
-  const [loaded, setLoaded] = useState(false);
+  const { loading, projects, selectedProjectId, setSelectedProjectId, clientView, actions, intakeSession } =
+    useClientPortalData();
 
-  useEffect(() => {
-    setStored(loadStoredIntakeSession());
-    setLoaded(true);
-  }, []);
-
-  if (!loaded) {
+  if (loading) {
     return (
       <div className="flex min-h-dvh items-center justify-center bg-[#EEF2FF]">
         <Loader2 className="h-7 w-7 animate-spin text-[#7047EB]" />
@@ -40,7 +35,8 @@ export default function ClientSummaryPage() {
     );
   }
 
-  if (!stored) {
+  const activeProjectId = clientView?.project?.id ?? intakeSession?.projectId ?? null;
+  if (!activeProjectId) {
     return (
       <ClientShell title="Discovery Summary" subtitle="Review your completed AI discovery">
         <GlassCard strong className="mx-auto max-w-xl p-8 text-center">
@@ -68,19 +64,30 @@ export default function ClientSummaryPage() {
     );
   }
 
-  const confirmed = stored.requirements.filter((r) => r.classification === "CONFIRMED");
-  const suggested = stored.requirements.filter((r) => r.classification === "SUGGESTED");
-  const unclear = stored.requirements.filter((r) => r.classification === "UNCLEAR" || r.classification === "MISSING");
-  const unresolvedDecisions = Array.from(new Set(stored.requirements.flatMap((r) => r.unresolvedDecisions ?? [])));
+  const activeProjectName = clientView?.project?.name ?? intakeSession?.projectName ?? "Your Project";
+  const activeStatus = clientView?.session?.status ?? intakeSession?.session?.status ?? "ACTIVE";
+  const requirements = clientView?.requirements ?? intakeSession?.requirements ?? [];
+  const confirmed = requirements.filter((r) => r.classification === "CONFIRMED");
+  const suggested = requirements.filter((r) => r.classification === "SUGGESTED");
+  const unclear = requirements.filter((r) => r.classification === "UNCLEAR" || r.classification === "MISSING");
+  const unresolvedDecisions = Array.from(new Set(requirements.flatMap((r) => r.unresolvedDecisions ?? [])));
 
-  const reportStatus = stored.report?.status ?? "NOT_STARTED";
+  const reportStatus = clientView?.report?.status ?? intakeSession?.report?.status ?? "NOT_STARTED";
+  const summaryText =
+    clientView?.brief?.objective ||
+    intakeSession?.lastInterpretation?.summary ||
+    "CLARIVO has organized your conversation into confirmed requirements, AI suggestions, and open decisions for your developer.";
 
   return (
     <ClientShell
       title="Discovery Summary"
       subtitle="Collected requirements, unresolved decisions, and developer report status"
-      projectName={stored.projectName}
-      interviewStatus={stored.session.status}
+      projectName={activeProjectName}
+      interviewStatus={activeStatus}
+      actionCount={actions.length}
+      projects={projects}
+      selectedProjectId={selectedProjectId}
+      onSelectProject={setSelectedProjectId}
     >
       <div className="mx-auto max-w-5xl space-y-6">
         {/* Top Banner */}
@@ -89,15 +96,10 @@ export default function ClientSummaryPage() {
             <div className="space-y-1.5">
               <div className="inline-flex items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50/90 px-3 py-1 text-[12px] font-semibold text-emerald-800">
                 <CheckCircle2 className="h-3.5 w-3.5" />
-                <span>
-                  {stored.session.status === "COMPLETED" ? "Discovery Completed" : `Session: ${stored.session.status}`}
-                </span>
+                <span>{activeStatus === "COMPLETED" ? "Discovery Completed" : `Session: ${activeStatus}`}</span>
               </div>
-              <h2 className="text-[22px] font-extrabold text-[#0f172a]">{stored.projectName}</h2>
-              <p className="max-w-2xl text-[13.5px] leading-relaxed text-[#475569]">
-                {stored.lastInterpretation?.summary ||
-                  "CLARIVO has organized your conversation into confirmed requirements, AI suggestions, and open decisions for your developer."}
-              </p>
+              <h2 className="text-[22px] font-extrabold text-[#0f172a]">{activeProjectName}</h2>
+              <p className="max-w-2xl text-[13.5px] leading-relaxed text-[#475569]">{summaryText}</p>
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5">

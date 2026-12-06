@@ -67,6 +67,7 @@ export function DiscoveryStudioClient() {
   const projectsRef = useRef<ProjectSummary[]>([]);
   projectsRef.current = projects;
   const requestSeqRef = useRef(0);
+  const autoAnalyzedProjectsRef = useRef<Set<string>>(new Set());
 
   const [messages, setMessages] = useState<ProjectSourceMessage[]>([]);
   const [requirements, setRequirements] = useState<ProjectRequirementItem[]>([]);
@@ -98,12 +99,42 @@ export function DiscoveryStudioClient() {
       if (signal?.aborted || reqSeq !== requestSeqRef.current) return;
 
       const loadedMessages = detailRes.project.messages ?? [];
-      const loadedRequirements = reqRes.requirements;
+      let loadedRequirements = reqRes.requirements;
+      let loadedClarifications = clarRes.clarifications;
+      let loadedConflicts = confRes.conflicts;
+      let loadedOverview = ovRes;
+
+      if (
+        loadedMessages.length > 0 &&
+        loadedRequirements.length === 0 &&
+        !autoAnalyzedProjectsRef.current.has(projectId)
+      ) {
+        autoAnalyzedProjectsRef.current.add(projectId);
+        try {
+          await clarivoApi.projects.runAnalysis(projectId, makeIdempotencyKey("discovery-auto-analysis"));
+          if (signal?.aborted || reqSeq !== requestSeqRef.current) return;
+          const [nextReqRes, nextClarRes, nextConfRes, nextOvRes] = await Promise.all([
+            clarivoApi.projects.requirements(projectId, signal),
+            clarivoApi.projects.clarifications(projectId, signal),
+            clarivoApi.projects.conflicts(projectId, signal),
+            projectPortalApi.overview(projectId, signal),
+          ]);
+          if (signal?.aborted || reqSeq !== requestSeqRef.current) return;
+          loadedRequirements = nextReqRes.requirements;
+          loadedClarifications = nextClarRes.clarifications;
+          loadedConflicts = nextConfRes.conflicts;
+          loadedOverview = nextOvRes;
+        } catch (analysisErr) {
+          if (analysisErr instanceof DOMException && analysisErr.name === "AbortError") return;
+          // Keep discovery view responsive even if background extraction could not run.
+        }
+      }
+
       setMessages(loadedMessages);
       setRequirements(loadedRequirements);
-      setClarifications(clarRes.clarifications);
-      setConflicts(confRes.conflicts);
-      setOverview(ovRes);
+      setClarifications(loadedClarifications);
+      setConflicts(loadedConflicts);
+      setOverview(loadedOverview);
       setDiscoveryLoadedProjectId(projectId);
 
       // Load previous wording for revised requirements

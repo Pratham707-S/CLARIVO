@@ -162,23 +162,41 @@ export async function updateClarification(
       throw new AppError("CLARIFICATION_NOT_FOUND", "The requested clarification could not be found.", 404);
     if (clarification.status !== "OPEN")
       throw new AppError("CLARIFICATION_ALREADY_CLOSED", "This clarification is already closed.", 409);
-    if (input.status === "RESOLVED" && (!input.answer || !input.sourceMessageId))
+    const trimmedAnswer = input.answer?.trim();
+    if (input.status === "RESOLVED" && !trimmedAnswer)
       throw new AppError(
         "CLARIFICATION_EVIDENCE_REQUIRED",
-        "A resolved clarification needs an answer and a source message.",
+        "A resolved clarification needs an answer.",
         422,
       );
-    if (input.sourceMessageId) {
+    let sourceMessageId = input.sourceMessageId;
+    if (sourceMessageId) {
       const message = await transaction.sourceMessage.findFirst({
-        where: { id: input.sourceMessageId, projectId: input.projectId },
+        where: { id: sourceMessageId, projectId: input.projectId },
       });
       if (!message)
         throw new AppError("SOURCE_MESSAGE_NOT_FOUND", "The source message does not belong to this project.", 404);
+    } else if (input.status === "RESOLVED" && trimmedAnswer) {
+      const createdMessage = await transaction.sourceMessage.create({
+        data: { projectId: input.projectId, content: trimmedAnswer, channel: "client-portal" },
+      });
+      sourceMessageId = createdMessage.id;
     }
     const updated = await transaction.clarification.update({
       where: { id: input.clarificationId },
       data: { status: input.status },
     });
+    if (input.status === "RESOLVED" && clarification.requirementId) {
+      const remainingOpen = await transaction.clarification.count({
+        where: { projectId: input.projectId, requirementId: clarification.requirementId, status: "OPEN" },
+      });
+      if (remainingOpen === 0) {
+        await transaction.requirement.update({
+          where: { id: clarification.requirementId },
+          data: { clarificationStatus: "RESOLVED" },
+        });
+      }
+    }
     await transaction.auditEvent.create({
       data: {
         projectId: input.projectId,
@@ -186,8 +204,8 @@ export async function updateClarification(
         action: `CLARIFICATION_${input.status}`,
         metadata: {
           clarificationId: input.clarificationId,
-          answer: input.answer,
-          sourceMessageId: input.sourceMessageId,
+          answer: trimmedAnswer,
+          sourceMessageId,
         },
       },
     });
@@ -302,7 +320,7 @@ export async function recomputeBlockers(prisma: PrismaClient, input: { projectId
           projectId: input.projectId,
           requirementId: requirement.id,
           kind: "REQUIREMENT",
-          description: `Requirement ${requirement.id} is unresolved or has invalid evidence.`,
+          description: `"${requirement.description.length > 72 ? `${requirement.description.slice(0, 69)}...` : requirement.description}" is unresolved or has invalid evidence.`,
         });
     for (const conflict of conflicts)
       blockers.push({

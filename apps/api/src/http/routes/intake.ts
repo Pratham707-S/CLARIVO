@@ -1,5 +1,6 @@
 import { Router } from "express";
 import type { PrismaClient } from "@prisma/client";
+import { z } from "zod";
 import {
   CompleteInterviewSchema,
   CreateIntakeLinkSchema,
@@ -8,8 +9,10 @@ import {
   SkipInterviewQuestionSchema,
 } from "@clarivo/contracts";
 import {
+  answerPublicIntakeClarification,
   createIntakeLink,
   completePublicIntake,
+  getPublicIntakeClientView,
   getPublicIntakeSession,
   revokeIntakeLink,
   startPublicIntake,
@@ -119,6 +122,38 @@ export function intakeRouter(dependencies: { prisma: PrismaClient; provider: AIP
       next(error);
     }
   });
+
+  router.get("/api/v1/public/intake/sessions/:sessionId/client-view", async (request, response, next) => {
+    try {
+      response.json(
+        await getPublicIntakeClientView(dependencies.prisma, {
+          sessionId: param(request.params.sessionId),
+          sessionToken: sessionToken(request),
+        }),
+      );
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post(
+    "/api/v1/public/intake/sessions/:sessionId/clarifications/:clarificationId",
+    async (request, response, next) => {
+      try {
+        const body = parseBody(z.object({ answer: z.string().min(1).max(2000) }), request.body);
+        response.json(
+          await answerPublicIntakeClarification(dependencies.prisma, {
+            sessionId: param(request.params.sessionId),
+            sessionToken: sessionToken(request),
+            clarificationId: param(request.params.clarificationId),
+            answer: body.answer,
+          }),
+        );
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
 
   router.post("/api/v1/public/intake/sessions/:sessionId/messages", async (request, response, next) => {
     try {

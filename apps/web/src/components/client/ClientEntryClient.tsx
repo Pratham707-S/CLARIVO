@@ -24,14 +24,16 @@ export function ClientEntryClient() {
     void (async () => {
       try {
         await clarivoApi.auth.me();
-        const result = await clarivoApi.projects.list();
+        const result = await clarivoApi.projects.list(undefined, "client");
         if (!cancelled) setProjects(result.projects.filter((project) => project.role === "CLIENT"));
       } catch (cause) {
         if (!cancelled) {
           setError(
             cause instanceof ClarivoApiError && cause.status === 401
               ? "Please sign in as the invited client to continue."
-              : "Unable to load your assigned project.",
+              : cause instanceof ClarivoApiError && cause.status === 403
+                ? "This account is not authorized for the Client Portal."
+                : "Unable to load your assigned project.",
           );
         }
       } finally {

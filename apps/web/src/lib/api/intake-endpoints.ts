@@ -1,5 +1,6 @@
 import { CompleteInterviewSchema, PublicIntakeMessageSchema, PublicIntakeStartSchema } from "@clarivo/contracts";
 import { apiRequest } from "./client";
+import type { ClientViewResponse, InterviewSessionView } from "./client-portal";
 
 export type PublicIntakeStartInput = (typeof PublicIntakeStartSchema)["_output"];
 export type PublicIntakeMessageInput = (typeof PublicIntakeMessageSchema)["_output"];
@@ -17,10 +18,28 @@ export const publicIntakeApi = {
       },
     ),
   session: (sessionId: string, sessionToken: string) =>
-    apiRequest<{ session: unknown }>(`/api/v1/public/intake/sessions/${encodeURIComponent(sessionId)}`, {
+    apiRequest<{ session: InterviewSessionView }>(`/api/v1/public/intake/sessions/${encodeURIComponent(sessionId)}`, {
       headers: { "X-Clarivo-Intake-Session": sessionToken },
       includeCsrf: false,
     }),
+  clientView: (sessionId: string, sessionToken: string) =>
+    apiRequest<ClientViewResponse>(
+      `/api/v1/public/intake/sessions/${encodeURIComponent(sessionId)}/client-view`,
+      {
+        headers: { "X-Clarivo-Intake-Session": sessionToken },
+        includeCsrf: false,
+      },
+    ),
+  answerClarification: (sessionId: string, sessionToken: string, clarificationId: string, answer: string) =>
+    apiRequest<unknown>(
+      `/api/v1/public/intake/sessions/${encodeURIComponent(sessionId)}/clarifications/${encodeURIComponent(clarificationId)}`,
+      {
+        method: "POST",
+        body: { answer },
+        headers: { "X-Clarivo-Intake-Session": sessionToken },
+        includeCsrf: false,
+      },
+    ),
   message: (sessionId: string, sessionToken: string, input: PublicIntakeMessageInput, idempotencyKey: string) =>
     apiRequest<unknown>(`/api/v1/public/intake/sessions/${encodeURIComponent(sessionId)}/messages`, {
       method: "POST",

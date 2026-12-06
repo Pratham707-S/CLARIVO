@@ -153,9 +153,7 @@ function ModuleNode({ data }: NodeProps<Node<ModuleNodeData>>) {
           ) : null}
         </ul>
       ) : null}
-      {!isRoot ? (
-        <Handle type="source" position={Position.Bottom} className="!border-2 !border-[#7047EB] !bg-white" />
-      ) : null}
+      <Handle type="source" position={Position.Bottom} className="!border-2 !border-[#7047EB] !bg-white" />
     </div>
   );
 }
@@ -264,7 +262,16 @@ export function BlueprintStudioClient() {
   const [planning, setPlanning] = useState(false);
   const [selectedModuleCategory, setSelectedModuleCategory] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<BlueprintTab>("blueprint");
+  const [isCanvasExpanded, setIsCanvasExpanded] = useState(false);
   const canvasRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const onFullscreenChange = () => {
+      if (!document.fullscreenElement) setIsCanvasExpanded(false);
+    };
+    document.addEventListener("fullscreenchange", onFullscreenChange);
+    return () => document.removeEventListener("fullscreenchange", onFullscreenChange);
+  }, []);
 
   const selectedProject = projects.find((project) => project.id === selectedProjectId) ?? projects[0] ?? null;
   const isDemoWorkspace = Boolean(user?.email.endsWith("@demo.clarivo.invalid"));
@@ -385,12 +392,13 @@ export function BlueprintStudioClient() {
     () => buildGraph(selectedProject?.name ?? "Project Blueprint", requirements, dependencies),
     [dependencies, requirements, selectedProject?.name],
   );
-  const selectedModule =
-    graph.modules.find((module) => module.category === selectedModuleCategory) ?? graph.modules[0] ?? null;
+  const selectedModule = selectedModuleCategory
+    ? (graph.modules.find((module) => module.category === selectedModuleCategory) ?? null)
+    : null;
   const stats = {
-    confirmed: requirements.filter((item) => item.classification === "CONFIRMED").length,
-    decisions: requirements.filter((item) => ["UNCLEAR", "MISSING"].includes(item.classification)).length,
-    suggested: requirements.filter((item) => item.classification === "SUGGESTED").length,
+    confirmed: graph.modules.filter((module) => module.status === "CONFIRMED").length,
+    decisions: graph.modules.filter((module) => module.status === "NEEDS_DECISION").length,
+    suggested: graph.modules.filter((module) => module.status === "SUGGESTED").length,
     modules: graph.modules.length,
   };
 
@@ -563,9 +571,16 @@ export function BlueprintStudioClient() {
         ) : null}
 
         {activeTab === "blueprint" ? (
-          <div className="grid min-h-[620px] grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.65fr)_minmax(330px,0.75fr)]">
-            <div ref={canvasRef} className="min-h-[620px]">
-              <GlassCard className="relative min-h-[620px] overflow-hidden p-3">
+          <div className="grid h-[620px] grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.65fr)_minmax(330px,0.75fr)]">
+            <div
+              ref={canvasRef}
+              className={
+                isCanvasExpanded
+                  ? "fixed inset-4 z-50 rounded-2xl bg-slate-50 shadow-2xl [&:fullscreen]:inset-0 [&:fullscreen]:h-screen [&:fullscreen]:w-screen"
+                  : "h-[620px] bg-white/40 [&:fullscreen]:h-screen [&:fullscreen]:w-screen [&:fullscreen]:bg-slate-50"
+              }
+            >
+              <GlassCard className="relative h-full overflow-hidden p-3">
                 <div className="absolute left-5 top-5 z-10 flex items-center gap-1 rounded-xl border border-white bg-white/85 p-1 shadow-sm">
                   <span className="rounded-lg bg-[linear-gradient(135deg,#2563EB_0%,#7047EB_100%)] px-3 py-2 text-[12px] font-semibold text-white">
                     Visual Canvas
@@ -581,9 +596,18 @@ export function BlueprintStudioClient() {
                 <div className="absolute right-5 top-5 z-10 flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => canvasRef.current?.requestFullscreen()}
+                    onClick={() => {
+                      const next = !isCanvasExpanded;
+                      setIsCanvasExpanded(next);
+                      if (!next && document.fullscreenElement) {
+                        void document.exitFullscreen().catch(() => undefined);
+                      } else if (next && !document.fullscreenElement) {
+                        void canvasRef.current?.requestFullscreen?.().catch(() => undefined);
+                      }
+                    }}
                     aria-label="Fullscreen canvas"
-                    className="rounded-xl border border-white bg-white/85 p-2.5 text-[#10152E] shadow-sm hover:text-[#2563EB]"
+                    aria-pressed={isCanvasExpanded}
+                    className={`rounded-xl border border-white p-2.5 shadow-sm hover:text-[#2563EB] ${isCanvasExpanded ? "bg-[#2563EB] text-white hover:text-white" : "bg-white/85 text-[#10152E]"}`}
                   >
                     <Fullscreen className="h-4 w-4" />
                   </button>
@@ -638,7 +662,7 @@ export function BlueprintStudioClient() {
                 )}
               </GlassCard>
             </div>
-            <GlassCard className="min-h-[620px] overflow-hidden p-0">
+            <GlassCard className="flex h-[620px] flex-col overflow-hidden p-0">
               <div className="flex items-center justify-between border-b border-white/80 px-5 py-4">
                 <div className="flex items-center gap-2.5">
                   <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-violet-50 text-[#7047EB]">
@@ -666,7 +690,7 @@ export function BlueprintStudioClient() {
                   <span className="pb-3 text-[#526080]">Requirements {selectedModule.requirements.length}</span>
                 </div>
               ) : null}
-              <div className="space-y-4 overflow-y-auto p-5">
+              <div className="flex-1 space-y-4 overflow-y-auto p-5">
                 <p className="text-[13px] leading-relaxed text-[#34405f]">
                   {selectedModule
                     ? `This module is derived from ${selectedModule.category.toLowerCase().replaceAll("_", " ")} requirements recorded for the project.`
@@ -681,9 +705,9 @@ export function BlueprintStudioClient() {
                     <p className="mt-1 text-[10.5px] font-semibold uppercase tracking-wide text-[#526080]">
                       {requirement.classification} · {requirement.approvalStatus}
                     </p>
-                    {requirement.evidence[0] ? (
+                    {requirement.evidence[0] && (requirement.evidence[0].quotedText || requirement.evidence[0].quotation) ? (
                       <p className="mt-2 border-l-2 border-[#A78BFA] pl-2 text-[11.5px] italic text-[#526080]">
-                        “{requirement.evidence[0].quotedText}”
+                        “{requirement.evidence[0].quotedText || requirement.evidence[0].quotation}”
                       </p>
                     ) : (
                       <p className="mt-2 text-[11.5px] text-amber-700">No current-version evidence recorded.</p>

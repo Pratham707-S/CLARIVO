@@ -26,7 +26,8 @@ export function egrrRouter(dependencies: { prisma: PrismaClient }): Router {
   router.get("/api/v1/projects/:projectId/requirements/:requirementId/history", async (request, response, next) => {
     try {
       const projectId = param(request.params.projectId);
-      await projectMembership(dependencies.prisma, projectId, request.user!.id);
+      const membership = await projectMembership(dependencies.prisma, projectId, request.user!.id);
+      requireRole(membership.role, ["OWNER", "COLLABORATOR"]);
       const requirement = await dependencies.prisma.requirement.findFirst({
         where: { id: param(request.params.requirementId), projectId },
         include: { versions: { orderBy: { version: "asc" } } },
@@ -154,7 +155,8 @@ export function egrrRouter(dependencies: { prisma: PrismaClient }): Router {
   router.get("/api/v1/projects/:projectId/conflicts", async (request, response, next) => {
     try {
       const projectId = param(request.params.projectId);
-      await projectMembership(dependencies.prisma, projectId, request.user!.id);
+      const membership = await projectMembership(dependencies.prisma, projectId, request.user!.id);
+      requireRole(membership.role, ["OWNER", "COLLABORATOR"]);
       response.json({
         conflicts: await dependencies.prisma.requirementConflict.findMany({
           where: { projectId },
@@ -194,7 +196,8 @@ export function egrrRouter(dependencies: { prisma: PrismaClient }): Router {
   router.get("/api/v1/projects/:projectId/dependencies", async (request, response, next) => {
     try {
       const projectId = param(request.params.projectId);
-      await projectMembership(dependencies.prisma, projectId, request.user!.id);
+      const membership = await projectMembership(dependencies.prisma, projectId, request.user!.id);
+      requireRole(membership.role, ["OWNER", "COLLABORATOR"]);
       response.json({
         dependencies: await dependencies.prisma.requirementDependency.findMany({
           where: { projectId },
@@ -222,7 +225,8 @@ export function egrrRouter(dependencies: { prisma: PrismaClient }): Router {
   router.get("/api/v1/projects/:projectId/blockers", async (request, response, next) => {
     try {
       const projectId = param(request.params.projectId);
-      await projectMembership(dependencies.prisma, projectId, request.user!.id);
+      const membership = await projectMembership(dependencies.prisma, projectId, request.user!.id);
+      requireRole(membership.role, ["OWNER", "COLLABORATOR"]);
       response.json({
         blockers: await dependencies.prisma.projectBlocker.findMany({
           where: { projectId, status: "OPEN" },
@@ -237,7 +241,8 @@ export function egrrRouter(dependencies: { prisma: PrismaClient }): Router {
   router.get("/api/v1/projects/:projectId/activity", async (request, response, next) => {
     try {
       const projectId = param(request.params.projectId);
-      await projectMembership(dependencies.prisma, projectId, request.user!.id);
+      const membership = await projectMembership(dependencies.prisma, projectId, request.user!.id);
+      requireRole(membership.role, ["OWNER", "COLLABORATOR"]);
       response.json({
         activity: await dependencies.prisma.auditEvent.findMany({
           where: { projectId },

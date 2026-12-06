@@ -56,24 +56,116 @@ export default function ClientBlueprintPage() {
     [clientView?.requirements, intakeSession?.requirements],
   );
   const brief = clientView?.brief ?? null;
+  const persistedDependencies = clientView?.dependencies ?? [];
 
   const functional = requirements.filter((r) => r.category === "FUNCTIONAL");
   const nonFunctional = requirements.filter((r) => r.category === "NON_FUNCTIONAL");
   const deliverables = requirements.filter((r) => r.category === "DELIVERABLE");
-  const totalDependencies = requirements.reduce((acc, r) => acc + (r.dependencyCandidates?.length ?? 0), 0);
+  const totalDependencies =
+    persistedDependencies.length > 0
+      ? persistedDependencies.length
+      : requirements.reduce((acc, r) => acc + (r.dependencyCandidates?.length ?? 0), 0);
 
   const nodes: BlueprintNode[] = useMemo(() => {
-    const source =
-      tab === "journey"
-        ? functional.length > 0
-          ? functional
-          : requirements
-        : tab === "architecture"
-          ? [...nonFunctional, ...functional].slice(0, 8)
-          : tab === "modules"
-            ? requirements
-            : [...functional, ...deliverables].slice(0, 8);
+    if (tab === "architecture") {
+      const approvedPlan = clientView?.approvedTechnicalPlan;
+      const archNodes: BlueprintNode[] = [];
+      if (approvedPlan) {
+        const layers = [
+          ["Architecture Pattern", "architecture"],
+          ["Frontend Layer", "frontend"],
+          ["Backend API", "backend"],
+          ["Database & Storage", "database"],
+        ] as const;
+        for (const [label, key] of layers) {
+          const entry = approvedPlan.recommendations?.[key] as
+            | { recommendation?: string; reasoning?: string }
+            | undefined;
+          if (!entry?.recommendation) continue;
+          archNodes.push({
+            id: `arch-${key}`,
+            title: `${label}: ${entry.recommendation}`,
+            subtitle: "Developer Approved",
+            badge: "APPROVED",
+            tone: "emerald",
+            dependencies: entry.reasoning ? [entry.reasoning] : [],
+          });
+        }
+      }
+      const sysReqs = [...nonFunctional, ...deliverables].slice(0, 6).map((req) => ({
+        id: req.id,
+        title: req.description,
+        subtitle: `${req.category.replace(/_/g, " ")} · ${req.classification}`,
+        badge: req.classification,
+        tone: (req.classification === "CONFIRMED" ? "blue" : "amber") as BlueprintNode["tone"],
+        requirement: req,
+        dependencies: persistedDependencies
+          .filter((d) => d.fromRequirementId === req.id || d.toRequirementId === req.id)
+          .map((d) => `${d.status}: ${d.description}`),
+      }));
+      return [...archNodes, ...sysReqs];
+    }
 
+    if (tab === "modules") {
+      const groups: Array<{ key: string; label: string; items: typeof requirements; tone: BlueprintNode["tone"] }> = [
+        { key: "FUNCTIONAL", label: "Core Functional Capabilities", items: functional, tone: "blue" },
+        { key: "NON_FUNCTIONAL", label: "Quality, Security & Performance", items: nonFunctional, tone: "emerald" },
+        { key: "DELIVERABLE", label: "Project Deliverables", items: deliverables, tone: "purple" },
+      ];
+      return groups
+        .filter((g) => g.items.length > 0)
+        .map((g) => ({
+          id: `module-${g.key.toLowerCase()}`,
+          title: `${g.label} (${g.items.length})`,
+          subtitle: g.items
+            .slice(0, 2)
+            .map((r) => r.description)
+            .join(" · "),
+          badge: g.items.every((r) => r.classification === "CONFIRMED") ? "CONFIRMED" : "NEEDS REVIEW",
+          tone: g.tone,
+          ...(g.items[0] ? { requirement: g.items[0] } : {}),
+          dependencies: g.items.map((r) => `${r.classification}: ${r.description}`),
+        }));
+    }
+
+    if (tab === "screens") {
+      const screenBuckets = [
+        { id: "screen-landing", label: "Discovery & Catalog Screen", match: /browse|search|home|catalog|plan|landing/i },
+        { id: "screen-config", label: "Customization & Booking Screen", match: /custom|book|slot|select|pick|size|material|fabric/i },
+        { id: "screen-checkout", label: "Checkout & Payment Screen", match: /pay|upi|card|discount|order|price|checkout/i },
+        { id: "screen-tracking", label: "Status, Tracking & Receipts Screen", match: /track|deliver|sms|receipt|pdf|cancel|resched/i },
+        { id: "screen-admin", label: "Admin & Operations Console", match: /admin|reception|manager|approv|export|csv|schedule/i },
+      ];
+      const mapped = screenBuckets
+        .map((bucket) => {
+          const matched = requirements.filter((r) => bucket.match.test(r.description));
+          if (matched.length === 0) return null;
+          return {
+            id: bucket.id,
+            title: `${bucket.label} (${matched.length})`,
+            subtitle: matched[0]!.description,
+            badge: matched.every((r) => r.classification === "CONFIRMED") ? "CONFIRMED" : "IN PROGRESS",
+            tone: "purple" as const,
+            ...(matched[0] ? { requirement: matched[0] } : {}),
+            dependencies: matched.map((r) => r.description),
+          };
+        })
+        .filter((node): node is NonNullable<typeof node> => node !== null);
+      if (mapped.length > 0) return mapped;
+    }
+
+    // Default: "journey" — order user-facing workflow steps logically
+    const journeyOrder = (text: string) => {
+      if (/browse|search|view|home|catalog/i.test(text)) return 1;
+      if (/custom|select|pick|choose|slot|book/i.test(text)) return 2;
+      if (/discount|price|pay|order|checkout/i.test(text)) return 3;
+      if (/cancel|resched|track|deliver|sms|receipt|pdf/i.test(text)) return 4;
+      if (/admin|manage|approv|export/i.test(text)) return 5;
+      return 6;
+    };
+    const source = [...(functional.length > 0 ? functional : requirements)].sort(
+      (a, b) => journeyOrder(a.description) - journeyOrder(b.description),
+    );
     return source.map((req) => ({
       id: req.id,
       title: req.description,
@@ -88,9 +180,14 @@ export default function ClientBlueprintPage() {
               ? "amber"
               : "blue",
       requirement: req,
-      dependencies: (req.dependencyCandidates ?? []).map((d) => d.description),
+      dependencies:
+        persistedDependencies.length > 0
+          ? persistedDependencies
+              .filter((d) => d.fromRequirementId === req.id || d.toRequirementId === req.id)
+              .map((d) => `${d.status}: ${d.description}`)
+          : (req.dependencyCandidates ?? []).map((d) => `Proposed: ${d.description}`),
     }));
-  }, [tab, functional, nonFunctional, deliverables, requirements]);
+  }, [tab, functional, nonFunctional, deliverables, requirements, clientView?.approvedTechnicalPlan, persistedDependencies]);
 
   const selectedNode = nodes.find((n) => n.id === selectedNodeId) ?? nodes[0] ?? null;
 
@@ -423,6 +520,46 @@ export default function ClientBlueprintPage() {
             </GlassCard>
           </div>
         )}
+
+        {clientView?.approvedTechnicalPlan ? (
+          <GlassCard className="p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-[15px] font-bold text-[#0f172a]">Developer-Approved Technical Plan</h2>
+                <p className="text-[12.5px] text-[#64748b]">
+                  Confirmed architecture and stack reviewed by your developer.
+                </p>
+              </div>
+              <span className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-0.5 text-[11px] font-bold text-emerald-700">
+                Developer Approved
+              </span>
+            </div>
+            <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-4">
+              {(
+                [
+                  ["Architecture", "architecture"],
+                  ["Frontend", "frontend"],
+                  ["Backend", "backend"],
+                  ["Database", "database"],
+                ] as const
+              ).map(([label, key]) => {
+                const entry = clientView.approvedTechnicalPlan?.recommendations?.[key] as
+                  | { recommendation?: string; reasoning?: string }
+                  | undefined;
+                if (!entry?.recommendation) return null;
+                return (
+                  <div key={key} className="rounded-xl border border-white/90 bg-white/80 p-3.5">
+                    <p className="text-[11px] font-bold text-[#64748b] uppercase">{label}</p>
+                    <p className="mt-1 text-[13.5px] font-bold text-[#0f172a]">{entry.recommendation}</p>
+                    {entry.reasoning ? (
+                      <p className="mt-1 text-[12px] leading-relaxed text-[#475569]">{entry.reasoning}</p>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+          </GlassCard>
+        ) : null}
       </div>
     </ClientShell>
   );

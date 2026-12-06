@@ -50,7 +50,10 @@ export function ConnectDeveloperClient() {
       window.history.replaceState(null, "", "/connect-developer");
 
       // Confirm that the response cookies established the client session before navigating.
-      const [{ user }, { projects }] = await Promise.all([clarivoApi.auth.me(), clarivoApi.projects.list()]);
+      const [{ user }, { projects }] = await Promise.all([
+        clarivoApi.auth.me(),
+        clarivoApi.projects.list(undefined, "client"),
+      ]);
       if (user.id !== result.user.id) {
         throw new Error("The connected client session could not be verified.");
       }

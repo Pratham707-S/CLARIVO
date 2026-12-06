@@ -44,8 +44,8 @@ export default function ClientDashboardPage() {
   const agreement = clientView?.agreement ?? null;
   const latestSharedSnapshot = clientView?.latestSharedSnapshot ?? null;
   const activity = clientView?.activity ?? [];
-  const aiSummary = intakeSession?.lastInterpretation?.summary ?? null;
-  const reportStatus = intakeSession?.report?.status ?? null;
+  const aiSummary = intakeSession?.lastInterpretation?.summary ?? brief?.objective ?? null;
+  const reportStatus = clientView?.report?.status ?? intakeSession?.report?.status ?? null;
 
   const totalRequirements = requirements.length;
   const confirmedRequirements = requirements.filter((r) => r.classification === "CONFIRMED").length;

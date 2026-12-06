@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import { AnalysisOutputSchema, type AnalysisOutput } from "@clarivo/contracts";
 import { AppError } from "../http/errors.js";
-import { validateEvidence } from "./evidence.js";
+import { resolveEvidenceOffsets, validateEvidence } from "./evidence.js";
 import { AIProviderError, type AIProvider } from "../integrations/ai/provider.js";
 import { writeVersion } from "./egrr.js";
 
@@ -26,9 +26,10 @@ export async function analyzeGuestRequest(
     const output = parsedOutput.data;
     const requirements = output.requirements.map((candidate) => {
       const evidence = candidate.evidence.map((item) => {
-        const validation = validateEvidence(item, sourceMessage, candidate.description);
+        const normalized = resolveEvidenceOffsets(item, sourceMessage);
+        const validation = validateEvidence(normalized, sourceMessage, candidate.description);
         return {
-          ...item,
+          ...normalized,
           validationStatus: validation.status,
           semanticSupport: validation.semanticSupport,
           sourceContentHash: validation.sourceContentHash,
@@ -118,6 +119,20 @@ export async function runProjectAnalysis(
     )
     .digest("hex");
   const scope = `analysis:start:${input.projectId}`;
+  const completedForSameSource = await dependencies.prisma.analysisRun.findFirst({
+    where: { projectId: input.projectId, requestHash, status: "SUCCEEDED" },
+    orderBy: { completedAt: "desc" },
+  });
+  if (completedForSameSource) {
+    const [requirementCount, invalidEvidenceCount] = await Promise.all([
+      dependencies.prisma.requirement.count({ where: { projectId: input.projectId } }),
+      dependencies.prisma.requirementEvidence.count({
+        where: { requirement: { projectId: input.projectId }, validationStatus: "INVALID" },
+      }),
+    ]);
+    if (requirementCount > 0 && invalidEvidenceCount === 0)
+      return { analysisRunId: completedForSameSource.id, status: "SUCCEEDED", requirementCount };
+  }
   const existing = await dependencies.prisma.idempotencyRecord.findUnique({
     where: { scope_key: { scope, key: input.idempotencyKey } },
   });
@@ -220,7 +235,10 @@ async function persistAnalysis(
   return prisma.$transaction(async (transaction) => {
     const createdRequirements = [];
     for (const candidate of output.requirements) {
-      const validations = candidate.evidence.map((evidence) =>
+      const normalizedEvidence = candidate.evidence.map((evidence) =>
+        resolveEvidenceOffsets(evidence, messages.find((message) => message.id === evidence.sourceMessageId)),
+      );
+      const validations = normalizedEvidence.map((evidence) =>
         validateEvidence(
           evidence,
           messages.find((message) => message.id === evidence.sourceMessageId),
@@ -230,6 +248,88 @@ async function persistAnalysis(
       const validEvidence = validations.filter((item) => item.status === "VALID");
       const classification =
         candidate.classification === "CONFIRMED" && validEvidence.length === 0 ? "UNCLEAR" : candidate.classification;
+      let existingRequirement = await transaction.requirement.findFirst({
+        where: {
+          projectId,
+          OR: [
+            { description: candidate.description },
+            ...(candidate.evidence[0]
+              ? [
+                  {
+                    evidence: {
+                      some: {
+                        sourceMessageId: candidate.evidence[0].sourceMessageId,
+                        quotation: candidate.evidence[0].quotation,
+                      },
+                    },
+                  },
+                ]
+              : []),
+          ],
+        },
+        include: { evidence: true },
+      });
+      if (!existingRequirement) {
+        const projectRequirements = await transaction.requirement.findMany({
+          where: { projectId, category: candidate.category },
+          include: { evidence: true },
+        });
+        existingRequirement =
+          projectRequirements.find((item) => isSemanticallySimilar(item.description, candidate.description)) ?? null;
+      }
+      if (existingRequirement) {
+        const newEvidence = [];
+        for (const [index, evidence] of normalizedEvidence.entries()) {
+          const validation = validations[index]!;
+          const current = existingRequirement.evidence.find(
+            (item) =>
+              item.version === existingRequirement.version &&
+              item.sourceMessageId === evidence.sourceMessageId &&
+              item.quotation === evidence.quotation,
+          );
+          if (current && current.validationStatus === "INVALID" && validation.status === "VALID")
+            await transaction.requirementEvidence.update({
+              where: { id: current.id },
+              data: {
+                startOffset: evidence.startOffset,
+                endOffset: evidence.endOffset,
+                validationStatus: validation.status,
+                semanticSupport: validation.semanticSupport,
+                sourceContentHash: validation.sourceContentHash,
+                validationReason: null,
+              },
+            });
+          else if (!current)
+            newEvidence.push({
+              requirementId: existingRequirement.id,
+              ...evidence,
+              version: existingRequirement.version,
+              validationStatus: validation.status,
+              semanticSupport: validation.semanticSupport,
+              sourceContentHash: validation.sourceContentHash,
+              ...(validation.reason ? { validationReason: validation.reason } : {}),
+            });
+        }
+        if (existingRequirement.approvalStatus === "PENDING")
+          await transaction.requirement.update({
+            where: { id: existingRequirement.id },
+            data: {
+              classification,
+              validationStatus:
+                validations.length === 0
+                  ? "UNVALIDATED"
+                  : validEvidence.length === validations.length
+                    ? "VALID"
+                    : "INVALID",
+              unresolvedDecisions: candidate.unresolvedDecisions,
+              dependencyCandidates: candidate.dependencyCandidates,
+              contradictionCandidates: candidate.contradictionCandidates,
+              clarificationStatus: candidate.unresolvedDecisions.length > 0 ? "OPEN" : "DISMISSED",
+            },
+          });
+        if (newEvidence.length > 0) await transaction.requirementEvidence.createMany({ data: newEvidence });
+        continue;
+      }
       const requirement = await transaction.requirement.create({
         data: {
           projectId,
@@ -249,7 +349,7 @@ async function persistAnalysis(
         },
       });
       await transaction.requirementEvidence.createMany({
-        data: candidate.evidence.map((evidence, index) => ({
+        data: normalizedEvidence.map((evidence, index) => ({
           requirementId: requirement.id,
           ...evidence,
           validationStatus: validations[index]!.status,
@@ -285,7 +385,8 @@ async function persistAnalysis(
         where: { projectId },
         data: { analysisRunId: runId, content: briefContent, version: { increment: 1 } },
       });
-    const result = { analysisRunId: runId, status: "SUCCEEDED", requirementCount: createdRequirements.length };
+    const requirementCount = await transaction.requirement.count({ where: { projectId } });
+    const result = { analysisRunId: runId, status: "SUCCEEDED", requirementCount };
     await transaction.analysisRun.update({
       where: { id: runId },
       data: { status: "SUCCEEDED", completedAt: new Date(), activeProjectId: null },
@@ -296,6 +397,40 @@ async function persistAnalysis(
     });
     return result;
   });
+}
+
+function isSemanticallySimilar(first: string, second: string): boolean {
+  const stopWords = new Set([
+    "the",
+    "and",
+    "for",
+    "with",
+    "that",
+    "this",
+    "from",
+    "must",
+    "should",
+    "will",
+    "able",
+    "have",
+    "into",
+    "are",
+    "was",
+  ]);
+  const tokenize = (value: string) =>
+    new Set(
+      (value.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter(
+        (token) => token.length > 2 && !stopWords.has(token),
+      ),
+    );
+  const a = tokenize(first);
+  const b = tokenize(second);
+  if (a.size === 0 || b.size === 0) return first.trim().toLowerCase() === second.trim().toLowerCase();
+  let overlap = 0;
+  for (const token of a) if (b.has(token)) overlap += 1;
+  const minSize = Math.min(a.size, b.size);
+  const unionSize = a.size + b.size - overlap;
+  return (minSize >= 3 && overlap === minSize) || overlap / unionSize >= 0.75;
 }
 
 function isUniqueConstraint(error: unknown): boolean {

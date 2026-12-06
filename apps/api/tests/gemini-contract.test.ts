@@ -257,4 +257,43 @@ describe("Gemini interview contract boundary", () => {
       "requirement-b",
     ]);
   });
+
+  it("resolves repeated quotations to the current responseSourceMessageId without failing", () => {
+    const provider = parseProviderInterviewResponse({
+      intent: "ANSWER",
+      summary: "Client confirmed the 15% designer discount.",
+      assistantMessage: "Got it, I've noted the 15% discount approval.",
+      proposals: [
+        {
+          candidateReference: "candidate-1",
+          description: "Interior designers receive a 15% discount after approval.",
+          classification: "CONFIRMED",
+          evidenceQuotations: ["15% discount"],
+          unresolvedDecisions: [],
+          changeReason: "Confirmed discount rule.",
+        },
+      ],
+      nextQuestion: null,
+      conversationAction: "ACKNOWLEDGE_ONLY",
+      answersCurrentQuestion: true,
+      requiresHumanReview: false,
+    });
+    const adapted = adaptProviderInterviewResponse(provider, {
+      projectId: "project-1",
+      sessionId: "session-1",
+      question: "How should designer discounts work?",
+      response: "Designers get a 15% discount after approval.",
+      responseSourceMessageId: "source-2",
+      requirements: [
+        { id: "requirement-1", description: "Designer discount.", classification: "UNCLEAR", unresolvedDecisions: [] },
+      ],
+      previousTurns: [],
+      recentSourceMessages: [
+        { id: "source-1", channel: "website", content: "Designers get a 15% discount after approval." },
+        { id: "source-2", channel: "website", content: "Designers get a 15% discount after approval." },
+      ],
+    });
+    expect(adapted.requirementProposals[0]?.evidence[0]?.sourceMessageId).toBe("source-2");
+    expect(adapted.requirementProposals[0]?.evidence[0]?.quotation).toBe("15% discount");
+  });
 });

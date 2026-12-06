@@ -46,7 +46,7 @@ export function RoleSelection() {
     setClientNotice(null);
     try {
       await clarivoApi.auth.me();
-      const { projects } = await clarivoApi.projects.list();
+      const { projects } = await clarivoApi.projects.list(undefined, "client");
       if (projects.length > 0) {
         router.push("/client/dashboard");
         return;

@@ -1,7 +1,22 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Copy, Download, FileText, RefreshCw, ShieldCheck } from "lucide-react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Copy,
+  Download,
+  ExternalLink,
+  FileText,
+  Layers,
+  Loader2,
+  RefreshCw,
+  Send,
+  ShieldCheck,
+  XCircle,
+} from "lucide-react";
 import {
   DeveloperProjectShell,
   EmptyProjectState,
@@ -14,6 +29,7 @@ import {
 import { GlassCard } from "@/components/dashboard/glass-primitives";
 import {
   clarivoApi,
+  type BriefSnapshotView,
   type ProjectBriefDraft,
   type ProjectClarificationItem,
   type ProjectConflictItem,
@@ -21,6 +37,7 @@ import {
   type ProjectRequirementItem,
   type TechnicalPlanView,
 } from "@/lib/api/endpoints";
+import { clearStoredIntakeSession } from "@/lib/client/intake-session-store";
 
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
@@ -31,7 +48,17 @@ function list(value: unknown): string[] {
 function text(value: unknown, fallback = "Not recorded yet"): string {
   return typeof value === "string" && value.trim() ? value : fallback;
 }
+function makeIdempotencyKey(prefix: string): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return `${prefix}-${crypto.randomUUID()}`;
+  }
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+type AgreementView = Awaited<ReturnType<typeof clarivoApi.projects.agreement>>["agreement"];
+
 export function BriefWorkspaceClient() {
+  const router = useRouter();
   const data = useDeveloperProjectData();
   const [brief, setBrief] = useState<ProjectBriefDraft | null>(null);
   const [requirements, setRequirements] = useState<ProjectRequirementItem[]>([]);
@@ -39,28 +66,48 @@ export function BriefWorkspaceClient() {
   const [conflicts, setConflicts] = useState<ProjectConflictItem[]>([]);
   const [readiness, setReadiness] = useState<ProjectReadiness | null>(null);
   const [technicalPlan, setTechnicalPlan] = useState<TechnicalPlanView | null>(null);
+  const [snapshots, setSnapshots] = useState<BriefSnapshotView[]>([]);
+  const [agreement, setAgreement] = useState<AgreementView>(null);
   const [pageError, setPageError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionSuccess, setActionSuccess] = useState<string | null>(null);
+  const [creatingSnapshot, setCreatingSnapshot] = useState(false);
+  const [submittingApproval, setSubmittingApproval] = useState(false);
+  const [switchingClient, setSwitchingClient] = useState(false);
+  const [rejectionReason, setRejectionReason] = useState("");
   const [refreshing, setRefreshing] = useState(false);
 
   const load = useCallback(async (projectId: string, background = false) => {
     if (background) setRefreshing(true);
     else setPageError(null);
     try {
-      const [briefResult, requirementResult, clarificationResult, conflictResult, readinessResult, planResult] =
-        await Promise.all([
-          clarivoApi.projects.brief(projectId),
-          clarivoApi.projects.requirements(projectId),
-          clarivoApi.projects.clarifications(projectId),
-          clarivoApi.projects.conflicts(projectId),
-          clarivoApi.projects.readiness(projectId),
-          clarivoApi.projects.technicalPlan(projectId),
-        ]);
+      const [
+        briefResult,
+        requirementResult,
+        clarificationResult,
+        conflictResult,
+        readinessResult,
+        planResult,
+        snapshotsResult,
+        agreementResult,
+      ] = await Promise.all([
+        clarivoApi.projects.brief(projectId),
+        clarivoApi.projects.requirements(projectId),
+        clarivoApi.projects.clarifications(projectId),
+        clarivoApi.projects.conflicts(projectId),
+        clarivoApi.projects.readiness(projectId),
+        clarivoApi.projects.technicalPlan(projectId),
+        clarivoApi.projects.snapshots(projectId),
+        clarivoApi.projects.agreement(projectId),
+      ]);
       setBrief(briefResult.brief);
       setRequirements(requirementResult.requirements);
       setClarifications(clarificationResult.clarifications);
       setConflicts(conflictResult.conflicts);
       setReadiness(readinessResult.readiness);
       setTechnicalPlan(planResult.plan);
+      setSnapshots(snapshotsResult.snapshots);
+      setAgreement(agreementResult.agreement);
     } catch (err) {
       setPageError(err instanceof Error ? err.message : "Unable to load the project brief.");
     } finally {
@@ -89,6 +136,78 @@ export function BriefWorkspaceClient() {
   const deliverables = list(content.deliverables ?? content.deliverablesChecklist);
   const audience = list(content.targetAudience ?? content.targetUsers);
   const constraints = list(content.nonFunctionalRequirements ?? content.constraints);
+
+  const blockingChecks = useMemo(
+    () => (readiness?.checks ?? []).filter((check) => !check.passed && check.blocking),
+    [readiness],
+  );
+  const latestSnapshot = snapshots[0] ?? null;
+  const latestDeveloperDecision = agreement?.decisions.find((d) => d.party === "DEVELOPER") ?? null;
+  const latestClientDecision = agreement?.decisions.find((d) => d.party === "CLIENT") ?? null;
+  const isDemoDeveloper = Boolean(data.user?.email.endsWith("@demo.clarivo.invalid"));
+
+  async function handleCreateAndShareSnapshot() {
+    if (!data.selectedProjectId) return;
+    setCreatingSnapshot(true);
+    setActionError(null);
+    setActionSuccess(null);
+    try {
+      const { snapshot } = await clarivoApi.projects.createSnapshot(
+        data.selectedProjectId,
+        makeIdempotencyKey("brief-snapshot"),
+      );
+      await load(data.selectedProjectId, true);
+      setActionSuccess(`Immutable Brief Snapshot v${snapshot.version} created and shared for client review.`);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Unable to create brief snapshot.");
+    } finally {
+      setCreatingSnapshot(false);
+    }
+  }
+
+  async function handleDeveloperDecision(decision: "APPROVED" | "REJECTED") {
+    if (!data.selectedProjectId || !latestSnapshot) return;
+    setSubmittingApproval(true);
+    setActionError(null);
+    setActionSuccess(null);
+    try {
+      await clarivoApi.projects.developerApproval(
+        data.selectedProjectId,
+        latestSnapshot.id,
+        {
+          snapshotVersion: latestSnapshot.version,
+          decision,
+          ...(rejectionReason.trim() ? { reason: rejectionReason.trim() } : {}),
+        },
+        makeIdempotencyKey(`dev-approval-${decision.toLowerCase()}`),
+      );
+      setRejectionReason("");
+      await load(data.selectedProjectId, true);
+      setActionSuccess(
+        decision === "APPROVED"
+          ? `Developer approval recorded for Snapshot v${latestSnapshot.version}.`
+          : `Requested changes recorded for Snapshot v${latestSnapshot.version}.`,
+      );
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Unable to record developer decision.");
+    } finally {
+      setSubmittingApproval(false);
+    }
+  }
+
+  async function handleOpenDemoClientAgreement() {
+    if (!data.selectedProjectId) return;
+    setSwitchingClient(true);
+    setActionError(null);
+    try {
+      await clarivoApi.projects.demoClientSession(data.selectedProjectId);
+      clearStoredIntakeSession();
+      router.push(`/client/agreement?projectId=${encodeURIComponent(data.selectedProjectId)}`);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Unable to open demo client session.");
+      setSwitchingClient(false);
+    }
+  }
 
   async function copyBrief() {
     const lines = [
@@ -274,14 +393,151 @@ export function BriefWorkspaceClient() {
                   />
                 </BriefSection>
                 <GlassCard className="border-indigo-200/80 p-5">
-                  <div className="flex items-center gap-2 text-sm font-bold text-[#10152E]">
-                    <ShieldCheck className="h-5 w-5 text-[#7047EB]" /> Review status
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-sm font-bold text-[#10152E]">
+                      <ShieldCheck className="h-5 w-5 text-[#7047EB]" /> Snapshot &amp; Agreement
+                    </div>
+                    {latestSnapshot ? (
+                      <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-bold text-[#7047EB]">
+                        v{latestSnapshot.version}
+                      </span>
+                    ) : null}
                   </div>
-                  <p className="mt-2 text-sm text-[#526080]">
-                    This brief is{" "}
-                    {brief.manuallyEdited ? "manually edited and preserved" : "a persisted analysis draft"}. Human
-                    approval remains governed by the readiness and agreement workflows.
+                  <p className="mt-2 text-xs text-[#526080]">
+                    {latestSnapshot
+                      ? `Snapshot v${latestSnapshot.version} (${latestSnapshot.contentHash.slice(0, 12)}…) is shared. Creating a new snapshot after scope changes invalidates outdated approvals.`
+                      : "Create an immutable brief snapshot to share this scope with your client for two-party agreement."}
                   </p>
+
+                  {blockingChecks.length > 0 ? (
+                    <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50/75 p-3">
+                      <p className="flex items-center gap-1.5 text-xs font-bold text-rose-900">
+                        <AlertTriangle className="h-3.5 w-3.5 text-rose-600" />
+                        {blockingChecks.length} unresolved blocker{blockingChecks.length === 1 ? "" : "s"}
+                      </p>
+                      <ul className="mt-1.5 space-y-1 text-[11.5px] text-rose-800">
+                        {blockingChecks.map((check) => (
+                          <li key={check.code}>• {check.details}</li>
+                        ))}
+                      </ul>
+                      <div className="mt-2 flex flex-wrap gap-2 text-[11.5px] font-bold">
+                        <Link
+                          href={`/dashboard/requirements?projectId=${encodeURIComponent(data.selectedProjectId ?? "")}`}
+                          className="text-[#7047EB] hover:underline"
+                        >
+                          Review Requirements →
+                        </Link>
+                        <Link
+                          href={`/dashboard/readiness?projectId=${encodeURIComponent(data.selectedProjectId ?? "")}`}
+                          className="text-[#2563EB] hover:underline"
+                        >
+                          Open Readiness →
+                        </Link>
+                      </div>
+                    </div>
+                  ) : null}
+
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={creatingSnapshot}
+                      onClick={() => void handleCreateAndShareSnapshot()}
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[linear-gradient(135deg,#2563EB_0%,#7047EB_100%)] px-3.5 py-2 text-xs font-semibold text-white shadow-sm hover:brightness-105 disabled:opacity-50"
+                    >
+                      {creatingSnapshot ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Send className="h-3.5 w-3.5" />
+                      )}
+                      <span>{latestSnapshot ? "Create & Share New Snapshot" : "Create & Share Snapshot"}</span>
+                    </button>
+                    {isDemoDeveloper && data.selectedProjectId ? (
+                      <button
+                        type="button"
+                        disabled={switchingClient}
+                        onClick={() => void handleOpenDemoClientAgreement()}
+                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-indigo-200 bg-white px-3 py-2 text-xs font-semibold text-[#5b21b6] hover:bg-indigo-50 disabled:opacity-50"
+                      >
+                        {switchingClient ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <ExternalLink className="h-3.5 w-3.5" />
+                        )}
+                        <span>Open Demo Client Agreement</span>
+                      </button>
+                    ) : null}
+                  </div>
+
+                  {latestSnapshot && agreement ? (
+                    <div className="mt-4 space-y-2.5 border-t border-indigo-100/80 pt-3">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-semibold text-[#526080]">Agreement status</span>
+                        <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 font-bold text-[#10152E]">
+                          <Layers className="h-3 w-3 text-[#7047EB]" />
+                          {agreement.status}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2 text-[11.5px]">
+                        <div className="rounded-lg bg-white/80 p-2">
+                          <p className="text-[#526080]">Developer</p>
+                          <p className="font-bold text-[#10152E]">
+                            {latestDeveloperDecision?.decision ?? "PENDING"}
+                          </p>
+                        </div>
+                        <div className="rounded-lg bg-white/80 p-2">
+                          <p className="text-[#526080]">Client</p>
+                          <p className="font-bold text-[#10152E]">
+                            {latestClientDecision?.decision ?? "PENDING"}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="space-y-2 pt-1">
+                        <input
+                          type="text"
+                          value={rejectionReason}
+                          onChange={(e) => setRejectionReason(e.target.value)}
+                          placeholder="Reason (required if requesting changes)..."
+                          className="w-full rounded-lg border border-indigo-100 bg-white/90 px-2.5 py-1.5 text-xs text-[#10152E] focus:border-[#7047EB] focus:outline-none"
+                        />
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            disabled={submittingApproval || readiness?.status === "BLOCKED"}
+                            title={
+                              readiness?.status === "BLOCKED"
+                                ? "Resolve blocking readiness issues before approving."
+                                : undefined
+                            }
+                            onClick={() => void handleDeveloperDecision("APPROVED")}
+                            className="inline-flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            <span>Approve Snapshot</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={submittingApproval}
+                            onClick={() => void handleDeveloperDecision("REJECTED")}
+                            className="inline-flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                          >
+                            <XCircle className="h-3.5 w-3.5" />
+                            <span>Request Changes</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {actionError ? (
+                    <p className="mt-2.5 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs text-rose-800">
+                      {actionError}
+                    </p>
+                  ) : null}
+                  {actionSuccess ? (
+                    <p className="mt-2.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs text-emerald-800">
+                      {actionSuccess}
+                    </p>
+                  ) : null}
                 </GlassCard>
               </div>
             </div>

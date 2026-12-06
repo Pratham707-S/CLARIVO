@@ -3,6 +3,7 @@ import type { PrismaClient, ProjectRole } from "@prisma/client";
 import { AddProjectMemberSchema, CreateProjectSchema, CreateSourceMessageSchema } from "@clarivo/contracts";
 import { executeIdempotent } from "../../application/idempotency.js";
 import { projectMembership, requireRole } from "../../application/projects.js";
+import { getProjectClientView } from "../../application/client-view.js";
 import { requireAuth, requireCsrf } from "../auth.js";
 import { AppError } from "../errors.js";
 import { parseBody } from "../validation.js";
@@ -22,9 +23,7 @@ export function buildClientActions(
   agreement: { id: string; status: string; snapshotId: string } | null,
 ) {
   const latestSession = sessions[0] ?? null;
-  const skippedQuestions = sessions.flatMap((session) =>
-    session.questions.map((question) => ({ question, session })),
-  );
+  const skippedQuestions = sessions.flatMap((session) => session.questions.map((question) => ({ question, session })));
 
   return [
     ...clarifications.map((item) => ({
@@ -124,10 +123,27 @@ export function projectsRouter(dependencies: { prisma: PrismaClient }): Router {
 
   router.get("/api/v1/projects", async (request, response, next) => {
     try {
+      const portal = readPortal(request.query.portal);
+      const allowedRoles: ProjectRole[] = portal === "client" ? ["CLIENT"] : ["OWNER", "COLLABORATOR"];
+      const memberships = await dependencies.prisma.projectMember.findMany({
+        where: { userId: request.user!.id },
+        select: { role: true },
+      });
+      if (memberships.length > 0 && !memberships.some((membership) => allowedRoles.includes(membership.role))) {
+        throw new AppError(
+          portal === "client" ? "CLIENT_PORTAL_ROLE_REQUIRED" : "DEVELOPER_PORTAL_ROLE_REQUIRED",
+          portal === "client"
+            ? "This account has no authorized client project."
+            : "This account has no authorized developer project.",
+          403,
+        );
+      }
       const projects = await dependencies.prisma.project.findMany({
-        where: { members: { some: { userId: request.user!.id } } },
+        where: { members: { some: { userId: request.user!.id, role: { in: allowedRoles } } } },
         orderBy: { createdAt: "desc" },
-        include: { members: { where: { userId: request.user!.id }, select: { role: true } } },
+        include: {
+          members: { where: { userId: request.user!.id, role: { in: allowedRoles } }, select: { role: true } },
+        },
       });
       response.json({
         projects: projects.map((project) => ({
@@ -144,7 +160,8 @@ export function projectsRouter(dependencies: { prisma: PrismaClient }): Router {
 
   router.get("/api/v1/projects/:projectId", async (request, response, next) => {
     try {
-      await projectMembership(dependencies.prisma, request.params.projectId, request.user!.id);
+      const membership = await projectMembership(dependencies.prisma, request.params.projectId, request.user!.id);
+      requireRole(membership.role, ["OWNER", "COLLABORATOR"]);
       const project = await dependencies.prisma.project.findUnique({
         where: { id: request.params.projectId },
         include: {
@@ -232,61 +249,9 @@ export function projectsRouter(dependencies: { prisma: PrismaClient }): Router {
       const membership = await projectMembership(dependencies.prisma, projectId, request.user!.id);
       if (membership.role !== "CLIENT")
         throw new AppError("FORBIDDEN", "This view is available to the assigned client only.", 403);
-      const [project, session, requirements, clarifications, brief, snapshot, agreement, activity] = await Promise.all([
-        dependencies.prisma.project.findUnique({
-          where: { id: projectId },
-          select: { id: true, name: true, createdAt: true, updatedAt: true },
-        }),
-        dependencies.prisma.interviewSession.findFirst({
-          where: { projectId, clientUserId: request.user!.id },
-          orderBy: { updatedAt: "desc" },
-          select: { id: true, status: true, stateVersion: true, updatedAt: true },
-        }),
-        dependencies.prisma.requirement.findMany({
-          where: { projectId },
-          include: { evidence: true },
-          orderBy: { createdAt: "asc" },
-        }),
-        dependencies.prisma.clarification.findMany({
-          where: { projectId, status: "OPEN" },
-          orderBy: [{ priority: "asc" }, { createdAt: "asc" }],
-        }),
-        dependencies.prisma.briefDraft.findUnique({ where: { projectId } }),
-        dependencies.prisma.briefSnapshot.findFirst({ where: { projectId }, orderBy: { version: "desc" } }),
-        dependencies.prisma.projectAgreement.findFirst({
-          where: { projectId },
-          orderBy: { createdAt: "desc" },
-          include: { decisions: true },
-        }),
-        dependencies.prisma.auditEvent.findMany({
-          where: {
-            projectId,
-            action: {
-              in: [
-                "INTERVIEW_SESSION_CREATED",
-                "SOURCE_MESSAGE_CREATED",
-                "REQUIREMENT_REVISED",
-                "BRIEF_SNAPSHOT_CREATED",
-                "AGREEMENT_CLIENT_APPROVED",
-                "AGREEMENT_CLIENT_REJECTED",
-                "INTERVIEW_COMPLETED",
-              ],
-            },
-          },
-          orderBy: { createdAt: "desc" },
-          take: 20,
-        }),
-      ]);
-      response.json({
-        project,
-        session,
-        requirements,
-        clarifications,
-        brief,
-        latestSharedSnapshot: snapshot,
-        agreement,
-        activity,
-      });
+      response.json(
+        await getProjectClientView(dependencies.prisma, { projectId, clientUserId: request.user!.id }),
+      );
     } catch (error) {
       next(error);
     }
@@ -428,6 +393,12 @@ function readParam(value: string | string[] | undefined): string {
   if (!value || Array.isArray(value))
     throw new AppError("INVALID_PROJECT_ID", "The project identifier is invalid.", 400);
   return value;
+}
+
+function readPortal(value: unknown): "developer" | "client" {
+  if (value === undefined) return "developer";
+  if (value === "developer" || value === "client") return value;
+  throw new AppError("INVALID_PORTAL", "The requested portal is invalid.", 400);
 }
 
 function isUniqueConstraint(error: unknown): boolean {

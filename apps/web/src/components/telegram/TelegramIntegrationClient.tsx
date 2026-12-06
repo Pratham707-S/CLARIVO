@@ -412,47 +412,50 @@ export function TelegramIntegrationClient() {
             </span>
           </div>
           <div className="flex min-w-0 flex-1 flex-col gap-2 lg:flex-row lg:items-center">
-            <div className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-white/90 bg-white/75 px-3 py-2 text-xs text-[#526080]">
-              <Link2 className="h-4 w-4 shrink-0 text-[#2563EB]" />
-              {link ? (
-                <input
-                  readOnly
-                  value={link.url}
-                  aria-label="Telegram client link"
-                  className="min-w-0 flex-1 bg-transparent outline-none"
-                />
-              ) : (
-                <span className="truncate">Generate a secure client link for this project</span>
-              )}{" "}
-              {link ? (
-                <button
-                  type="button"
-                  onClick={() => void copyLink()}
-                  aria-label="Copy Telegram link"
-                  className="rounded-lg bg-blue-50 p-1 text-[#2563EB]"
+            <details className="min-w-0 flex-1 rounded-xl border border-white/90 bg-white/60 px-3 py-2 text-xs text-[#526080]">
+              <summary className="flex cursor-pointer list-none items-center gap-2 font-semibold text-[#34405F]">
+                <Link2 className="h-4 w-4 shrink-0 text-[#2563EB]" /> Optional manual client invitation
+              </summary>
+              <div className="mt-3 flex flex-col gap-2 lg:flex-row lg:items-center">
+                {link ? (
+                  <>
+                    <input
+                      readOnly
+                      value={link.url}
+                      aria-label="Telegram client link"
+                      className="min-w-0 flex-1 rounded-lg bg-white/75 px-2 py-1.5 text-[11px] outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void copyLink()}
+                      aria-label="Copy Telegram link"
+                      className="rounded-lg bg-blue-50 p-1.5 text-[#2563EB]"
+                    >
+                      {copied ? <Check className="h-4 w-4" /> : <Clipboard className="h-4 w-4" />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => window.open(link.url, "_blank", "noopener,noreferrer")}
+                      className="inline-flex items-center justify-center gap-2 rounded-xl border border-blue-200 bg-blue-50/80 px-3 py-2 text-xs font-semibold text-[#2563EB]"
+                    >
+                      <ExternalLink className="h-4 w-4" /> Open
+                    </button>
+                  </>
+                ) : null}
+                <GradientButton
+                  size="sm"
+                  onClick={() => void generateLink()}
+                  disabled={linking || !projectId || !clientMember}
                 >
-                  {copied ? <Check className="h-4 w-4" /> : <Clipboard className="h-4 w-4" />}
-                </button>
+                  <Link2 className="h-4 w-4" /> {linking ? "Generating…" : link ? "Regenerate" : "Create link"}
+                </GradientButton>
+              </div>
+              {!clientMember ? (
+                <p className="mt-2 text-[11px] text-[#8190B0]">
+                  Normal clients choose Telegram from Client Entry. Manual sharing requires an authorized CLIENT member.
+                </p>
               ) : null}
-            </div>
-            {link ? (
-              <button
-                type="button"
-                onClick={() => window.open(link.url, "_blank", "noopener,noreferrer")}
-                className="inline-flex items-center justify-center gap-2 rounded-xl border border-blue-200 bg-blue-50/80 px-3 py-2 text-xs font-semibold text-[#2563EB]"
-              >
-                <ExternalLink className="h-4 w-4" />
-                Open in Telegram
-              </button>
-            ) : null}
-            <GradientButton
-              size="sm"
-              onClick={() => void generateLink()}
-              disabled={linking || !projectId || !clientMember}
-            >
-              <Link2 className="h-4 w-4" />
-              {linking ? "Generating…" : link ? "Regenerate Link" : "Generate Link"}
-            </GradientButton>
+            </details>
           </div>
         </GlassCard>
 
@@ -531,7 +534,8 @@ export function TelegramIntegrationClient() {
                     <Send className="mx-auto h-6 w-6 text-[#9AA8C5]" />
                     <p className="mt-2 text-xs font-semibold text-[#526080]">No connected clients</p>
                     <p className="mt-1 text-[11px] text-[#8190B0]">
-                      Generate a secure link and ask an authorized client to open it.
+                      The client can choose Telegram from Client Entry. This workspace will update when the client
+                      connects.
                     </p>
                   </div>
                 ) : (

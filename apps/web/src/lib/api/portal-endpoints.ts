@@ -13,6 +13,7 @@ export interface ProjectOverviewResponse {
   interviews: Array<{
     id: string;
     status: string;
+    channel: string;
     stateVersion: number;
     updatedAt: string;
   }>;

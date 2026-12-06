@@ -337,6 +337,22 @@ export const clarivoApi = {
         body: { email, expiresInHours },
       }),
   },
+  connections: {
+    createDeveloperLink: () =>
+      apiRequest<{ url: string }>("/api/v1/developer/connections/link", { method: "POST" }),
+    revokeDeveloperLink: () =>
+      apiRequest<void>("/api/v1/developer/connections/link/revoke", { method: "POST" }),
+    inspectDeveloperLink: (token: string) =>
+      apiRequest<{ connection: { developerId: string; status: string } }>(
+        `/api/v1/developer/connections/${encodeURIComponent(token)}`,
+        { includeCsrf: false },
+      ),
+    acceptDeveloperLink: (token: string, email: string, password: string, projectId?: string) =>
+      apiRequest<{ user: AuthUser; developer: AuthUser }>(
+        `/api/v1/developer/connections/${encodeURIComponent(token)}/accept`,
+        { method: "POST", body: { email, password, ...(projectId ? { projectId } : {}) }, includeCsrf: false },
+      ),
+  },
   projects: {
     list: (signal?: AbortSignal) => apiRequest<ProjectListResponse>("/api/v1/projects", signal ? { signal } : {}),
     create: (name: string, idempotencyKey: string) =>

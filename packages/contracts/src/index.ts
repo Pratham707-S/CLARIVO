@@ -70,6 +70,11 @@ export const CreateProjectInvitationSchema = z.object({
   expiresInHours: z.number().int().min(1).max(168).default(72),
 });
 export const AcceptProjectInvitationSchema = z.object({ password: z.string().min(12).max(128) });
+export const AcceptDeveloperConnectionSchema = z.object({
+  email: z.string().email().max(320),
+  password: z.string().min(12).max(128),
+  projectId: z.string().min(1).optional(),
+});
 export const CreateIntakeLinkSchema = z.object({
   projectId: z.string().min(1).optional(),
   expiresInHours: z

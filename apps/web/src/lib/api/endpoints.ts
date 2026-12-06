@@ -398,6 +398,23 @@ export const clarivoApi = {
           revokedAt: string | null;
         }>;
       }>(`/api/v1/projects/${encodeURIComponent(projectId)}/telegram/connections`, signal ? { signal } : {}),
+    status: (signal?: AbortSignal) =>
+      apiRequest<{
+        configured: boolean;
+        mode: "webhook" | "polling";
+        webhookConfigured: boolean;
+        bot: { id: number; username: string | null; firstName: string } | null;
+      }>("/api/v1/telegram/status", signal ? { signal } : {}),
+    createLinkToken: (projectId: string, clientUserId: string) =>
+      apiRequest<{ token: string; expiresAt: string }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/telegram/link-tokens`,
+        { method: "POST", body: { clientUserId } },
+      ),
+    revokeTelegramConnection: (projectId: string, connectionId: string) =>
+      apiRequest<{ connection: unknown }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/telegram/connections/${encodeURIComponent(connectionId)}/revoke`,
+        { method: "POST", body: {} },
+      ),
     createInterview: (projectId: string, idempotencyKey: string, clientUserId?: string) =>
       apiRequest<{ session: InterviewSessionView }>(`/api/v1/projects/${encodeURIComponent(projectId)}/interviews`, {
         method: "POST",

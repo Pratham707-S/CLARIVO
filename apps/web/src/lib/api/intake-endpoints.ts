@@ -29,6 +29,13 @@ export const publicIntakeApi = {
       idempotencyKey,
       includeCsrf: false,
     }),
+  skipQuestion: (sessionId: string, sessionToken: string, input: { reason: string; expectedStateVersion: number }) =>
+    apiRequest<unknown>(`/api/v1/public/intake/sessions/${encodeURIComponent(sessionId)}/skip`, {
+      method: "POST",
+      body: input,
+      headers: { "X-Clarivo-Intake-Session": sessionToken },
+      includeCsrf: false,
+    }),
   complete: (sessionId: string, sessionToken: string, input: CompleteInterviewInput) =>
     apiRequest<unknown>(`/api/v1/public/intake/sessions/${encodeURIComponent(sessionId)}/complete`, {
       method: "POST",

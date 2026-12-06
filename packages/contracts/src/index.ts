@@ -86,6 +86,7 @@ export const PublicIntakeStartSchema = z.object({
 export const PublicIntakeMessageSchema = z.object({
   content: z.string().trim().min(1).max(100_000),
   expectedStateVersion: z.number().int().positive(),
+  questionId: z.string().min(1).optional(),
 });
 export const CompleteInterviewSchema = z.object({ expectedStateVersion: z.number().int().positive() });
 export const ReportJobStatusSchema = z.enum(["PENDING", "RUNNING", "SUCCEEDED", "RETRYABLE_FAILED", "FAILED"]);

@@ -5,6 +5,7 @@ import {
   CreateIntakeLinkSchema,
   PublicIntakeMessageSchema,
   PublicIntakeStartSchema,
+  SkipInterviewQuestionSchema,
 } from "@clarivo/contracts";
 import {
   createIntakeLink,
@@ -12,6 +13,7 @@ import {
   getPublicIntakeSession,
   revokeIntakeLink,
   startPublicIntake,
+  skipPublicIntakeQuestion,
   submitPublicIntakeMessage,
 } from "../../application/intake.js";
 import { projectMembership, requireRole } from "../../application/projects.js";
@@ -127,9 +129,26 @@ export function intakeRouter(dependencies: { prisma: PrismaClient; provider: AIP
           sessionToken: sessionToken(request),
           content: body.content,
           expectedStateVersion: body.expectedStateVersion,
+          ...(body.questionId ? { questionId: body.questionId } : {}),
           idempotencyKey: requiredKey(request.header("idempotency-key")),
           provider: dependencies.provider,
           model: dependencies.model,
+        }),
+      );
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post("/api/v1/public/intake/sessions/:sessionId/skip", async (request, response, next) => {
+    try {
+      const body = parseBody(SkipInterviewQuestionSchema, request.body);
+      response.json(
+        await skipPublicIntakeQuestion(dependencies.prisma, {
+          sessionId: param(request.params.sessionId),
+          sessionToken: sessionToken(request),
+          expectedStateVersion: body.expectedStateVersion,
+          reason: body.reason,
         }),
       );
     } catch (error) {

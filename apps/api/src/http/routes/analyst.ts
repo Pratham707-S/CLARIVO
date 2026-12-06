@@ -36,17 +36,15 @@ export function analystRouter(dependencies: { prisma: PrismaClient; provider: AI
       const key = request.header("idempotency-key");
       if (!key) throw new AppError("IDEMPOTENCY_KEY_REQUIRED", "An Idempotency-Key header is required.", 400);
       const body = parseBody(AnalystMessageRequestSchema, request.body);
-      response
-        .status(201)
-        .json(
-          await askAnalyst(dependencies, {
-            projectId,
-            userId: request.user!.id,
-            message: body.message,
-            idempotencyKey: key,
-            ...(body.conversationId ? { conversationId: body.conversationId } : {}),
-          }),
-        );
+      response.status(201).json(
+        await askAnalyst(dependencies, {
+          projectId,
+          userId: request.user!.id,
+          message: body.message,
+          idempotencyKey: key,
+          ...(body.conversationId ? { conversationId: body.conversationId } : {}),
+        }),
+      );
     } catch (error) {
       next(error);
     }

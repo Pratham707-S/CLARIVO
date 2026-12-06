@@ -270,6 +270,7 @@ export const CreateInterviewSessionSchema = z.object({
 export const SubmitInterviewResponseSchema = z.object({
   content: z.string().trim().min(1).max(100_000),
   expectedStateVersion: z.number().int().positive(),
+  questionId: z.string().min(1).optional(),
 });
 export const SkipInterviewQuestionSchema = z.object({
   reason: z.string().trim().min(1).max(500),

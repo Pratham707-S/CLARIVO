@@ -227,7 +227,7 @@ export function projectsRouter(dependencies: { prisma: PrismaClient }): Router {
           where: {
             projectId,
             clientUserId: request.user!.id,
-            status: { in: ["ACTIVE", "PAUSED", "NEEDS_HUMAN_REVIEW"] },
+            status: { in: ["ACTIVE", "PAUSED", "NEEDS_HUMAN_REVIEW", "COMPLETED"] },
           },
           orderBy: { updatedAt: "desc" },
           include: {
@@ -255,19 +255,26 @@ export function projectsRouter(dependencies: { prisma: PrismaClient }): Router {
         })),
         ...(session
           ? [
-              {
-                id: `interview:${session.id}`,
-                type: "CONTINUE_INTERVIEW",
-                status: "OPEN",
-                description: "Continue the project discovery conversation.",
-                sourceId: session.id,
-              },
+              ...(session.status === "COMPLETED"
+                ? []
+                : [
+                    {
+                      id: `interview:${session.id}`,
+                      type: "CONTINUE_INTERVIEW",
+                      status: "OPEN",
+                      description: "Continue the project discovery conversation.",
+                      sourceId: session.id,
+                    },
+                  ]),
               ...session.questions.map((question) => ({
                 id: `skipped-question:${question.id}`,
                 type: "REVISIT_SKIPPED_QUESTION",
                 status: "OPEN",
                 description: `You left this question open: ${question.question}`,
-                sourceId: session.id,
+                sourceId: question.id,
+                questionId: question.id,
+                sessionId: session.id,
+                expectedStateVersion: session.stateVersion,
               })),
             ]
           : []),

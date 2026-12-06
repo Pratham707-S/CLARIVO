@@ -200,6 +200,9 @@ export interface ClientActionItem {
   status: string;
   description: string;
   sourceId: string;
+  questionId?: string;
+  sessionId?: string;
+  expectedStateVersion?: number;
 }
 
 export const clientAuthenticatedApi = {
@@ -229,7 +232,7 @@ export const clientAuthenticatedApi = {
   submitInterviewResponse: (
     projectId: string,
     sessionId: string,
-    input: { content: string; expectedStateVersion: number },
+    input: { content: string; expectedStateVersion: number; questionId?: string },
     idempotencyKey: string,
   ) =>
     apiRequest<PublicIntakeResponsePayload>(

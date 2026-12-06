@@ -15,6 +15,7 @@ import {
   Loader2,
   Lock,
   MessageCircle,
+  Plus,
   RefreshCw,
   Search,
   Send,
@@ -116,10 +117,12 @@ export function TelegramIntegrationClient() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [botError, setBotError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<ClientFilter>("ALL");
   const [copied, setCopied] = useState(false);
   const [linking, setLinking] = useState(false);
+  const [creatingProject, setCreatingProject] = useState(false);
   const sequence = useRef(0);
 
   const navigate = useCallback(
@@ -175,15 +178,13 @@ export function TelegramIntegrationClient() {
     const controller = new AbortController();
     void (async () => {
       try {
-        const [{ user: currentUser }, { projects: projectList }, botStatus] = await Promise.all([
+        const [{ user: currentUser }, { projects: projectList }] = await Promise.all([
           clarivoApi.auth.me(controller.signal),
           clarivoApi.projects.list(controller.signal),
-          clarivoApi.projects.status(controller.signal),
         ]);
         if (controller.signal.aborted) return;
         setUser(currentUser);
         setProjects(projectList);
-        setBot(botStatus);
         setProjectId((current) => {
           if (current && projectList.some((item) => item.id === current)) return current;
           if (initialProject.current && projectList.some((item) => item.id === initialProject.current))
@@ -196,6 +197,23 @@ export function TelegramIntegrationClient() {
         if (!controller.signal.aborted) setAuthChecked(true);
       }
     })();
+    void clarivoApi.projects
+      .status(controller.signal)
+      .then((botStatus) => {
+        if (!controller.signal.aborted) {
+          setBot(botStatus);
+          setBotError(null);
+        }
+      })
+      .catch((cause) => {
+        if (!controller.signal.aborted) {
+          setBotError(
+            cause instanceof ClarivoApiError || cause instanceof Error
+              ? cause.message
+              : "Unable to check Telegram bot status.",
+          );
+        }
+      });
     return () => controller.abort();
   }, []);
 
@@ -250,6 +268,26 @@ export function TelegramIntegrationClient() {
       );
     } finally {
       setLinking(false);
+    }
+  };
+
+  const createProject = async () => {
+    setCreatingProject(true);
+    setActionError(null);
+    try {
+      const result = await clarivoApi.projects.create(
+        `Telegram Demo Project ${new Date().toLocaleDateString("en-CA")}`,
+        crypto.randomUUID(),
+      );
+      setProjects((current) => [result.project, ...current]);
+      setProjectId(result.project.id);
+      router.push(`/dashboard/telegram?projectId=${encodeURIComponent(result.project.id)}`);
+    } catch (cause) {
+      setActionError(
+        cause instanceof ClarivoApiError || cause instanceof Error ? cause.message : "Unable to create a project.",
+      );
+    } finally {
+      setCreatingProject(false);
     }
   };
 
@@ -370,7 +408,7 @@ export function TelegramIntegrationClient() {
             <span
               className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${bot?.configured ? "bg-emerald-100/80 text-emerald-700" : "bg-amber-100/80 text-amber-800"}`}
             >
-              {bot?.configured ? "Connected" : "Not configured"}
+              {bot ? (bot.configured ? "Connected" : "Not configured") : botError ? "Unavailable" : "Checking…"}
             </span>
           </div>
           <div className="flex min-w-0 flex-1 flex-col gap-2 lg:flex-row lg:items-center">
@@ -407,7 +445,11 @@ export function TelegramIntegrationClient() {
                 Open in Telegram
               </button>
             ) : null}
-            <GradientButton size="sm" onClick={() => void generateLink()} disabled={linking || !bot?.configured}>
+            <GradientButton
+              size="sm"
+              onClick={() => void generateLink()}
+              disabled={linking || !projectId || !clientMember}
+            >
               <Link2 className="h-4 w-4" />
               {linking ? "Generating…" : link ? "Regenerate Link" : "Generate Link"}
             </GradientButton>
@@ -422,6 +464,7 @@ export function TelegramIntegrationClient() {
             </button>
           </Notice>
         ) : null}
+        {botError ? <Notice error>Telegram status unavailable: {botError}</Notice> : null}
         {error ? (
           <Notice error>
             {error}
@@ -439,6 +482,15 @@ export function TelegramIntegrationClient() {
             <Send className="mx-auto h-8 w-8 text-sky-500" />
             <h2 className="mt-3 text-lg font-bold">No project selected</h2>
             <p className="mt-2 text-sm text-[#526080]">Create a project before connecting a Telegram client.</p>
+            <GradientButton
+              size="sm"
+              className="mx-auto mt-5"
+              onClick={() => void createProject()}
+              disabled={creatingProject}
+            >
+              <Plus className="h-4 w-4" />
+              {creatingProject ? "Creating…" : "Create Project"}
+            </GradientButton>
           </GlassCard>
         ) : loading ? (
           <Notice>Loading persisted Telegram sessions…</Notice>

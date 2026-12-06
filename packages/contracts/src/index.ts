@@ -11,6 +11,13 @@ export const CredentialsSchema = z.object({
   password: z.string().min(12).max(128),
 });
 export const CreateProjectSchema = z.object({ name: z.string().trim().min(1).max(200) });
+export const DemoDeveloperSessionResponseSchema = z.object({
+  demo: z.literal(true),
+  user: z.object({ id: z.string(), email: z.string().email() }),
+  project: z.object({ id: z.string(), name: z.string(), role: z.literal("OWNER") }),
+  intakeLink: z.object({ token: z.string().min(1), expiresAt: z.string().or(z.date()) }),
+  sessionExpiresAt: z.string().or(z.date()),
+});
 export const CreateSourceMessageSchema = z.object({
   content: z.string().trim().min(1).max(100_000),
   channel: z.string().trim().min(1).max(40).default("website"),

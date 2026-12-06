@@ -181,6 +181,38 @@ export interface AnalystResponseView {
   needsHumanReview: boolean;
 }
 
+export interface InterviewQuestionView {
+  id: string;
+  sequence: number;
+  question: string;
+  status: string;
+  answer: string | null;
+  createdAt: string;
+}
+
+export interface InterviewTurnView {
+  id: string;
+  role: "AI" | "CLIENT" | string;
+  content: string;
+  sequence: number;
+  createdAt: string;
+}
+
+export interface InterviewSessionView {
+  id: string;
+  projectId: string;
+  clientUserId: string | null;
+  status: string;
+  stateVersion: number;
+  currentQuestion: InterviewQuestionView | null;
+  remainingCriticalBlockers: number;
+  turns?: InterviewTurnView[];
+  questions?: InterviewQuestionView[];
+  summary?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export const clarivoApi = {
   health: {
     live: (signal?: AbortSignal) => apiRequest<HealthStatus>("/health/live", signal ? { signal } : {}),
@@ -366,5 +398,50 @@ export const clarivoApi = {
           revokedAt: string | null;
         }>;
       }>(`/api/v1/projects/${encodeURIComponent(projectId)}/telegram/connections`, signal ? { signal } : {}),
+    status: (signal?: AbortSignal) =>
+      apiRequest<{
+        configured: boolean;
+        mode: "webhook" | "polling";
+        webhookConfigured: boolean;
+        bot: { id: number; username: string | null; firstName: string } | null;
+      }>("/api/v1/telegram/status", signal ? { signal } : {}),
+    createLinkToken: (projectId: string, clientUserId: string) =>
+      apiRequest<{ token: string; expiresAt: string }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/telegram/link-tokens`,
+        { method: "POST", body: { clientUserId } },
+      ),
+    revokeTelegramConnection: (projectId: string, connectionId: string) =>
+      apiRequest<{ connection: unknown }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/telegram/connections/${encodeURIComponent(connectionId)}/revoke`,
+        { method: "POST", body: {} },
+      ),
+    createInterview: (projectId: string, idempotencyKey: string, clientUserId?: string) =>
+      apiRequest<{ session: InterviewSessionView }>(`/api/v1/projects/${encodeURIComponent(projectId)}/interviews`, {
+        method: "POST",
+        body: clientUserId ? { clientUserId } : {},
+        idempotencyKey,
+      }),
+    activeInterview: (projectId: string, signal?: AbortSignal) =>
+      apiRequest<{ session: InterviewSessionView | null }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/interviews/active`,
+        signal ? { signal } : {},
+      ),
+    interview: (projectId: string, sessionId: string, signal?: AbortSignal) =>
+      apiRequest<{ session: InterviewSessionView }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/interviews/${encodeURIComponent(sessionId)}`,
+        signal ? { signal } : {},
+      ),
+    interviewHistory: (projectId: string, sessionId: string, signal?: AbortSignal) =>
+      apiRequest<{
+        sessionId: string;
+        status: string;
+        turns: InterviewTurnView[];
+        questions: InterviewQuestionView[];
+        remainingCriticalBlockers: number;
+        summary: string | null;
+      }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/interviews/${encodeURIComponent(sessionId)}/history`,
+        signal ? { signal } : {},
+      ),
   },
 } as const;

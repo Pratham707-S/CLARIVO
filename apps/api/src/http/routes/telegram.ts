@@ -5,6 +5,7 @@ import type { Env } from "../../config/env.js";
 import {
   createTelegramClient,
   createTelegramLinkToken,
+  getTelegramBotStatus,
   listTelegramConnections,
   processTelegramUpdate,
   revokeTelegramConnection,
@@ -18,6 +19,14 @@ import { parseBody } from "../validation.js";
 export function telegramRouter(dependencies: { prisma: PrismaClient; env: Env; provider: AIProvider }): Router {
   const router = Router();
   const bot = createTelegramClient(dependencies.env);
+
+  router.get("/api/v1/telegram/status", requireAuth(), async (_request, response, next) => {
+    try {
+      response.json(await getTelegramBotStatus(dependencies.env));
+    } catch (error) {
+      next(error);
+    }
+  });
 
   router.post("/api/v1/telegram/webhook", async (request, response, next) => {
     try {

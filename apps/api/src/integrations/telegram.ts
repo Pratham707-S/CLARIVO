@@ -18,6 +18,50 @@ export interface TelegramBotClient {
   sendMessage(chatId: string, text: string): Promise<void>;
 }
 
+export interface TelegramBotStatus {
+  configured: boolean;
+  mode: "webhook" | "polling";
+  webhookConfigured: boolean;
+  bot: { id: number; username: string | null; firstName: string } | null;
+}
+
+export async function getTelegramBotStatus(
+  env: Pick<Env, "TELEGRAM_BOT_TOKEN" | "TELEGRAM_MODE" | "TELEGRAM_WEBHOOK_URL" | "TELEGRAM_API_TIMEOUT_MS">,
+): Promise<TelegramBotStatus> {
+  if (!env.TELEGRAM_BOT_TOKEN) {
+    return {
+      configured: false,
+      mode: env.TELEGRAM_MODE,
+      webhookConfigured: Boolean(env.TELEGRAM_WEBHOOK_URL),
+      bot: null,
+    };
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), env.TELEGRAM_API_TIMEOUT_MS);
+  try {
+    const response = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/getMe`, {
+      signal: controller.signal,
+    });
+    const body = (await response.json()) as {
+      ok?: boolean;
+      result?: { id: number; username?: string; first_name: string };
+    };
+    if (!response.ok || !body.ok || !body.result)
+      throw new AppError("TELEGRAM_STATUS_UNAVAILABLE", "Telegram bot status is unavailable.", 503);
+    return {
+      configured: true,
+      mode: env.TELEGRAM_MODE,
+      webhookConfigured: Boolean(env.TELEGRAM_WEBHOOK_URL),
+      bot: { id: body.result.id, username: body.result.username ?? null, firstName: body.result.first_name },
+    };
+  } catch (error) {
+    if (error instanceof AppError) throw error;
+    throw new AppError("TELEGRAM_STATUS_UNAVAILABLE", "Telegram bot status is unavailable.", 503);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export interface TelegramPollingClient extends TelegramBotClient {
   getUpdates(offset: number | undefined, timeoutSeconds: number, signal: AbortSignal): Promise<TelegramUpdate[]>;
 }

@@ -1,11 +1,10 @@
-import { PortalPlaceholder } from "@/components/shared/PortalPlaceholder";
+import { Suspense } from "react";
+import { TelegramIntegrationClient } from "@/components/telegram/TelegramIntegrationClient";
 
 export default function TelegramPage() {
   return (
-    <PortalPlaceholder
-      area="Developer Portal"
-      title="Telegram integration"
-      description="Manage authorized Telegram links and persistent connections here."
-    />
+    <Suspense fallback={<div className="min-h-dvh" />}>
+      <TelegramIntegrationClient />
+    </Suspense>
   );
 }

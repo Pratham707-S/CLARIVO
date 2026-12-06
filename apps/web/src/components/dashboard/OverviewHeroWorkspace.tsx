@@ -20,13 +20,14 @@ import {
 } from "lucide-react";
 import { RoleIllustration } from "@/components/onboarding/RoleIllustration";
 import { ClarivoApiError, clarivoApi } from "@/lib/api";
-import type { ProjectSummary } from "@/lib/api/endpoints";
+import type { AuthUser, ProjectSummary } from "@/lib/api/endpoints";
 import { cn } from "@/lib/utils/cn";
 import { GlassCard, GradientButton } from "./glass-primitives";
 
 export type WorkspaceTab = "paste" | "upload" | "interview";
 
 export interface OverviewHeroWorkspaceProps {
+  user?: AuthUser | null;
   projects: ProjectSummary[];
   selectedProjectId: string | null;
   onSelectProject: (id: string) => void;
@@ -47,6 +48,7 @@ function makeIdempotencyKey(prefix: string): string {
 }
 
 export function OverviewHeroWorkspace({
+  user,
   projects,
   selectedProjectId,
   onSelectProject,
@@ -184,10 +186,17 @@ export function OverviewHeroWorkspace({
 
         <div className="relative z-10 flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
           <div className="max-w-xl">
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-white/90 bg-white/75 px-3 py-1 text-[11.5px] font-semibold text-[#2563EB] shadow-2xs">
-              <Code2 className="h-3.5 w-3.5" />
-              <span>Developer Portal</span>
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-white/90 bg-white/75 px-3 py-1 text-[11.5px] font-semibold text-[#2563EB] shadow-2xs">
+                <Code2 className="h-3.5 w-3.5" />
+                <span>Developer Portal</span>
+              </span>
+              {user?.email ? (
+                <span className="text-[12px] font-medium text-[#526080]">
+                  Welcome back, <strong className="font-semibold text-[#10152E]">{user.email.split("@")[0]}</strong>
+                </span>
+              ) : null}
+            </div>
 
             <h2 className="mt-3.5 font-display text-[clamp(1.65rem,2.8vw,2.25rem)] font-bold leading-[1.12] tracking-[-0.025em] text-[#10152E]">
               What are we building today?

@@ -18,6 +18,7 @@ export interface DashboardShellProps {
   onSelectQuickPrompt?: (promptId: string) => void;
   user?: AuthUser | null;
   previewMode?: boolean;
+  isDemoWorkspace?: boolean;
   notifications?: Array<{ id: string; title: string; detail: string; href?: string }>;
   showAnalystPanel?: boolean;
   onLogout?: () => void;
@@ -33,6 +34,7 @@ export function DashboardShell({
   onSelectQuickPrompt,
   user,
   previewMode = false,
+  isDemoWorkspace = false,
   notifications = [],
   showAnalystPanel = false,
   onLogout,
@@ -74,6 +76,7 @@ export function DashboardShell({
             {...(showAnalystPanel ? { onToggleAnalyst: handleToggleAnalyst, analystOpen } : {})}
             user={user ?? null}
             previewMode={previewMode}
+            isDemoWorkspace={isDemoWorkspace}
             notifications={notifications}
             {...(onLogout ? { onLogout } : {})}
           />

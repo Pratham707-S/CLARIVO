@@ -108,7 +108,23 @@ export const clarivoApi = {
           classification: string;
           approvalStatus?: string;
           description?: string;
+          version?: number;
+          evidence?: Array<{ quotedText?: string; sourceType?: string; createdAt?: string }>;
         }>;
       }>(`/api/v1/projects/${encodeURIComponent(projectId)}/requirements`, signal ? { signal } : {}),
+    requirementHistory: (projectId: string, requirementId: string, signal?: AbortSignal) =>
+      apiRequest<{
+        requirementId: string;
+        currentVersion: number;
+        versions: Array<{
+          id: string;
+          version: number;
+          description: string;
+          createdAt: string;
+        }>;
+      }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/requirements/${encodeURIComponent(requirementId)}/history`,
+        signal ? { signal } : {},
+      ),
   },
 } as const;

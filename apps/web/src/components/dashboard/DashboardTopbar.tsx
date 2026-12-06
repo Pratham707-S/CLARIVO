@@ -22,6 +22,7 @@ export interface DashboardTopbarProps {
   analystOpen?: boolean;
   user?: AuthUser | null;
   previewMode?: boolean;
+  isDemoWorkspace?: boolean;
   notifications?: DashboardNotificationItem[];
   onLogout?: () => void;
 }
@@ -34,6 +35,7 @@ export function DashboardTopbar({
   analystOpen,
   user,
   previewMode = false,
+  isDemoWorkspace = false,
   notifications = [],
   onLogout,
 }: DashboardTopbarProps) {
@@ -72,7 +74,11 @@ export function DashboardTopbar({
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <h1 className="truncate text-[16px] font-bold tracking-tight text-[#10152E]">Project Workspace</h1>
-            {previewMode ? (
+            {isDemoWorkspace ? (
+              <span className="shrink-0 rounded-md border border-blue-200 bg-blue-50/85 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[#2563EB]">
+                Demo Workspace
+              </span>
+            ) : previewMode ? (
               <span className="shrink-0 rounded-md border border-[#DDD6FE] bg-white/75 px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-wider text-[#7047EB]">
                 Preview
               </span>

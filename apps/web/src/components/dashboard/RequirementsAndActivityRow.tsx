@@ -7,11 +7,22 @@ import type { ProjectOverviewResponse } from "@/lib/api/portal-endpoints";
 import { RequirementDonutChart } from "./RequirementDonutChart";
 import { GlassCard } from "./glass-primitives";
 
+export interface RequirementChangeItem {
+  id: string;
+  projectName: string;
+  previousDescription: string | null;
+  newDescription: string;
+  evidenceQuote: string | null;
+  approvalStatus: string;
+  updatedAt: string;
+}
+
 export interface RequirementsAndActivityRowProps {
   projects: ProjectSummary[];
   selectedProjectId: string | null;
   onSelectProject: (id: string) => void;
   selectedOverview: ProjectOverviewResponse | null;
+  requirementChanges?: RequirementChangeItem[];
   allActivity: Array<{
     id: string;
     projectName: string;
@@ -42,6 +53,7 @@ export function RequirementsAndActivityRow({
   selectedProjectId,
   onSelectProject,
   selectedOverview,
+  requirementChanges = [],
   allActivity,
   loading = false,
 }: RequirementsAndActivityRowProps) {
@@ -58,8 +70,7 @@ export function RequirementsAndActivityRow({
     { id: "missing", label: "Missing", value: missing, color: "#EC4899" },
   ];
 
-  const requirementChanges = allActivity.filter((item) => item.isRequirementChange);
-  const recentFeed = (requirementChanges.length > 0 ? requirementChanges : allActivity).slice(0, 4);
+  const recentActivityEvents = allActivity.slice(0, 3);
 
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -153,13 +164,13 @@ export function RequirementsAndActivityRow({
           </Link>
         </div>
 
-        {loading && allActivity.length === 0 ? (
+        {loading && allActivity.length === 0 && requirementChanges.length === 0 ? (
           <div className="mt-4 space-y-2.5">
             {[1, 2, 3].map((idx) => (
               <div key={idx} className="h-12 animate-pulse rounded-xl bg-white/55" />
             ))}
           </div>
-        ) : recentFeed.length === 0 ? (
+        ) : requirementChanges.length === 0 && recentActivityEvents.length === 0 ? (
           <div className="mt-4 rounded-xl border border-dashed border-[#2563EB]/25 bg-white/45 p-5 text-center">
             <History className="mx-auto h-5 w-5 text-[#526080]" />
             <p className="mt-1.5 text-[13px] font-semibold text-[#10152E]">No workspace activity yet</p>
@@ -168,31 +179,65 @@ export function RequirementsAndActivityRow({
             </p>
           </div>
         ) : (
-          <ul className="mt-3.5 space-y-2">
-            {recentFeed.map((event) => (
-              <li
-                key={event.id}
-                className="flex items-center justify-between gap-3 rounded-xl border border-white/85 bg-white/60 px-3.5 py-2.5"
+          <div className="mt-3.5 space-y-2.5">
+            {requirementChanges.slice(0, 2).map((change) => (
+              <div
+                key={change.id}
+                className="rounded-xl border border-amber-200/80 bg-amber-50/55 px-3.5 py-2.5 text-[12px]"
               >
-                <div className="min-w-0">
-                  <p className="truncate text-[12.5px] font-semibold text-[#10152E]">
-                    {ACTION_LABELS[event.action] ?? event.action.replaceAll("_", " ").toLowerCase()}
-                  </p>
-                  <p className="truncate text-[11px] text-[#526080]">
-                    {event.projectName} · {new Date(event.createdAt).toLocaleString()}
-                  </p>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="truncate font-semibold text-[#10152E]">{change.projectName}</span>
+                  <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[10.5px] font-semibold text-amber-800">
+                    {change.approvalStatus}
+                  </span>
                 </div>
-
-                <span
-                  className={`shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${
-                    event.isRequirementChange ? "bg-amber-100 text-amber-800" : "bg-[#EEF2FF] text-[#2563EB]"
-                  }`}
-                >
-                  {event.isRequirementChange ? "Scope Review" : "Logged"}
-                </span>
-              </li>
+                {change.previousDescription ? (
+                  <p className="mt-1 truncate text-[11px] text-[#526080]">
+                    <span className="font-semibold">Previous:</span> {change.previousDescription}
+                  </p>
+                ) : null}
+                <p className="mt-0.5 truncate text-[11.5px] font-medium text-[#10152E]">
+                  <span className="font-semibold">Current:</span> {change.newDescription}
+                </p>
+                {change.evidenceQuote ? (
+                  <p className="mt-0.5 truncate text-[11px] italic text-[#526080]">
+                    Evidence: &ldquo;{change.evidenceQuote}&rdquo;
+                  </p>
+                ) : null}
+                <p className="mt-0.5 text-[10.5px] text-[#526080]">
+                  Updated {new Date(change.updatedAt).toLocaleString()}
+                </p>
+              </div>
             ))}
-          </ul>
+
+            {recentActivityEvents.length > 0 ? (
+              <ul className="space-y-2">
+                {recentActivityEvents.map((event) => (
+                  <li
+                    key={event.id}
+                    className="flex items-center justify-between gap-3 rounded-xl border border-white/85 bg-white/60 px-3.5 py-2"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-[12.5px] font-semibold text-[#10152E]">
+                        {ACTION_LABELS[event.action] ?? event.action.replaceAll("_", " ").toLowerCase()}
+                      </p>
+                      <p className="truncate text-[11px] text-[#526080]">
+                        {event.projectName} · {new Date(event.createdAt).toLocaleString()}
+                      </p>
+                    </div>
+
+                    <span
+                      className={`shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${
+                        event.isRequirementChange ? "bg-amber-100 text-amber-800" : "bg-[#EEF2FF] text-[#2563EB]"
+                      }`}
+                    >
+                      {event.isRequirementChange ? "Scope Review" : "Logged"}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
         )}
       </GlassCard>
     </div>

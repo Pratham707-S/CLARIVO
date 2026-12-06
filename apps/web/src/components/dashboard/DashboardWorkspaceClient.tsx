@@ -12,6 +12,7 @@ import { DashboardOverview } from "./DashboardOverview";
 import { DashboardShell } from "./DashboardShell";
 import { DASHBOARD_NAV_ITEMS, type DashboardNavId } from "./DashboardSidebar";
 import type { WorkspaceTab } from "./OverviewHeroWorkspace";
+import type { RequirementChangeItem } from "./RequirementsAndActivityRow";
 import { GlassCard, GradientButton } from "./glass-primitives";
 
 function makeIdempotencyKey(prefix: string): string {
@@ -30,6 +31,7 @@ export function DashboardWorkspaceClient() {
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [overviewsByProject, setOverviewsByProject] = useState<Record<string, ProjectOverviewResponse>>({});
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
+  const [requirementChanges, setRequirementChanges] = useState<RequirementChangeItem[]>([]);
 
   const [loadingData, setLoadingData] = useState(false);
   const [dataError, setDataError] = useState<string | null>(null);
@@ -103,6 +105,62 @@ export function DashboardWorkspaceClient() {
     void init();
     return () => controller.abort();
   }, [loadWorkspaceData]);
+
+  // Fetch revised requirement history details for the selected project
+  useEffect(() => {
+    const projectId = selectedProjectId ?? projects[0]?.id;
+    if (!user || !projectId) {
+      setRequirementChanges([]);
+      return;
+    }
+
+    const controller = new AbortController();
+    const projectName = projects.find((p) => p.id === projectId)?.name ?? "Selected Project";
+
+    async function loadRequirementChanges(targetProjectId: string) {
+      try {
+        const { requirements } = await clarivoApi.projects.requirements(targetProjectId, controller.signal);
+        const revised = requirements.filter((req) => (req.version ?? 1) > 1).slice(0, 3);
+        if (revised.length === 0) {
+          setRequirementChanges([]);
+          return;
+        }
+
+        const changes = await Promise.all(
+          revised.map(async (req): Promise<RequirementChangeItem> => {
+            let previousDescription: string | null = null;
+            let updatedAt = new Date().toISOString();
+            try {
+              const history = await clarivoApi.projects.requirementHistory(targetProjectId, req.id, controller.signal);
+              const prev = history.versions.find((v) => v.version === history.currentVersion - 1);
+              const curr = history.versions.find((v) => v.version === history.currentVersion);
+              previousDescription = prev?.description ?? null;
+              updatedAt = curr?.createdAt ?? updatedAt;
+            } catch {
+              // Ignore history read failures gracefully
+            }
+
+            return {
+              id: req.id,
+              projectName,
+              previousDescription,
+              newDescription: req.description ?? "Updated requirement",
+              evidenceQuote: req.evidence?.[0]?.quotedText ?? null,
+              approvalStatus: req.approvalStatus ?? "PENDING",
+              updatedAt,
+            };
+          }),
+        );
+
+        setRequirementChanges(changes);
+      } catch {
+        setRequirementChanges([]);
+      }
+    }
+
+    void loadRequirementChanges(projectId);
+    return () => controller.abort();
+  }, [user, selectedProjectId, projects]);
 
   // Bounded polling while any report job is PENDING or RUNNING (max 12 checks every 10s)
   const hasPendingJob = Object.values(overviewsByProject).some(
@@ -235,6 +293,8 @@ export function DashboardWorkspaceClient() {
           : `${ov.blockers.length} open blocker(s) require developer review.`,
     }));
 
+  const isDemoWorkspace = Boolean(user.email.endsWith("@demo.clarivo.dev"));
+
   return (
     <>
       <DashboardShell
@@ -244,6 +304,7 @@ export function DashboardWorkspaceClient() {
         onSearchChange={setSearchQuery}
         onNewProject={() => setNewProjectModalOpen(true)}
         user={user}
+        isDemoWorkspace={isDemoWorkspace}
         notifications={notifications}
         showAnalystPanel={false}
         onLogout={handleLogout}
@@ -269,8 +330,10 @@ export function DashboardWorkspaceClient() {
         ) : null}
 
         <DashboardOverview
+          user={user}
           projects={projects}
           overviewsByProject={overviewsByProject}
+          requirementChanges={requirementChanges}
           selectedProjectId={selectedProjectId}
           onSelectProject={setSelectedProjectId}
           searchQuery={searchQuery}

@@ -1,18 +1,20 @@
 "use client";
 
 import type { RefObject } from "react";
-import type { ProjectSummary } from "@/lib/api/endpoints";
+import type { AuthUser, ProjectSummary } from "@/lib/api/endpoints";
 import type { ProjectOverviewResponse } from "@/lib/api/portal-endpoints";
 import { IncomingReportsCard, type IncomingReportItem } from "./IncomingReportsCard";
 import { OverviewBottomRow } from "./OverviewBottomRow";
 import { OverviewHeroWorkspace, type WorkspaceTab } from "./OverviewHeroWorkspace";
 import { OverviewMetricsRow } from "./OverviewMetricsRow";
 import { RecentProjectsCard, type RecentProjectItem } from "./RecentProjectsCard";
-import { RequirementsAndActivityRow } from "./RequirementsAndActivityRow";
+import { RequirementsAndActivityRow, type RequirementChangeItem } from "./RequirementsAndActivityRow";
 
 export interface DashboardOverviewProps {
+  user?: AuthUser | null;
   projects: ProjectSummary[];
   overviewsByProject: Record<string, ProjectOverviewResponse>;
+  requirementChanges?: RequirementChangeItem[];
   selectedProjectId: string | null;
   onSelectProject: (id: string) => void;
   searchQuery: string;
@@ -29,8 +31,10 @@ export interface DashboardOverviewProps {
 }
 
 export function DashboardOverview({
+  user,
   projects,
   overviewsByProject,
+  requirementChanges = [],
   selectedProjectId,
   onSelectProject,
   searchQuery,
@@ -152,6 +156,7 @@ export function DashboardOverview({
   return (
     <div className="space-y-4">
       <OverviewHeroWorkspace
+        user={user ?? null}
         projects={projects}
         selectedProjectId={selectedProjectId}
         onSelectProject={onSelectProject}
@@ -194,6 +199,7 @@ export function DashboardOverview({
         selectedProjectId={selectedProjectId}
         onSelectProject={onSelectProject}
         selectedOverview={activeOverview}
+        requirementChanges={requirementChanges}
         allActivity={allActivity}
         loading={loadingData}
       />

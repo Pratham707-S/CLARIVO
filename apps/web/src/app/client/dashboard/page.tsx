@@ -1,5 +1,273 @@
-import { ClientEntryClient } from "@/components/client/ClientEntryClient";
+"use client";
+
+import Link from "next/link";
+import { motion, useReducedMotion } from "framer-motion";
+import { AlertCircle, ArrowRight, FolderKanban, Lock, RefreshCw, Sparkles } from "lucide-react";
+import { ClientShell } from "@/components/client/ClientShell";
+import { GlassCard, GradientButton } from "@/components/dashboard/glass-primitives";
+import { ProjectJourneyStepper, PROJECT_STAGES } from "@/components/client/overview/ProjectJourneyStepper";
+import { ProjectOverviewSkeleton } from "@/components/client/overview/ProjectOverviewSkeleton";
+import {
+  BusinessGoalsCard,
+  CoreFeaturesCard,
+  ProjectDetailsCard,
+  ProjectNextActionCard,
+  ProjectSummarySection,
+  RecentActivityCard,
+} from "@/components/client/overview/ProjectSections";
+import { ProjectStatsGrid } from "@/components/client/overview/ProjectStatsGrid";
+import { ProjectSummaryHero } from "@/components/client/overview/ProjectSummaryHero";
+import { useClientPortalData } from "@/hooks/use-client-portal";
 
 export default function ClientDashboardPage() {
-  return <ClientEntryClient />;
+  const prefersReducedMotion = useReducedMotion();
+  const {
+    loading,
+    error,
+    user,
+    projects,
+    selectedProjectId,
+    setSelectedProjectId,
+    clientView,
+    actions,
+    intakeSession,
+    refresh,
+  } = useClientPortalData();
+
+  const selectedProject = projects.find((p) => p.id === selectedProjectId) ?? null;
+  const activeProjectName =
+    clientView?.project?.name ?? selectedProject?.name ?? intakeSession?.projectName ?? "Your Project";
+  const activeStatus = clientView?.session?.status ?? intakeSession?.session?.status ?? null;
+  const requirements = clientView?.requirements ?? intakeSession?.requirements ?? [];
+  const clarifications = clientView?.clarifications ?? [];
+  const brief = clientView?.brief ?? null;
+  const agreement = clientView?.agreement ?? null;
+  const latestSharedSnapshot = clientView?.latestSharedSnapshot ?? null;
+  const activity = clientView?.activity ?? [];
+  const aiSummary = intakeSession?.lastInterpretation?.summary ?? null;
+  const reportStatus = intakeSession?.report?.status ?? null;
+
+  const totalRequirements = requirements.length;
+  const confirmedRequirements = requirements.filter((r) => r.classification === "CONFIRMED").length;
+  const aiSuggestions = requirements.filter((r) => r.classification === "SUGGESTED").length;
+  const pendingDecisions =
+    clarifications.length +
+    requirements.filter((r) => r.classification === "UNCLEAR" || r.classification === "MISSING").length;
+
+  // Derive lifecycle stage index strictly from backend states
+  const activeStageIndex =
+    agreement?.status === "APPROVED"
+      ? 5
+      : latestSharedSnapshot
+        ? 4
+        : reportStatus === "SUCCEEDED"
+          ? 3
+          : activeStatus === "COMPLETED" || reportStatus === "PENDING" || reportStatus === "RUNNING"
+            ? 2
+            : activeStatus || intakeSession
+              ? 1
+              : 0;
+
+  const stageLabels: readonly string[] = PROJECT_STAGES;
+  const stageLabel =
+    activeStageIndex >= stageLabels.length ? "Agreement Complete" : (stageLabels[activeStageIndex] ?? "Discovery");
+
+  const categoryLabel = requirements.some((r) => r.category === "FUNCTIONAL")
+    ? "Software Discovery"
+    : "AI Project Discovery";
+
+  const createdAt = clientView?.project?.createdAt ?? selectedProject?.createdAt ?? null;
+  const updatedAt =
+    clientView?.project?.updatedAt ?? clientView?.session?.updatedAt ?? intakeSession?.updatedAt ?? null;
+
+  const refreshButton = (
+    <button
+      type="button"
+      onClick={() => void refresh()}
+      aria-label="Refresh project overview"
+      className="inline-flex cursor-pointer items-center gap-1.5 rounded-[10px] border border-white/90 bg-white/85 px-3 py-1.5 text-[12.5px] font-semibold text-[#334155] shadow-xs transition hover:bg-white"
+    >
+      <RefreshCw className="h-3.5 w-3.5" />
+      <span className="hidden sm:inline">Refresh</span>
+    </button>
+  );
+
+  if (loading) {
+    return (
+      <ClientShell
+        title="Project Overview"
+        subtitle="Everything about your project in one place."
+        headerRight={refreshButton}
+      >
+        <ProjectOverviewSkeleton />
+      </ClientShell>
+    );
+  }
+
+  if (error) {
+    return (
+      <ClientShell
+        title="Project Overview"
+        subtitle="Everything about your project in one place."
+        headerRight={refreshButton}
+      >
+        <div className="flex min-h-[calc(100dvh-160px)] items-center justify-center px-2">
+          <motion.div
+            initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.35 }}
+            className="w-full max-w-lg"
+          >
+            <GlassCard strong className="p-8 text-center">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-rose-50 text-rose-600">
+                <AlertCircle className="h-6 w-6" />
+              </div>
+              <h2 className="mt-4 text-[20px] font-bold text-[#0f172a]">Unable to load your project</h2>
+              <p className="mt-2 text-[14px] leading-relaxed text-[#475569]">
+                We couldn&apos;t load your project information. Please try again.
+              </p>
+              <div className="mt-6 flex justify-center">
+                <GradientButton onClick={() => void refresh()} className="rounded-full px-6 py-2.5">
+                  <RefreshCw className="h-4 w-4" />
+                  <span>Try Again</span>
+                </GradientButton>
+              </div>
+            </GlassCard>
+          </motion.div>
+        </div>
+      </ClientShell>
+    );
+  }
+
+  if (!user && !intakeSession) {
+    return (
+      <ClientShell title="Project Overview" subtitle="Everything about your project in one place.">
+        <div className="flex min-h-[calc(100dvh-160px)] items-center justify-center px-2">
+          <motion.div
+            initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.35 }}
+            className="w-full max-w-lg"
+          >
+            <GlassCard strong className="p-8 text-center">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[linear-gradient(135deg,#EEF2FF_0%,#F3E8FF_100%)] text-[#7C3AED] shadow-xs">
+                <Lock className="h-6 w-6" />
+              </div>
+              <h2 className="mt-4 text-[20px] font-bold text-[#0f172a]">Sign in to view your project</h2>
+              <p className="mt-2 text-[14px] leading-relaxed text-[#475569]">
+                You&apos;re currently not signed in. Sign in to access your project overview, requirements, and project
+                progress.
+              </p>
+              <div className="mt-6 flex justify-center">
+                <Link href="/login?next=/client/dashboard">
+                  <GradientButton className="rounded-full px-6 py-2.5">
+                    <span>Sign In</span>
+                    <ArrowRight className="h-4 w-4" />
+                  </GradientButton>
+                </Link>
+              </div>
+              <p className="mt-4 text-[12px] text-[#64748b]">
+                Your project workspace will be available after signing in.
+              </p>
+            </GlassCard>
+          </motion.div>
+        </div>
+      </ClientShell>
+    );
+  }
+
+  if (user && projects.length === 0 && !intakeSession) {
+    return (
+      <ClientShell
+        title="Project Overview"
+        subtitle="Everything about your project in one place."
+        headerRight={refreshButton}
+      >
+        <div className="flex min-h-[calc(100dvh-160px)] items-center justify-center px-2">
+          <motion.div
+            initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.35 }}
+            className="w-full max-w-lg"
+          >
+            <GlassCard strong className="p-8 text-center">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[linear-gradient(135deg,#EEF2FF_0%,#F3E8FF_100%)] text-[#7C3AED] shadow-xs">
+                <FolderKanban className="h-6 w-6" />
+              </div>
+              <h2 className="mt-4 text-[20px] font-bold text-[#0f172a]">No Active Project Yet</h2>
+              <p className="mt-2 text-[14px] leading-relaxed text-[#475569]">
+                You don&apos;t have an active project at the moment. Start your AI project discovery using an authorized
+                intake link or contact your developer.
+              </p>
+              <div className="mt-6 flex justify-center">
+                <Link href="/client/intake">
+                  <GradientButton className="rounded-full px-6 py-2.5">
+                    <Sparkles className="h-4 w-4" />
+                    <span>Start AI Discovery</span>
+                    <ArrowRight className="h-4 w-4" />
+                  </GradientButton>
+                </Link>
+              </div>
+              <p className="mt-4 text-[12px] text-[#64748b]">
+                Your project overview will appear here once a project is available.
+              </p>
+            </GlassCard>
+          </motion.div>
+        </div>
+      </ClientShell>
+    );
+  }
+
+  return (
+    <ClientShell
+      title="Project Overview"
+      subtitle="Everything about your project in one place."
+      projectName={activeProjectName}
+      interviewStatus={activeStatus}
+      actionCount={actions.length}
+      projects={projects}
+      selectedProjectId={selectedProjectId}
+      onSelectProject={setSelectedProjectId}
+      headerRight={refreshButton}
+    >
+      <div className="mx-auto max-w-6xl space-y-6">
+        <ProjectSummaryHero
+          projectName={activeProjectName}
+          description={brief?.objective ?? aiSummary}
+          categoryLabel={categoryLabel}
+          interviewStatus={activeStatus}
+          stageLabel={stageLabel}
+          createdAt={createdAt}
+          updatedAt={updatedAt}
+        />
+
+        <ProjectStatsGrid
+          totalRequirements={totalRequirements}
+          confirmedRequirements={confirmedRequirements}
+          pendingDecisions={pendingDecisions}
+          aiSuggestions={aiSuggestions}
+        />
+
+        <ProjectSummarySection brief={brief} aiSummary={aiSummary} />
+
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          <BusinessGoalsCard brief={brief} aiSummary={aiSummary} />
+          <CoreFeaturesCard requirements={requirements} />
+        </div>
+
+        <ProjectDetailsCard brief={brief} requirements={requirements} />
+
+        <ProjectJourneyStepper activeStageIndex={activeStageIndex} />
+
+        <RecentActivityCard activity={activity} />
+
+        <ProjectNextActionCard
+          interviewStatus={activeStatus}
+          agreementStatus={agreement?.status ?? null}
+          hasSharedSnapshot={Boolean(latestSharedSnapshot)}
+          projectId={selectedProjectId ?? intakeSession?.projectId ?? null}
+        />
+      </div>
+    </ClientShell>
+  );
 }

@@ -17,6 +17,8 @@ const pairs = [
   ["20261204220000_sprint07_telegram", "20261204220000_sprint07_telegram"],
   ["20261206100000_client_intake_sessions", "20261206100000_client_intake_sessions"],
   ["20261206103000_durable_report_jobs", "20261206103000_durable_report_jobs"],
+  ["20261206120000_technical_planning", "20261206120000_technical_planning"],
+  ["20261206130000_ai_analyst", "20261206130000_ai_analyst"],
 ];
 
 for (const [legacyName, recoveredName] of pairs) {

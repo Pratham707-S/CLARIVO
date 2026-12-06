@@ -1,4 +1,4 @@
-import type { AnalysisOutput, InterviewInterpretation } from "@clarivo/contracts";
+import type { AnalysisOutput, AnalystResponse, InterviewInterpretation, TechnicalPlanOutput } from "@clarivo/contracts";
 
 export type AnalysisSourceMessage = { id: string; content: string; channel: string; createdAt: Date };
 
@@ -23,8 +23,25 @@ export type AIInterviewInput = {
   recentSourceMessages: Array<{ id: string; channel: string; content: string }>;
 };
 
+export type AITechnicalPlanningInput = {
+  projectId: string;
+  objective: string | null;
+  requirements: Array<{
+    reference: string;
+    id: string;
+    version: number;
+    description: string;
+    category: string;
+    classification: string;
+    approvalStatus: string;
+    dependencyCandidates: string[];
+  }>;
+  dependencies: Array<{ description: string; status: string; fromReference: string; toReference: string | null }>;
+};
+export type AIAnalystInput = { projectId: string; userMessage: string; projectContext: string };
+
 export type AIProviderInvocationTelemetry = {
-  operation: "analyze" | "interview";
+  operation: "analyze" | "interview" | "technical_plan" | "analyst";
   attempts: number;
   latencyMs: number;
   outcome: "success" | "invalid_output" | "quota" | "timeout" | "unavailable" | "not_configured";
@@ -34,6 +51,8 @@ export type AIProviderInvocationTelemetry = {
 export interface AIProvider {
   analyze(input: AIAnalysisInput): Promise<AnalysisOutput>;
   interpretInterview?(input: AIInterviewInput): Promise<InterviewInterpretation>;
+  technicalPlan?(input: AITechnicalPlanningInput): Promise<TechnicalPlanOutput>;
+  analyst?(input: AIAnalystInput): Promise<AnalystResponse>;
   getLastInvocationTelemetry?(): AIProviderInvocationTelemetry | undefined;
 }
 

@@ -198,6 +198,64 @@ export const DependencyEdgeSchema = z.object({
   source: z.enum(["AI", "HUMAN"]),
 });
 
+export const TechnicalPlanningRequirementReferenceSchema = z.object({
+  requirementId: z.string(),
+  version: z.number().int().positive(),
+});
+export const AnalystMessageRequestSchema = z.object({
+  conversationId: z.string().min(1).optional(),
+  message: z.string().trim().min(1).max(4000),
+});
+export const AnalystCitationSchema = z.object({
+  requirementId: z.string().nullable(),
+  sourceMessageId: z.string().nullable(),
+  quotation: z.string().nullable(),
+});
+export const AnalystActionSchema = z.object({
+  type: z.enum(["VIEW_EVIDENCE", "VIEW_REQUIREMENT", "VIEW_BLUEPRINT", "VIEW_TECHNICAL_PLAN", "START_INTERVIEW"]),
+  label: z.string().min(1).max(80),
+  targetId: z.string().nullable(),
+});
+export const AnalystResponseSchema = z.object({
+  answer: z.string().min(1).max(4000),
+  citations: z.array(AnalystCitationSchema).max(20),
+  actions: z.array(AnalystActionSchema).max(8),
+  needsHumanReview: z.boolean(),
+});
+export const TechnicalRecommendationSchema = z.object({
+  recommendation: z.string().min(1).max(500),
+  reasoning: z.string().min(1).max(1500),
+  alternatives: z.array(z.string().max(500)).max(5),
+  unresolvedDecisions: z.array(z.string().max(500)).max(10),
+  requirementReferences: z.array(z.string().regex(/^req-[1-9][0-9]*$/)).max(50),
+});
+export const TechnicalModuleRecommendationSchema = TechnicalRecommendationSchema.extend({
+  name: z.string().min(1).max(200),
+  description: z.string().min(1).max(1000),
+});
+export const TechnicalDependencyRecommendationSchema = z.object({
+  fromModule: z.string().min(1).max(200),
+  toModule: z.string().min(1).max(200),
+  description: z.string().min(1).max(500),
+  status: z.enum(["PROPOSED", "VALIDATED"]),
+  reasoning: z.string().min(1).max(1000),
+  requirementReferences: z.array(z.string().regex(/^req-[1-9][0-9]*$/)).max(50),
+});
+export const TechnicalPlanOutputSchema = z.object({
+  frontend: TechnicalRecommendationSchema,
+  backend: TechnicalRecommendationSchema,
+  database: TechnicalRecommendationSchema,
+  integrations: z.array(TechnicalRecommendationSchema.extend({ name: z.string().min(1).max(200) })).max(20),
+  architecture: TechnicalRecommendationSchema,
+  modules: z.array(TechnicalModuleRecommendationSchema).max(50),
+  technicalDependencies: z.array(TechnicalDependencyRecommendationSchema).max(100),
+  unresolvedTechnicalDecisions: z.array(z.string().max(500)).max(30),
+});
+export const TechnicalPlanReviewSchema = z.object({
+  decision: z.enum(["APPROVE", "REJECT"]),
+  reason: z.string().max(1000).optional(),
+});
+
 export const InterviewStatusSchema = z.enum(["ACTIVE", "PAUSED", "NEEDS_HUMAN_REVIEW", "COMPLETED"]);
 export const InterviewQuestionStatusSchema = z.enum(["OPEN", "ANSWERED", "SKIPPED", "SUPERSEDED"]);
 export const InterviewPrioritySchema = z.enum(["HIGH", "MEDIUM", "LOW"]);
@@ -409,6 +467,10 @@ export type CreateSourceMessage = z.infer<typeof CreateSourceMessageSchema>;
 export type AddProjectMember = z.infer<typeof AddProjectMemberSchema>;
 export type CreateIntakeLink = z.infer<typeof CreateIntakeLinkSchema>;
 export type PublicIntakeStart = z.infer<typeof PublicIntakeStartSchema>;
+export type TechnicalPlanOutput = z.infer<typeof TechnicalPlanOutputSchema>;
+export type TechnicalRecommendation = z.infer<typeof TechnicalRecommendationSchema>;
+export type AnalystMessageRequest = z.infer<typeof AnalystMessageRequestSchema>;
+export type AnalystResponse = z.infer<typeof AnalystResponseSchema>;
 export type PublicIntakeMessage = z.infer<typeof PublicIntakeMessageSchema>;
 export type CompleteInterview = z.infer<typeof CompleteInterviewSchema>;
 export type ReportJobView = z.infer<typeof ReportJobViewSchema>;

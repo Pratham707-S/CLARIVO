@@ -147,8 +147,7 @@ export function AIAnalystClient() {
       searchQuery=""
       onSearchChange={() => undefined}
       onNewProject={() => router.push("/dashboard")}
-      user={user}
-      isDemoWorkspace={isDemoWorkspace}
+      user={isDemoWorkspace && user ? { ...user, email: "Guest Developer" } : user}
       onLogout={() => void clarivoApi.auth.logout().then(() => router.push("/login"))}
     >
       <div className="mx-auto grid max-w-[1400px] gap-4 xl:grid-cols-[minmax(0,1fr)_280px]">

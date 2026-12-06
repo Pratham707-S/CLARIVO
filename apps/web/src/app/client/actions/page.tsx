@@ -21,6 +21,23 @@ export default function ClientActionsPage() {
   const activeProjectName = clientView?.project?.name ?? intakeSession?.projectName ?? "Your Project";
   const activeStatus = clientView?.session?.status ?? intakeSession?.session?.status ?? null;
   const clarifications = clientView?.clarifications ?? [];
+  const clarificationIds = new Set(clarifications.map((item) => item.id));
+  const pendingClarifications = [
+    ...clarifications,
+    ...actions
+      .filter((action) => action.type === "ANSWER_CLARIFICATION" && !clarificationIds.has(action.sourceId))
+      .map((action) => ({
+        id: action.sourceId,
+        projectId: selectedProjectId ?? "",
+        requirementId: null,
+        question: action.description,
+        priority: "MEDIUM" as const,
+        status: "OPEN" as const,
+        answer: null,
+        createdAt: new Date(0).toISOString(),
+      })),
+  ];
+  const nonClarificationActions = actions.filter((action) => action.type !== "ANSWER_CLARIFICATION");
 
   function actionLabel(type: string): string {
     if (type === "CONTINUE_INTERVIEW") return "Continue your project conversation";
@@ -104,7 +121,7 @@ export default function ClientActionsPage() {
           <GlassCard className="p-8 text-center">
             <Loader2 className="mx-auto h-6 w-6 animate-spin text-[#7047EB]" />
           </GlassCard>
-        ) : actions.length === 0 && clarifications.length === 0 ? (
+        ) : pendingClarifications.length === 0 && nonClarificationActions.length === 0 ? (
           <GlassCard strong className="p-8 text-center">
             <CheckCircle2 className="mx-auto h-8 w-8 text-emerald-600" />
             <h2 className="mt-3 text-[18px] font-bold text-[#0f172a]">Nothing needed from you right now</h2>
@@ -121,7 +138,7 @@ export default function ClientActionsPage() {
           </GlassCard>
         ) : (
           <>
-            {clarifications.map((item) => (
+            {pendingClarifications.map((item) => (
               <GlassCard key={item.id} strong className="p-5">
                 <div className="flex items-start gap-3">
                   <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-700">
@@ -161,9 +178,7 @@ export default function ClientActionsPage() {
               </GlassCard>
             ))}
 
-            {actions
-              .filter((a) => a.type !== "ANSWER_CLARIFICATION")
-              .map((action) => (
+            {nonClarificationActions.map((action) => (
                 <GlassCard
                   key={action.id}
                   className="flex flex-col justify-between gap-3 p-5 sm:flex-row sm:items-center"

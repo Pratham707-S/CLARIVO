@@ -177,6 +177,7 @@ model User {
   telegramConnections TelegramConnection[]
   ownedIntakeLinks IntakeLink[] @relation("IntakeLinkOwner")
   analystConversations AnalystConversation[]
+  sentProjectInvitations ProjectInvitation[] @relation("InvitationSender")
 }
 
 model Session {
@@ -215,6 +216,23 @@ model Project {
   reportJobs ReportJob[]
   technicalPlans TechnicalPlan[]
   analystConversations AnalystConversation[]
+  invitations ProjectInvitation[]
+}
+
+model ProjectInvitation {
+  id          String      @id @default(cuid())
+  projectId   String
+  email       String
+  role        ProjectRole @default(CLIENT)
+  tokenHash   String      @unique
+  expiresAt   DateTime
+  acceptedAt  DateTime?
+  revokedAt   DateTime?
+  invitedById String
+  createdAt   DateTime    @default(now())
+  project     Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  invitedBy   User        @relation("InvitationSender", fields: [invitedById], references: [id], onDelete: Cascade)
+  @@index([projectId, email, expiresAt])
 }
 
 model ProjectMember {

@@ -8,5 +8,6 @@ export {
   type GuestAnalysisResult,
   type HealthStatus,
   type ReadinessStatus,
+  type ProjectSummary,
 } from "./endpoints";
 export { ClarivoApiError, isBackendErrorPayload, type BackendErrorPayload } from "./errors";

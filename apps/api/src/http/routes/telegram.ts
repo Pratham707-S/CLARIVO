@@ -10,6 +10,8 @@ import {
   processTelegramUpdate,
   revokeTelegramConnection,
 } from "../../integrations/telegram.js";
+import { createInterviewSession, getInterviewView } from "../../application/interview.js";
+import { executeIdempotent } from "../../application/idempotency.js";
 import type { AIProvider } from "../../integrations/ai/provider.js";
 import { projectMembership, requireRole } from "../../application/projects.js";
 import { requireAuth, requireCsrf } from "../auth.js";
@@ -61,6 +63,48 @@ export function telegramRouter(dependencies: { prisma: PrismaClient; env: Env; p
     }
   });
 
+  router.post("/api/v1/projects/:projectId/telegram/client-link", requireCsrf, async (request, response, next) => {
+    try {
+      const projectId = param(request.params.projectId);
+      const clientUserId = request.user!.id;
+      const membership = await projectMembership(dependencies.prisma, projectId, clientUserId);
+      requireRole(membership.role, ["CLIENT"]);
+      const key = requiredIdempotencyKey(request.header("idempotency-key"));
+      let session = await dependencies.prisma.interviewSession.findFirst({
+        where: { projectId, clientUserId, status: { in: ["ACTIVE", "PAUSED", "NEEDS_HUMAN_REVIEW"] } },
+        orderBy: { updatedAt: "desc" },
+      });
+      if (!session) {
+        const created = await createInterviewSession(dependencies.prisma, {
+          projectId,
+          userId: clientUserId,
+          role: "CLIENT",
+        });
+        session = created;
+      }
+      const result = await executeIdempotent(
+        dependencies.prisma,
+        `telegram:client-link:${clientUserId}:${projectId}`,
+        key,
+        async () => {
+          const telegram = await createTelegramLinkToken(dependencies.prisma, {
+            projectId,
+            actorId: clientUserId,
+            clientUserId,
+          });
+          return { telegram };
+        },
+      );
+      response.status(201).json({
+        project: { id: projectId },
+        session: await getInterviewView(dependencies.prisma, session.id),
+        telegram: result.telegram,
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
   router.get("/api/v1/projects/:projectId/telegram/connections", async (request, response, next) => {
     try {
       const projectId = param(request.params.projectId);
@@ -97,5 +141,11 @@ export function telegramRouter(dependencies: { prisma: PrismaClient; env: Env; p
 function param(value: string | string[] | undefined): string {
   if (!value || Array.isArray(value))
     throw new AppError("INVALID_PARAMETER", "The requested identifier is invalid.", 400);
+  return value;
+}
+
+function requiredIdempotencyKey(value: string | undefined): string {
+  if (!value || value.length > 200)
+    throw new AppError("IDEMPOTENCY_KEY_REQUIRED", "A valid Idempotency-Key is required.", 400);
   return value;
 }

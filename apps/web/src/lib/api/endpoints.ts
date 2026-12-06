@@ -410,6 +410,16 @@ export const clarivoApi = {
         `/api/v1/projects/${encodeURIComponent(projectId)}/telegram/link-tokens`,
         { method: "POST", body: { clientUserId } },
       ),
+    createClientTelegramLink: (projectId: string, idempotencyKey: string) =>
+      apiRequest<{
+        project: { id: string };
+        session: { id: string; status: string };
+        telegram: { token: string; expiresAt: string };
+      }>(`/api/v1/projects/${encodeURIComponent(projectId)}/telegram/client-link`, {
+        method: "POST",
+        body: {},
+        idempotencyKey,
+      }),
     revokeTelegramConnection: (projectId: string, connectionId: string) =>
       apiRequest<{ connection: unknown }>(
         `/api/v1/projects/${encodeURIComponent(projectId)}/telegram/connections/${encodeURIComponent(connectionId)}/revoke`,

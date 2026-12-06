@@ -1,11 +1,5 @@
-import { PortalPlaceholder } from "@/components/shared/PortalPlaceholder";
+import { ClientEntryClient } from "@/components/client/ClientEntryClient";
 
 export default function ClientDashboardPage() {
-  return (
-    <PortalPlaceholder
-      area="Client Portal"
-      title="Client project dashboard"
-      description="This view will use the assigned-project client read model."
-    />
-  );
+  return <ClientEntryClient />;
 }

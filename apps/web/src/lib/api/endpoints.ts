@@ -74,5 +74,41 @@ export const clarivoApi = {
         body: { name },
         idempotencyKey,
       }),
+    get: (projectId: string, signal?: AbortSignal) =>
+      apiRequest<{ project: ProjectSummary }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}`,
+        signal ? { signal } : {},
+      ),
+    addMessage: (projectId: string, content: string, idempotencyKey: string) =>
+      apiRequest<{ message: { id: string; content: string; createdAt: string } }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/messages`,
+        {
+          method: "POST",
+          body: { content },
+          idempotencyKey,
+        },
+      ),
+    runAnalysis: (projectId: string, idempotencyKey: string) =>
+      apiRequest<unknown>(`/api/v1/projects/${encodeURIComponent(projectId)}/analysis`, {
+        method: "POST",
+        idempotencyKey,
+      }),
+    createIntakeLink: (projectId: string, expiresInHours = 72) =>
+      apiRequest<{ token: string; expiresAt: string }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/intake-links`,
+        {
+          method: "POST",
+          body: { expiresInHours },
+        },
+      ),
+    requirements: (projectId: string, signal?: AbortSignal) =>
+      apiRequest<{
+        requirements: Array<{
+          id: string;
+          classification: string;
+          approvalStatus?: string;
+          description?: string;
+        }>;
+      }>(`/api/v1/projects/${encodeURIComponent(projectId)}/requirements`, signal ? { signal } : {}),
   },
 } as const;

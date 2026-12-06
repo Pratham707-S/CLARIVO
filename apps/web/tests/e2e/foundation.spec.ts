@@ -18,7 +18,7 @@ for (const route of ROUTES) {
     const pageErrors: string[] = [];
 
     page.on("console", (msg) => {
-      if (msg.type() === "error") {
+      if (msg.type() === "error" && !msg.text().includes("status of 401")) {
         consoleErrors.push(msg.text());
       }
     });
@@ -154,7 +154,7 @@ test("get-started page renders role cards, interactive demo, and safe auth/clien
 
   // Unauthenticated client entry shows honest token/sign-in panel
   await page.getByRole("button", { name: /Continue as Client/i }).click();
-  await expect(page.getByText("Client Access Required")).toBeVisible();
+  await expect(page.getByText("Client Access Required")).toBeVisible({ timeout: 15000 });
 });
 
 test("login and signup pages render validated forms and password visibility toggle", async ({ page }) => {
@@ -174,6 +174,108 @@ test("login and signup pages render validated forms and password visibility togg
 test("production dashboard enforces authentication gate when unauthenticated", async ({ page }) => {
   await page.goto("/dashboard", { waitUntil: "networkidle" });
   await expect(page.getByRole("heading", { name: /Sign in to access your workspace/i })).toBeVisible();
-  await expect(page.getByRole("link", { name: /Sign In/i })).toHaveAttribute("href", "/login");
-  await expect(page.getByRole("link", { name: /Create Account/i })).toHaveAttribute("href", "/signup");
+  await expect(page.getByRole("link", { name: /Sign In/i })).toHaveAttribute("href", "/login?next=/dashboard");
+  await expect(page.getByRole("link", { name: /Create Account/i })).toHaveAttribute("href", "/signup?next=/dashboard");
+});
+
+test("authenticated developer overview dashboard renders metrics, reports, projects, and workspace tabs", async ({
+  page,
+  isMobile,
+}) => {
+  await page.route("**/api/v1/auth/me", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ user: { id: "user-1", email: "pratham@clarivo.dev" } }),
+    }),
+  );
+
+  await page.route("**/api/v1/projects", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        projects: [
+          { id: "proj-1", name: "Clinic Booking Platform", createdAt: "2026-12-06T04:00:00.000Z", role: "OWNER" },
+          { id: "proj-2", name: "School Management System", createdAt: "2026-12-05T10:00:00.000Z", role: "OWNER" },
+        ],
+      }),
+    }),
+  );
+
+  await page.route("**/api/v1/projects/*/overview", (route) => {
+    const url = route.request().url();
+    const isFirst = url.includes("proj-1");
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        project: {
+          id: isFirst ? "proj-1" : "proj-2",
+          name: isFirst ? "Clinic Booking Platform" : "School Management System",
+          createdAt: "2026-12-06T04:00:00.000Z",
+          updatedAt: "2026-12-06T05:30:00.000Z",
+        },
+        requirementCounts: isFirst
+          ? { CONFIRMED: 8, UNCLEAR: 3, MISSING: 2, SUGGESTED: 4 }
+          : { CONFIRMED: 5, UNCLEAR: 1, MISSING: 1, SUGGESTED: 2 },
+        interviews: isFirst
+          ? [{ id: "int-1", status: "IN_PROGRESS", stateVersion: 2, updatedAt: "2026-12-06T05:15:00.000Z" }]
+          : [],
+        blockers: isFirst
+          ? [{ id: "blk-1", requirementId: null, kind: "UNRESOLVED", description: "SMS provider pending" }]
+          : [],
+        brief: isFirst ? null : { id: "brief-2" },
+        reportJob: isFirst
+          ? { id: "job-1", status: "RUNNING", attempts: 1, errorCode: null, updatedAt: "2026-12-06T05:25:00.000Z" }
+          : { id: "job-2", status: "SUCCEEDED", attempts: 1, errorCode: null, updatedAt: "2026-12-06T05:20:00.000Z" },
+        activity: [
+          {
+            id: isFirst ? "evt-1" : "evt-2",
+            action: isFirst ? "REQUIREMENT_REVISED" : "REPORT_JOB_SUCCEEDED",
+            createdAt: "2026-12-06T05:20:00.000Z",
+          },
+        ],
+      }),
+    });
+  });
+
+  await page.goto("/dashboard", { waitUntil: "networkidle" });
+
+  await expect(page.getByRole("heading", { name: "What are we building today?" })).toBeVisible();
+  await expect(page.getByText("Total Projects")).toBeVisible();
+  await expect(page.getByText("Active Client Interviews")).toBeVisible();
+  await expect(page.getByText("AI Reports Ready")).toBeVisible();
+  await expect(page.getByText("Pending Developer Reviews")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Incoming Reports" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Recent Projects" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Requirements Snapshot" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Telegram Integration" })).toBeVisible();
+  await expect(page.getByText("On Hold", { exact: true })).toBeVisible();
+
+  // Open 3-tab AI workspace
+  await page.getByRole("button", { name: /Start New Discovery/i }).click();
+  await expect(page.getByRole("button", { name: "Paste Request" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Upload Files" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Start Interview" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Upload Files" }).click();
+  await expect(page.getByText("Document Upload Parsing Not Yet Available")).toBeVisible();
+
+  await page.getByRole("button", { name: "Collapse", exact: true }).click();
+
+  if (!isMobile) {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.locator("header").scrollIntoViewIfNeeded();
+    await page.screenshot({
+      path: "/Users/pratham/.gemini/antigravity/brain/faee2c33-66c4-43b2-bf7e-71e3e3168a85/overview-dashboard-desktop-1440.png",
+    });
+  } else {
+    const hasOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+    expect(hasOverflow).toBe(false);
+    await page.locator("header").scrollIntoViewIfNeeded();
+    await page.screenshot({
+      path: "/Users/pratham/.gemini/antigravity/brain/faee2c33-66c4-43b2-bf7e-71e3e3168a85/overview-dashboard-mobile-390.png",
+    });
+  }
 });

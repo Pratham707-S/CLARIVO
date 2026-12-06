@@ -40,19 +40,20 @@ export type DashboardNavId =
 export const DASHBOARD_NAV_ITEMS: ReadonlyArray<{
   id: DashboardNavId;
   label: string;
+  href: string;
   icon: typeof LayoutDashboard;
 }> = [
-  { id: "overview", label: "Overview", icon: LayoutDashboard },
-  { id: "discovery", label: "Discovery Studio", icon: Compass },
-  { id: "blueprint", label: "Living Blueprint", icon: Workflow },
-  { id: "analyst", label: "AI Analyst", icon: Bot },
-  { id: "interviews", label: "Client Interviews", icon: MessageSquareText },
-  { id: "telegram", label: "Telegram Integration", icon: Send },
-  { id: "requirements", label: "Requirements", icon: ListChecks },
-  { id: "readiness", label: "Project Readiness", icon: ShieldCheck },
-  { id: "brief", label: "Project Brief", icon: FileText },
-  { id: "history", label: "Version History", icon: History },
-  { id: "settings", label: "Settings", icon: Settings },
+  { id: "overview", label: "Overview", href: "/dashboard", icon: LayoutDashboard },
+  { id: "discovery", label: "Discovery Studio", href: "/dashboard/discovery", icon: Compass },
+  { id: "blueprint", label: "Living Blueprint", href: "/dashboard/blueprint", icon: Workflow },
+  { id: "analyst", label: "AI Analyst", href: "/dashboard/ai-analyst", icon: Bot },
+  { id: "interviews", label: "Client Interviews", href: "/dashboard/interviews", icon: MessageSquareText },
+  { id: "telegram", label: "Telegram Integration", href: "/dashboard/telegram", icon: Send },
+  { id: "requirements", label: "Requirements", href: "/dashboard/requirements", icon: ListChecks },
+  { id: "readiness", label: "Project Readiness", href: "/dashboard/readiness", icon: ShieldCheck },
+  { id: "brief", label: "Project Brief", href: "/dashboard/brief", icon: FileText },
+  { id: "history", label: "Version History", href: "/dashboard/version-history", icon: History },
+  { id: "settings", label: "Settings", href: "/dashboard/settings", icon: Settings },
 ];
 
 const SIDEBAR_SPRING = {
@@ -172,7 +173,10 @@ export function DashboardSidebar({
           </div>
 
           {/* Workspace Navigation */}
-          <nav aria-label="Dashboard navigation" className="mt-3.5 space-y-0.5">
+          {!isCompact ? (
+            <p className="mt-4 px-2.5 text-[10px] font-bold tracking-[0.12em] text-[#526080]/80 uppercase">WORKSPACE</p>
+          ) : null}
+          <nav aria-label="Dashboard navigation" className="mt-1.5 space-y-0.5">
             {DASHBOARD_NAV_ITEMS.map((item, idx) => {
               const Icon = item.icon;
               const isActive = activeNav === item.id;

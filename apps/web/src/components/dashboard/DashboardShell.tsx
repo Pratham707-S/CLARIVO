@@ -18,6 +18,8 @@ export interface DashboardShellProps {
   onSelectQuickPrompt?: (promptId: string) => void;
   user?: AuthUser | null;
   previewMode?: boolean;
+  notifications?: Array<{ id: string; title: string; detail: string; href?: string }>;
+  showAnalystPanel?: boolean;
   onLogout?: () => void;
   children: ReactNode;
 }
@@ -31,6 +33,8 @@ export function DashboardShell({
   onSelectQuickPrompt,
   user,
   previewMode = false,
+  notifications = [],
+  showAnalystPanel = false,
   onLogout,
   children,
 }: DashboardShellProps) {
@@ -67,24 +71,26 @@ export function DashboardShell({
             searchQuery={searchQuery}
             onSearchChange={onSearchChange}
             onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
-            onToggleAnalyst={handleToggleAnalyst}
-            analystOpen={analystOpen}
+            {...(showAnalystPanel ? { onToggleAnalyst: handleToggleAnalyst, analystOpen } : {})}
             user={user ?? null}
             previewMode={previewMode}
+            notifications={notifications}
             {...(onLogout ? { onLogout } : {})}
           />
 
-          <main className="min-w-0 flex-1">{children}</main>
+          <main className="min-w-0 flex-1 pb-6">{children}</main>
         </div>
 
-        <AIAnalystPanel
-          open={analystOpen}
-          mobileOpen={mobileAnalystOpen}
-          onClose={() => setAnalystOpen(false)}
-          onCloseMobile={() => setMobileAnalystOpen(false)}
-          previewMode={previewMode}
-          {...(onSelectQuickPrompt ? { onSelectQuickPrompt } : {})}
-        />
+        {showAnalystPanel ? (
+          <AIAnalystPanel
+            open={analystOpen}
+            mobileOpen={mobileAnalystOpen}
+            onClose={() => setAnalystOpen(false)}
+            onCloseMobile={() => setMobileAnalystOpen(false)}
+            previewMode={previewMode}
+            {...(onSelectQuickPrompt ? { onSelectQuickPrompt } : {})}
+          />
+        ) : null}
       </div>
     </div>
   );

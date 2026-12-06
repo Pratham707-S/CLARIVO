@@ -1,75 +1,214 @@
 "use client";
 
-import { Sparkles } from "lucide-react";
-import type { GuestAnalysisResult, ProjectSummary } from "@/lib/api/endpoints";
-import type { DashboardNavId } from "./DashboardSidebar";
-import { ProjectInsights } from "./ProjectInsights";
-import { QuickActions } from "./QuickActions";
-import { RequestComposer } from "./RequestComposer";
-import { WorkspaceActivity } from "./WorkspaceActivity";
+import type { RefObject } from "react";
+import type { ProjectSummary } from "@/lib/api/endpoints";
+import type { ProjectOverviewResponse } from "@/lib/api/portal-endpoints";
+import { IncomingReportsCard, type IncomingReportItem } from "./IncomingReportsCard";
+import { OverviewBottomRow } from "./OverviewBottomRow";
+import { OverviewHeroWorkspace, type WorkspaceTab } from "./OverviewHeroWorkspace";
+import { OverviewMetricsRow } from "./OverviewMetricsRow";
+import { RecentProjectsCard, type RecentProjectItem } from "./RecentProjectsCard";
+import { RequirementsAndActivityRow } from "./RequirementsAndActivityRow";
 
 export interface DashboardOverviewProps {
-  projects: readonly ProjectSummary[];
-  projectsLoading: boolean;
-  projectsError: string | null;
-  analysisResult: GuestAnalysisResult | null;
-  onAnalysisComplete: (result: GuestAnalysisResult) => void;
-  onSelectNav: (nav: DashboardNavId) => void;
-  onCreateProject?: () => void;
-  previewMode?: boolean;
+  projects: ProjectSummary[];
+  overviewsByProject: Record<string, ProjectOverviewResponse>;
+  selectedProjectId: string | null;
+  onSelectProject: (id: string) => void;
+  searchQuery: string;
+  loadingData: boolean;
+  workspaceTab: WorkspaceTab;
+  onWorkspaceTabChange: (tab: WorkspaceTab) => void;
+  workspaceExpanded: boolean;
+  onToggleWorkspace: (open: boolean) => void;
+  textareaRef?: RefObject<HTMLTextAreaElement | null>;
+  retryingJobId?: string | null;
+  onRetryReport: (projectId: string, jobId: string) => void;
+  onRefreshWorkspace: () => Promise<void>;
+  onNewProject: () => void;
 }
 
 export function DashboardOverview({
   projects,
-  projectsLoading,
-  projectsError,
-  analysisResult,
-  onAnalysisComplete,
-  onSelectNav,
-  onCreateProject,
-  previewMode = false,
+  overviewsByProject,
+  selectedProjectId,
+  onSelectProject,
+  searchQuery,
+  loadingData,
+  workspaceTab,
+  onWorkspaceTabChange,
+  workspaceExpanded,
+  onToggleWorkspace,
+  textareaRef,
+  retryingJobId,
+  onRetryReport,
+  onRefreshWorkspace,
+  onNewProject,
 }: DashboardOverviewProps) {
+  const overviewList = projects
+    .map((p) => ({ project: p, overview: overviewsByProject[p.id] ?? null }))
+    .filter((entry) => entry.overview !== null);
+
+  // Real metrics derived strictly from authorized project overviews
+  const activeInterviews = overviewList.reduce(
+    (sum, { overview }) =>
+      sum +
+      (overview?.interviews.filter((i) => ["IN_PROGRESS", "ACTIVE", "CREATED"].includes(i.status.toUpperCase()))
+        .length ?? 0),
+    0,
+  );
+
+  const reportsReady = overviewList.filter(
+    ({ overview }) => overview?.reportJob?.status === "SUCCEEDED" || overview?.brief !== null,
+  ).length;
+
+  const pendingReviews = overviewList.reduce((sum, { overview }) => sum + (overview?.blockers.length ?? 0), 0);
+
+  // Search filter
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const filteredProjects = normalizedQuery
+    ? projects.filter((p) => p.name.toLowerCase().includes(normalizedQuery))
+    : projects;
+
+  // Incoming Reports derived from real reportJob or brief records
+  const incomingReports: IncomingReportItem[] = filteredProjects
+    .map((project): IncomingReportItem | null => {
+      const ov = overviewsByProject[project.id];
+      if (!ov) return null;
+      if (!ov.reportJob && !ov.brief) return null;
+
+      const hasInterview = ov.interviews.length > 0;
+      const status = ov.reportJob?.status ?? (ov.brief ? "SUCCEEDED" : "NOT_STARTED");
+      return {
+        projectId: project.id,
+        projectName: project.name,
+        jobId: ov.reportJob?.id ?? null,
+        status,
+        updatedAt: ov.reportJob?.updatedAt ?? ov.project?.updatedAt ?? project.createdAt,
+        pendingReviewCount: ov.blockers.length,
+        sourceChannel: hasInterview ? "Client Portal Interview" : "Manual Analysis",
+      };
+    })
+    .filter((item): item is IncomingReportItem => item !== null)
+    .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+
+  const latestReportProjectId =
+    incomingReports.find((r) => r.status === "SUCCEEDED")?.projectId ?? incomingReports[0]?.projectId ?? null;
+
+  // Recent Projects
+  const recentProjects: RecentProjectItem[] = filteredProjects.map((project) => {
+    const ov = overviewsByProject[project.id];
+    const hasReadyReport = ov?.reportJob?.status === "SUCCEEDED" || Boolean(ov?.brief);
+    const hasActiveInterview = Boolean(
+      ov?.interviews.some((i) => ["IN_PROGRESS", "ACTIVE", "CREATED"].includes(i.status.toUpperCase())),
+    );
+
+    let statusLabel = "Draft";
+    let statusClass = "bg-slate-100 text-slate-600";
+    let subtitle = "Ready for discovery";
+
+    if (hasReadyReport) {
+      statusLabel = "Report Ready";
+      statusClass = "bg-emerald-100/85 text-emerald-700";
+      subtitle = "Requirements & brief available";
+    } else if (hasActiveInterview) {
+      statusLabel = "Interview";
+      statusClass = "bg-[#EDE9FE] text-[#7047EB]";
+      subtitle = "Client interview in progress";
+    } else if (ov && Object.values(ov.requirementCounts).some((n) => n > 0)) {
+      statusLabel = "In Progress";
+      statusClass = "bg-[#DBEAFE] text-[#2563EB]";
+      subtitle = "Requirements extracted";
+    }
+
+    return {
+      id: project.id,
+      name: project.name,
+      statusLabel,
+      statusClass,
+      subtitle,
+      updatedAt: ov?.project?.updatedAt ?? project.createdAt,
+    };
+  });
+
+  // Activity & Requirement Changes across authorized projects
+  const allActivity = overviewList
+    .flatMap(({ project, overview }) =>
+      (overview?.activity ?? []).map((evt) => ({
+        id: evt.id,
+        projectName: project.name,
+        action: evt.action,
+        createdAt: evt.createdAt,
+        isRequirementChange: evt.action.includes("REQUIREMENT") || evt.action.includes("BRIEF"),
+      })),
+    )
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+  const activeOverview =
+    (selectedProjectId ? overviewsByProject[selectedProjectId] : undefined) ??
+    (projects[0] ? overviewsByProject[projects[0].id] : undefined) ??
+    null;
+
   return (
-    <div className="space-y-3.5">
-      {/* Centered Welcome Section */}
-      <section className="mx-auto max-w-2xl px-1 pt-0.5 text-center">
-        <div className="inline-flex items-center gap-1.5 rounded-full border border-white/85 bg-[#F5F7FF]/80 px-3 py-0.5 text-[11px] font-semibold text-[#2563EB] shadow-2xs backdrop-blur-md">
-          <Sparkles className="h-3 w-3 text-[#7047EB]" />
-          <span>AI Project Command Center</span>
-        </div>
+    <div className="space-y-4">
+      <OverviewHeroWorkspace
+        projects={projects}
+        selectedProjectId={selectedProjectId}
+        onSelectProject={onSelectProject}
+        latestReportProjectId={latestReportProjectId}
+        activeTab={workspaceTab}
+        onTabChange={onWorkspaceTabChange}
+        workspaceExpanded={workspaceExpanded}
+        onToggleWorkspace={onToggleWorkspace}
+        {...(textareaRef ? { textareaRef } : {})}
+        onRefreshWorkspace={onRefreshWorkspace}
+      />
 
-        <h2 className="mt-2 font-display text-[clamp(1.55rem,2.6vw,2.05rem)] font-extrabold leading-[1.12] tracking-[-0.03em] text-[#10152E]">
-          What are we{" "}
-          <span className="bg-[linear-gradient(135deg,#2563EB_0%,#7047EB_65%,#0EA5E9_100%)] bg-clip-text text-transparent">
-            building
-          </span>{" "}
-          today?
-        </h2>
+      <OverviewMetricsRow
+        totalProjects={projects.length}
+        activeInterviews={activeInterviews}
+        reportsReady={reportsReady}
+        pendingReviews={pendingReviews}
+        loading={loadingData}
+      />
 
-        <p className="mt-1 text-[13px] text-[#526080] sm:text-[13.5px]">
-          Paste a client request, upload a conversation, or start an AI interview.
-        </p>
-      </section>
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <IncomingReportsCard
+          reports={incomingReports}
+          loading={loadingData}
+          {...(retryingJobId ? { retryingJobId } : {})}
+          onRetryReport={onRetryReport}
+          onRefresh={() => void onRefreshWorkspace()}
+        />
 
-      {/* Request Input Workspace */}
-      <RequestComposer onAnalysisComplete={onAnalysisComplete} onStartInterview={() => onSelectNav("interviews")} />
-
-      {/* Quick Action Cards */}
-      <QuickActions onSelectAction={onSelectNav} />
-
-      {/* Project Insights + Workspace Activity */}
-      <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2">
-        <ProjectInsights analysisResult={analysisResult} projectCount={projects.length} previewMode={previewMode} />
-        <WorkspaceActivity
-          projects={projects}
-          loading={projectsLoading}
-          error={projectsError}
-          previewMode={previewMode}
-          onSelectProject={() => onSelectNav("discovery")}
-          onViewAll={() => onSelectNav("requirements")}
-          {...(onCreateProject ? { onCreateProject } : {})}
+        <RecentProjectsCard
+          projects={recentProjects}
+          loading={loadingData}
+          searchQuery={searchQuery}
+          onNewProject={onNewProject}
         />
       </div>
+
+      <RequirementsAndActivityRow
+        projects={projects}
+        selectedProjectId={selectedProjectId}
+        onSelectProject={onSelectProject}
+        selectedOverview={activeOverview}
+        allActivity={allActivity}
+        loading={loadingData}
+      />
+
+      <OverviewBottomRow
+        onNewDiscovery={() => {
+          onWorkspaceTabChange("paste");
+          onToggleWorkspace(true);
+          setTimeout(() => textareaRef?.current?.focus(), 60);
+        }}
+        onStartInterview={() => {
+          onWorkspaceTabChange("interview");
+          onToggleWorkspace(true);
+        }}
+      />
     </div>
   );
 }

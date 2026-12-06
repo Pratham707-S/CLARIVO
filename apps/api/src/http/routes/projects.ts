@@ -230,7 +230,14 @@ export function projectsRouter(dependencies: { prisma: PrismaClient }): Router {
             status: { in: ["ACTIVE", "PAUSED", "NEEDS_HUMAN_REVIEW"] },
           },
           orderBy: { updatedAt: "desc" },
-          select: { id: true, status: true },
+          include: {
+            questions: {
+              where: { status: "SKIPPED" },
+              orderBy: { sequence: "desc" },
+              take: 10,
+              select: { id: true, question: true },
+            },
+          },
         }),
         dependencies.prisma.projectAgreement.findFirst({
           where: { projectId },
@@ -255,6 +262,13 @@ export function projectsRouter(dependencies: { prisma: PrismaClient }): Router {
                 description: "Continue the project discovery conversation.",
                 sourceId: session.id,
               },
+              ...session.questions.map((question) => ({
+                id: `skipped-question:${question.id}`,
+                type: "REVISIT_SKIPPED_QUESTION",
+                status: "OPEN",
+                description: `You left this question open: ${question.question}`,
+                sourceId: session.id,
+              })),
             ]
           : []),
         ...(agreement && ["PENDING", "PARTIALLY_APPROVED"].includes(agreement.status)

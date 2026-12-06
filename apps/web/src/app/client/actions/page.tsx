@@ -23,6 +23,7 @@ export default function ClientActionsPage() {
 
   function actionLabel(type: string): string {
     if (type === "CONTINUE_INTERVIEW") return "Continue your project conversation";
+    if (type === "REVISIT_SKIPPED_QUESTION") return "Revisit an unanswered question";
     if (type === "REVIEW_AGREEMENT") return "Review the project plan";
     return "Next step";
   }

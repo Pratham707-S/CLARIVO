@@ -1,27 +1,13 @@
 "use client";
 
 import { useState } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import {
-  AlertCircle,
-  ArrowRight,
-  CheckCircle2,
-  Code2,
-  HelpCircle,
-  KeyRound,
-  Loader2,
-  MessageSquare,
-  Play,
-  Sparkles,
-  Zap,
-} from "lucide-react";
-import { ClarivoApiError, clarivoApi, type GuestAnalysisResult } from "@/lib/api";
+import { AlertCircle, ArrowRight, Code2, KeyRound, Loader2, MessageSquare, Play, Sparkles, Zap } from "lucide-react";
+import { ClarivoApiError, clarivoApi } from "@/lib/api";
 import { cn } from "@/lib/utils/cn";
 
-const SAMPLE_CLIENT_REQUEST =
-  "We run a multi-location wellness clinic and need a client booking portal with automated intake forms, practitioner calendar sync, Stripe deposits, and an admin dashboard to track monthly memberships. Launch target is 8 weeks, budget around $18k, though we haven't finalized SMS reminders or insurance PDF exports yet.";
+export const DEMO_SESSION_STORAGE_KEY = "clarivo_demo_session";
 
 export function DemoAccess() {
   const router = useRouter();
@@ -29,43 +15,80 @@ export function DemoAccess() {
   const [expanded, setExpanded] = useState(false);
   const [activeTab, setActiveTab] = useState<"developer" | "client">("developer");
 
-  // Developer live AI demo state (uses real POST /api/v1/guest/analysis)
-  const [rawInput, setRawInput] = useState(SAMPLE_CLIENT_REQUEST);
-  const [analyzing, setAnalyzing] = useState(false);
-  const [analysisError, setAnalysisError] = useState<string | null>(null);
-  const [analysisResult, setAnalysisResult] = useState<GuestAnalysisResult | null>(null);
+  // One-click backend demo provisioning state
+  const [launchingDeveloper, setLaunchingDeveloper] = useState(false);
+  const [launchingClient, setLaunchingClient] = useState(false);
+  const [coldStartNotice, setColdStartNotice] = useState(false);
+  const [demoError, setDemoError] = useState<string | null>(null);
 
-  // Client capability-bound intake token state
+  // Optional existing intake token input
   const [clientToken, setClientToken] = useState("");
   const [tokenError, setTokenError] = useState<string | null>(null);
 
-  async function handleRunDeveloperDemo() {
-    if (rawInput.trim().length < 10) {
-      setAnalysisError("Please enter at least 10 characters of a client request to analyze.");
-      return;
-    }
-
-    setAnalyzing(true);
-    setAnalysisError(null);
+  async function handleTryAsDeveloper() {
+    setLaunchingDeveloper(true);
+    setColdStartNotice(false);
+    setDemoError(null);
+    const timer = setTimeout(() => setColdStartNotice(true), 4000);
 
     try {
-      const result = await clarivoApi.guest.analyze({ request: rawInput.trim() });
-      setAnalysisResult(result);
+      const session = await clarivoApi.demo.createDeveloperSession();
+      await clarivoApi.auth.me();
+
+      if (typeof window !== "undefined") {
+        window.sessionStorage.setItem(
+          DEMO_SESSION_STORAGE_KEY,
+          JSON.stringify({
+            demo: session.demo,
+            userId: session.user.id,
+            userEmail: session.user.email,
+            projectId: session.project.id,
+            intakeToken: session.intakeLink.token,
+            sessionExpiresAt: session.sessionExpiresAt,
+          }),
+        );
+      }
+
+      clearTimeout(timer);
+      router.push("/dashboard");
     } catch (err) {
-      setAnalysisError(
+      clearTimeout(timer);
+      setColdStartNotice(false);
+      setLaunchingDeveloper(false);
+      setDemoError(
         err instanceof ClarivoApiError || err instanceof Error
           ? err.message
-          : "Backend analysis service is currently unreachable.",
+          : "Unable to start demo developer workspace. If the backend is waking up from cold start, please retry.",
       );
-    } finally {
-      setAnalyzing(false);
+    }
+  }
+
+  async function handleTryAsClient() {
+    setLaunchingClient(true);
+    setColdStartNotice(false);
+    setDemoError(null);
+    const timer = setTimeout(() => setColdStartNotice(true), 4000);
+
+    try {
+      const session = await clarivoApi.demo.createDeveloperSession();
+      clearTimeout(timer);
+      router.push(`/client/intake?token=${encodeURIComponent(session.intakeLink.token)}`);
+    } catch (err) {
+      clearTimeout(timer);
+      setColdStartNotice(false);
+      setLaunchingClient(false);
+      setDemoError(
+        err instanceof ClarivoApiError || err instanceof Error
+          ? err.message
+          : "Unable to provision demo client intake session. Please retry.",
+      );
     }
   }
 
   function handleLaunchClientToken() {
     const trimmed = clientToken.trim();
     if (!trimmed) {
-      setTokenError("Enter a capability-bound intake token generated from a developer project.");
+      setTokenError("Paste a valid intake link token or click Try as Client above for an instant demo session.");
       return;
     }
     setTokenError(null);
@@ -108,7 +131,7 @@ export function DemoAccess() {
         </div>
       </div>
 
-      {/* Expandable Interactive Demo Drawer */}
+      {/* Expandable One-Click Judge Demo Drawer */}
       <AnimatePresence initial={false}>
         {expanded ? (
           <motion.div
@@ -123,7 +146,10 @@ export function DemoAccess() {
               <div className="inline-flex rounded-xl border border-slate-200/80 bg-slate-100/70 p-1">
                 <button
                   type="button"
-                  onClick={() => setActiveTab("developer")}
+                  onClick={() => {
+                    setActiveTab("developer");
+                    setDemoError(null);
+                  }}
                   className={cn(
                     "inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[13px] font-semibold transition-all",
                     activeTab === "developer"
@@ -136,7 +162,10 @@ export function DemoAccess() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setActiveTab("client")}
+                  onClick={() => {
+                    setActiveTab("client");
+                    setDemoError(null);
+                  }}
                   className={cn(
                     "inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[13px] font-semibold transition-all",
                     activeTab === "client"
@@ -150,167 +179,125 @@ export function DemoAccess() {
               </div>
 
               <span className="rounded-full bg-[#EEF2FF] px-3 py-1 text-[11.5px] font-semibold text-[#2563EB]">
-                Live Backend Connected
+                Isolated Judge Sandbox · No Sign-up Required
               </span>
             </div>
 
+            {coldStartNotice ? (
+              <div className="mt-4 rounded-xl border border-blue-200/80 bg-blue-50/85 p-3 text-[12.5px] text-[#1e3a8a]">
+                Backend instance is waking up from cold start — provisioning your isolated demo workspace...
+              </div>
+            ) : null}
+
+            {demoError ? (
+              <div
+                role="alert"
+                className="mt-4 flex items-start justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50/90 p-3.5 text-[13px] text-rose-800"
+              >
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+                  <span>{demoError}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={activeTab === "developer" ? handleTryAsDeveloper : handleTryAsClient}
+                  className="shrink-0 cursor-pointer font-semibold text-rose-700 underline"
+                >
+                  Retry
+                </button>
+              </div>
+            ) : null}
+
             {activeTab === "developer" ? (
-              <div className="mt-4 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-[13px] font-medium text-[#526080]">
-                    Run real AI requirement extraction (
-                    <code className="font-mono text-xs">/api/v1/guest/analysis</code>) on a sample or custom client
-                    request.
+              <div className="mt-4 flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
+                <div className="max-w-xl">
+                  <h4 className="text-[15px] font-bold text-[#10152E]">Isolated Demo Developer Workspace</h4>
+                  <p className="mt-1 text-[13px] leading-relaxed text-[#526080]">
+                    Instantly provision a real backend demo session and open the full Developer Dashboard to create
+                    projects, analyze requests with Gemini AI, generate client interview links, and inspect incoming
+                    reports.
                   </p>
-                  <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600">
-                    Sample Request Preloaded
-                  </span>
                 </div>
 
-                <textarea
-                  value={rawInput}
-                  onChange={(e) => setRawInput(e.target.value)}
-                  rows={3}
-                  aria-label="Demo client request input"
-                  className="w-full rounded-xl border border-slate-200/90 bg-white/90 p-3.5 text-[13.5px] leading-relaxed text-[#10152E] focus:border-[#2563EB] focus:outline-none"
-                />
-
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <button
-                    type="button"
-                    onClick={handleRunDeveloperDemo}
-                    disabled={analyzing}
-                    className="inline-flex cursor-pointer items-center gap-2 rounded-full bg-[linear-gradient(135deg,#2563EB_0%,#7047EB_100%)] px-5 py-2.5 text-[13px] font-semibold text-white shadow-[0_8px_20px_-6px_rgba(37,99,235,0.4)] hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-60"
-                  >
-                    {analyzing ? (
-                      <>
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        <span>Analyzing with CLARIVO AI...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Sparkles className="h-3.5 w-3.5" />
-                        <span>Analyze Request with AI</span>
-                      </>
-                    )}
-                  </button>
-
-                  <Link
-                    href="/signup?next=/dashboard"
-                    className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#2563EB] hover:underline"
-                  >
-                    <span>Create account for full Dashboard &amp; Intake Links</span>
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </Link>
-                </div>
-
-                {analysisError ? (
-                  <div
-                    role="alert"
-                    className="flex items-start justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50/90 p-3.5 text-[13px] text-rose-800"
-                  >
-                    <div className="flex items-start gap-2">
-                      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
-                      <span>{analysisError}</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={handleRunDeveloperDemo}
-                      className="shrink-0 cursor-pointer font-semibold text-rose-700 underline"
-                    >
-                      Retry
-                    </button>
-                  </div>
-                ) : null}
-
-                {analysisResult ? (
-                  <div className="grid gap-3 pt-1 sm:grid-cols-3">
-                    <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/70 p-3.5">
-                      <div className="flex items-center gap-1.5 text-[12px] font-bold text-emerald-800">
-                        <CheckCircle2 className="h-3.5 w-3.5" />
-                        <span>Confirmed ({analysisResult.confirmedRequirements.length})</span>
-                      </div>
-                      <ul className="mt-2 space-y-1 text-[12px] text-slate-700">
-                        {analysisResult.confirmedRequirements.slice(0, 3).map((item, idx) => (
-                          <li key={idx} className="line-clamp-2">
-                            • {item.description}
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-
-                    <div className="rounded-xl border border-amber-200/80 bg-amber-50/70 p-3.5">
-                      <div className="flex items-center gap-1.5 text-[12px] font-bold text-amber-800">
-                        <HelpCircle className="h-3.5 w-3.5" />
-                        <span>Unclear ({analysisResult.unclearRequirements.length})</span>
-                      </div>
-                      <ul className="mt-2 space-y-1 text-[12px] text-slate-700">
-                        {analysisResult.unclearRequirements.slice(0, 3).map((item, idx) => (
-                          <li key={idx} className="line-clamp-2">
-                            • {item.description}
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-
-                    <div className="rounded-xl border border-rose-200/80 bg-rose-50/70 p-3.5">
-                      <div className="flex items-center gap-1.5 text-[12px] font-bold text-rose-800">
-                        <AlertCircle className="h-3.5 w-3.5" />
-                        <span>Missing Decisions ({analysisResult.missingDecisions.length})</span>
-                      </div>
-                      <ul className="mt-2 space-y-1 text-[12px] text-slate-700">
-                        {analysisResult.missingDecisions.slice(0, 3).map((item, idx) => (
-                          <li key={idx} className="line-clamp-2">
-                            • {item}
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  </div>
-                ) : null}
+                <button
+                  type="button"
+                  onClick={handleTryAsDeveloper}
+                  disabled={launchingDeveloper}
+                  className="inline-flex shrink-0 cursor-pointer items-center gap-2 rounded-full bg-[linear-gradient(135deg,#2563EB_0%,#7047EB_100%)] px-6 py-3 text-[13.5px] font-semibold text-white shadow-[0_10px_24px_-6px_rgba(37,99,235,0.45)] transition-all hover:-translate-y-0.5 hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-65 disabled:hover:translate-y-0"
+                >
+                  {launchingDeveloper ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      <span>Starting Demo Workspace...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="h-4 w-4" />
+                      <span>Open Demo Developer Dashboard</span>
+                      <ArrowRight className="h-4 w-4" />
+                    </>
+                  )}
+                </button>
               </div>
             ) : (
               <div className="mt-4 space-y-4">
-                <div className="rounded-xl border border-indigo-200/80 bg-[#EEF2FF]/75 p-4 text-[13px] leading-relaxed text-[#1e293b]">
-                  <p className="font-semibold text-[#10152E]">Authorized Client Intake Session Required</p>
-                  <p className="mt-1 text-[#526080]">
-                    Client AI interviews require a capability-bound intake token issued by a project workspace (
-                    <code className="font-mono text-xs">POST /api/v1/public/intake/:token/start</code>). Isolated
-                    unauthenticated demo session provisioning is not currently exposed by the backend.
-                  </p>
-                </div>
-
-                <div className="flex flex-col gap-2.5 sm:flex-row">
-                  <div className="relative flex-1">
-                    <KeyRound className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                    <input
-                      type="text"
-                      value={clientToken}
-                      onChange={(e) => setClientToken(e.target.value)}
-                      placeholder="Paste an authorized intake link token..."
-                      aria-label="Demo intake token"
-                      className="w-full rounded-xl border border-slate-200 bg-white py-2.5 pr-3.5 pl-10 text-[13.5px] text-[#10152E] focus:border-[#7047EB] focus:outline-none"
-                    />
+                <div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
+                  <div className="max-w-xl">
+                    <h4 className="text-[15px] font-bold text-[#10152E]">Isolated Demo Client AI Interview</h4>
+                    <p className="mt-1 text-[13px] leading-relaxed text-[#526080]">
+                      Launch an authorized capability-bound Client Portal intake session right away—share a business
+                      idea, chat with the AI Business Analyst, and trigger automatic report generation.
+                    </p>
                   </div>
+
                   <button
                     type="button"
-                    onClick={handleLaunchClientToken}
-                    className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl bg-[linear-gradient(135deg,#4F46E5_0%,#7047EB_100%)] px-4 py-2.5 text-[13px] font-semibold text-white shadow-sm hover:brightness-105"
+                    onClick={handleTryAsClient}
+                    disabled={launchingClient}
+                    className="inline-flex shrink-0 cursor-pointer items-center gap-2 rounded-full bg-[linear-gradient(135deg,#4F46E5_0%,#7047EB_100%)] px-6 py-3 text-[13.5px] font-semibold text-white shadow-[0_10px_24px_-6px_rgba(112,71,235,0.42)] transition-all hover:-translate-y-0.5 hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-65 disabled:hover:translate-y-0"
                   >
-                    <span>Open Intake Session</span>
-                    <ArrowRight className="h-3.5 w-3.5" />
+                    {launchingClient ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        <span>Starting Client Session...</span>
+                      </>
+                    ) : (
+                      <>
+                        <MessageSquare className="h-4 w-4" />
+                        <span>Open Demo Client Intake</span>
+                        <ArrowRight className="h-4 w-4" />
+                      </>
+                    )}
                   </button>
                 </div>
 
-                {tokenError ? <p className="text-[12.5px] font-medium text-rose-600">{tokenError}</p> : null}
-
-                <p className="text-[12.5px] text-[#526080]">
-                  Need a fresh intake token?{" "}
-                  <Link href="/signup?next=/dashboard" className="font-semibold text-[#2563EB] hover:underline">
-                    Sign up as a Developer
-                  </Link>{" "}
-                  to create a project and generate a live client intake link.
-                </p>
+                <div className="border-t border-slate-200/70 pt-3">
+                  <p className="mb-2 text-[12px] font-medium text-[#526080]">
+                    Or resume with an existing intake token:
+                  </p>
+                  <div className="flex flex-col gap-2 sm:flex-row">
+                    <div className="relative flex-1">
+                      <KeyRound className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                      <input
+                        type="text"
+                        value={clientToken}
+                        onChange={(e) => setClientToken(e.target.value)}
+                        placeholder="Paste an existing intake link token..."
+                        aria-label="Demo intake token"
+                        className="w-full rounded-xl border border-slate-200 bg-white py-2 pr-3.5 pl-10 text-[13px] text-[#10152E] focus:border-[#7047EB] focus:outline-none"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleLaunchClientToken}
+                      className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 text-[12.5px] font-semibold text-[#10152E] hover:bg-slate-50"
+                    >
+                      <span>Open Token</span>
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  {tokenError ? <p className="mt-1.5 text-[12px] font-medium text-rose-600">{tokenError}</p> : null}
+                </div>
               </div>
             )}
           </motion.div>

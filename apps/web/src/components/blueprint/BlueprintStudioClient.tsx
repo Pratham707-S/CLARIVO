@@ -31,6 +31,7 @@ import {
   type Node,
   type NodeProps,
 } from "@xyflow/react";
+import { DEMO_SESSION_STORAGE_KEY } from "@/components/onboarding/DemoAccess";
 import { DashboardBackground } from "@/components/dashboard/DashboardBackground";
 import { DashboardShell } from "@/components/dashboard/DashboardShell";
 import { DASHBOARD_NAV_ITEMS, type DashboardNavId } from "@/components/dashboard/DashboardSidebar";
@@ -266,6 +267,7 @@ export function BlueprintStudioClient() {
   const canvasRef = useRef<HTMLDivElement>(null);
 
   const selectedProject = projects.find((project) => project.id === selectedProjectId) ?? projects[0] ?? null;
+  const isDemoWorkspace = Boolean(user?.email.endsWith("@demo.clarivo.invalid"));
 
   const loadProject = useCallback(async (projectId: string, signal?: AbortSignal) => {
     setLoading(true);
@@ -401,31 +403,17 @@ export function BlueprintStudioClient() {
   function handleSelectNav(id: DashboardNavId) {
     if (id === "blueprint") return;
     const target = DASHBOARD_NAV_ITEMS.find((item) => item.id === id);
-    const routes: Record<DashboardNavId, string> = {
-      overview: "/dashboard",
-      discovery: "/dashboard/discovery",
-      blueprint: "/dashboard/blueprint",
-      analyst: "/dashboard/ai-analyst",
-      interviews: "/dashboard/interviews",
-      telegram: "/dashboard/telegram",
-      requirements: "/dashboard/requirements",
-      readiness: "/dashboard/readiness",
-      brief: "/dashboard/brief",
-      history: "/dashboard/version-history",
-      settings: "/dashboard/settings",
-    };
-    if (target) {
-      const href = routes[target.id];
+    if (target)
       router.push(
         selectedProjectId && target.id !== "overview"
-          ? `${href}?projectId=${encodeURIComponent(selectedProjectId)}`
-          : href,
+          ? `${target.href}?projectId=${encodeURIComponent(selectedProjectId)}`
+          : target.href,
       );
-    }
   }
 
   function handleLogout() {
     void clarivoApi.auth.logout().finally(() => {
+      if (typeof window !== "undefined") window.sessionStorage.removeItem(DEMO_SESSION_STORAGE_KEY);
       router.push("/login");
     });
   }
@@ -466,6 +454,8 @@ export function BlueprintStudioClient() {
       onSearchChange={() => undefined}
       onNewProject={() => router.push("/dashboard")}
       user={user}
+      isDemoWorkspace={isDemoWorkspace}
+      showAnalystPanel={false}
       onLogout={handleLogout}
     >
       <div className="space-y-4 lg:space-y-5">

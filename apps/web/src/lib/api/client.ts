@@ -24,9 +24,24 @@ export interface ApiRequestOptions {
   includeCsrf?: boolean;
 }
 
+function resolveRequestUrl(path: string): string {
+  const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+  if (typeof window !== "undefined") {
+    try {
+      const targetOrigin = new URL(clientEnv.apiBaseUrl).origin;
+      if (targetOrigin !== window.location.origin) {
+        return normalizedPath;
+      }
+    } catch {
+      return normalizedPath;
+    }
+  }
+  return `${clientEnv.apiBaseUrl.replace(/\/$/, "")}${normalizedPath}`;
+}
+
 export async function apiRequest<TResponse>(path: string, options: ApiRequestOptions = {}): Promise<TResponse> {
   const method = options.method ?? "GET";
-  const url = `${clientEnv.apiBaseUrl.replace(/\/$/, "")}${path.startsWith("/") ? path : `/${path}`}`;
+  const url = resolveRequestUrl(path);
 
   const headers: Record<string, string> = {
     Accept: "application/json",

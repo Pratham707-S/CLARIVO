@@ -40,19 +40,20 @@ export type DashboardNavId =
 export const DASHBOARD_NAV_ITEMS: ReadonlyArray<{
   id: DashboardNavId;
   label: string;
+  href: string;
   icon: typeof LayoutDashboard;
 }> = [
-  { id: "overview", label: "Overview", icon: LayoutDashboard },
-  { id: "discovery", label: "Discovery Studio", icon: Compass },
-  { id: "blueprint", label: "Living Blueprint", icon: Workflow },
-  { id: "analyst", label: "AI Analyst", icon: Bot },
-  { id: "interviews", label: "Client Interviews", icon: MessageSquareText },
-  { id: "telegram", label: "Telegram Integration", icon: Send },
-  { id: "requirements", label: "Requirements", icon: ListChecks },
-  { id: "readiness", label: "Project Readiness", icon: ShieldCheck },
-  { id: "brief", label: "Project Brief", icon: FileText },
-  { id: "history", label: "Version History", icon: History },
-  { id: "settings", label: "Settings", icon: Settings },
+  { id: "overview", label: "Overview", href: "/dashboard", icon: LayoutDashboard },
+  { id: "discovery", label: "Discovery Studio", href: "/dashboard/discovery", icon: Compass },
+  { id: "blueprint", label: "Living Blueprint", href: "/dashboard/blueprint", icon: Workflow },
+  { id: "analyst", label: "AI Analyst", href: "/dashboard/ai-analyst", icon: Bot },
+  { id: "interviews", label: "Client Interviews", href: "/dashboard/interviews", icon: MessageSquareText },
+  { id: "telegram", label: "Telegram Integration", href: "/dashboard/telegram", icon: Send },
+  { id: "requirements", label: "Requirements", href: "/dashboard/requirements", icon: ListChecks },
+  { id: "readiness", label: "Project Readiness", href: "/dashboard/readiness", icon: ShieldCheck },
+  { id: "brief", label: "Project Brief", href: "/dashboard/brief", icon: FileText },
+  { id: "history", label: "Version History", href: "/dashboard/version-history", icon: History },
+  { id: "settings", label: "Settings", href: "/dashboard/settings", icon: Settings },
 ];
 
 const SIDEBAR_SPRING = {
@@ -68,6 +69,7 @@ export interface DashboardSidebarProps {
   collapsed: boolean;
   onToggleCollapse: () => void;
   onNewProject: () => void;
+  onQuickStartGuide?: () => void;
   mobileOpen?: boolean;
   onCloseMobile?: () => void;
 }
@@ -78,6 +80,7 @@ export function DashboardSidebar({
   collapsed,
   onToggleCollapse,
   onNewProject,
+  onQuickStartGuide,
   mobileOpen = false,
   onCloseMobile,
 }: DashboardSidebarProps) {
@@ -89,11 +92,11 @@ export function DashboardSidebar({
     return (
       <motion.div
         layout={!prefersReducedMotion}
-        {...(isMobileDrawer ? {} : { animate: { width: isCompact ? 76 : 244 } })}
+        {...(isMobileDrawer ? {} : { animate: { width: isCompact ? 76 : 258 } })}
         transition={prefersReducedMotion ? { duration: 0 } : SIDEBAR_SPRING}
         className={cn(
-          "relative flex h-full flex-col justify-between overflow-hidden rounded-[20px] border border-white/80 bg-[linear-gradient(165deg,rgba(255,255,255,0.58)_0%,rgba(238,242,255,0.46)_55%,rgba(221,214,254,0.34)_100%)] p-3.5 shadow-[0_12px_40px_rgba(99,102,241,0.10),inset_0_1px_0_rgba(255,255,255,0.9)] backdrop-blur-xl",
-          isMobileDrawer ? "w-[262px]" : "",
+          "relative flex h-full flex-col justify-between overflow-hidden rounded-[22px] border border-white/85 bg-[linear-gradient(165deg,rgba(255,255,255,0.62)_0%,rgba(238,242,255,0.48)_55%,rgba(221,214,254,0.36)_100%)] p-4 shadow-[0_14px_42px_rgba(99,102,241,0.10),inset_0_1px_0_rgba(255,255,255,0.92)] backdrop-blur-xl",
+          isMobileDrawer ? "w-[266px]" : "",
         )}
       >
         <div>
@@ -172,7 +175,10 @@ export function DashboardSidebar({
           </div>
 
           {/* Workspace Navigation */}
-          <nav aria-label="Dashboard navigation" className="mt-3.5 space-y-0.5">
+          {!isCompact ? (
+            <p className="mt-4 px-2.5 text-[10px] font-bold tracking-[0.12em] text-[#526080]/80 uppercase">WORKSPACE</p>
+          ) : null}
+          <nav aria-label="Dashboard navigation" className="mt-1.5 space-y-0.5">
             {DASHBOARD_NAV_ITEMS.map((item, idx) => {
               const Icon = item.icon;
               const isActive = activeNav === item.id;
@@ -189,9 +195,11 @@ export function DashboardSidebar({
                     aria-label={item.label}
                     aria-current={isActive ? "page" : undefined}
                     className={cn(
-                      "relative flex w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-2.5 py-1.5 text-left text-[12.5px] transition-colors",
+                      "relative flex w-full cursor-pointer items-center gap-3 rounded-[11px] px-3 py-2 text-left text-[13px] transition-all duration-150",
                       isCompact ? "justify-center px-0" : "",
-                      isActive ? "font-semibold text-[#10152E]" : "font-medium text-[#526080] hover:text-[#10152E]",
+                      isActive
+                        ? "font-semibold text-[#10152E]"
+                        : "font-medium text-[#526080] hover:bg-white/45 hover:text-[#10152E]",
                     )}
                     data-nav-index={idx}
                   >
@@ -215,39 +223,25 @@ export function DashboardSidebar({
           </nav>
         </div>
 
-        {/* Bottom Workspace Guidance Card (Matches Reference "Start with clarity.") */}
+        {/* Bottom Workspace Quick Start Card (Matches Reference) */}
         {!isCompact ? (
-          <div className="relative mt-3 overflow-hidden rounded-[14px] border border-white/85 bg-[linear-gradient(155deg,rgba(255,255,255,0.68)_0%,rgba(238,242,255,0.58)_55%,rgba(221,214,254,0.52)_100%)] p-3.5 shadow-[0_8px_24px_-8px_rgba(99,102,241,0.16)]">
-            {/* Localized silk-wave accent */}
+          <div className="relative mt-3 overflow-hidden rounded-[16px] border border-white/90 bg-[linear-gradient(155deg,rgba(255,255,255,0.72)_0%,rgba(238,242,255,0.58)_55%,rgba(221,214,254,0.46)_100%)] p-3.5 shadow-[0_10px_28px_-10px_rgba(99,102,241,0.16)]">
             <div
               aria-hidden="true"
               className="pointer-events-none -right-6 -top-6 absolute h-20 w-24 rounded-full bg-[radial-gradient(circle,rgba(112,71,235,0.22)_0%,rgba(14,165,233,0.16)_55%,transparent_80%)] blur-xl"
             />
-            <svg aria-hidden="true" viewBox="0 0 24 24" className="relative z-10 h-5 w-5" fill="none">
-              <defs>
-                <linearGradient id="clarivo-guide-star" x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
-                  <stop offset="0%" stopColor="#0EA5E9" />
-                  <stop offset="55%" stopColor="#2563EB" />
-                  <stop offset="100%" stopColor="#7047EB" />
-                </linearGradient>
-              </defs>
-              <path
-                d="M12 1.5L14.8 9.2L22.5 12L14.8 14.8L12 22.5L9.2 14.8L1.5 12L9.2 9.2L12 1.5Z"
-                fill="url(#clarivo-guide-star)"
-              />
-            </svg>
-            <p className="relative z-10 mt-2 text-[13px] font-bold text-[#10152E]">Start with clarity.</p>
+            <p className="relative z-10 text-[12.5px] font-bold text-[#10152E]">Need help getting started?</p>
             <p className="relative z-10 mt-1 text-[11px] leading-snug text-[#526080]">
-              Create a project and turn your client&apos;s ideas into actionable requirements.
+              Create a project and turn client ideas into clear, actionable briefs.
             </p>
-            <GradientButton
-              size="sm"
-              onClick={onNewProject}
-              className="relative z-10 mt-2.5 w-full rounded-[10px] py-1.5 text-[12px]"
+            <button
+              type="button"
+              onClick={onQuickStartGuide ?? onNewProject}
+              className="relative z-10 mt-2.5 inline-flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-[10px] border border-white/95 bg-white/85 px-3 py-2 text-[11.5px] font-semibold text-[#10152E] shadow-2xs transition-all hover:bg-white hover:text-[#2563EB]"
             >
-              <span>New Project</span>
+              <span>View Quick Start guide</span>
               <ArrowRight className="h-3.5 w-3.5" />
-            </GradientButton>
+            </button>
           </div>
         ) : null}
       </motion.div>

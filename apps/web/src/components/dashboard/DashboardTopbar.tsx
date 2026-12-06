@@ -7,14 +7,23 @@ import Link from "next/link";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import type { AuthUser } from "@/lib/api/endpoints";
 
+export interface DashboardNotificationItem {
+  id: string;
+  title: string;
+  detail: string;
+  href?: string;
+}
+
 export interface DashboardTopbarProps {
   searchQuery: string;
   onSearchChange: (value: string) => void;
   onOpenMobileSidebar: () => void;
-  onToggleAnalyst: () => void;
-  analystOpen: boolean;
+  onToggleAnalyst?: () => void;
+  analystOpen?: boolean;
   user?: AuthUser | null;
   previewMode?: boolean;
+  isDemoWorkspace?: boolean;
+  notifications?: DashboardNotificationItem[];
   onLogout?: () => void;
 }
 
@@ -26,6 +35,8 @@ export function DashboardTopbar({
   analystOpen,
   user,
   previewMode = false,
+  isDemoWorkspace = false,
+  notifications = [],
   onLogout,
 }: DashboardTopbarProps) {
   const [profileOpen, setProfileOpen] = useState(false);
@@ -44,7 +55,10 @@ export function DashboardTopbar({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  const initials = user?.email ? user.email.slice(0, 2).toUpperCase() : "PT";
+  const rawLocalPart = user?.email ? (user.email.split("@")[0] ?? user.email) : "Developer";
+  const displayName = isDemoWorkspace ? "Guest Developer" : rawLocalPart;
+  const displayEmail = isDemoWorkspace ? "Isolated Judge Demo Session" : (user?.email ?? "Preview Session");
+  const initials = isDemoWorkspace ? "GD" : rawLocalPart.slice(0, 2).toUpperCase();
 
   return (
     <header className="relative z-20 flex items-center justify-between gap-3 rounded-[16px] border border-white/80 bg-[linear-gradient(145deg,rgba(255,255,255,0.52)_0%,rgba(238,242,255,0.42)_100%)] px-4 py-2.5 shadow-[0_8px_28px_rgba(99,102,241,0.08),inset_0_1px_0_rgba(255,255,255,0.88)] backdrop-blur-xl sm:px-5">
@@ -60,9 +74,16 @@ export function DashboardTopbar({
         </button>
 
         <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <h1 className="truncate text-[16px] font-bold tracking-tight text-[#10152E]">Project Workspace</h1>
-            {previewMode ? (
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            <h1 className="truncate text-[14px] font-bold tracking-tight text-[#10152E] sm:text-[16px]">
+              Project Workspace
+            </h1>
+            {isDemoWorkspace ? (
+              <span className="shrink-0 whitespace-nowrap rounded-md border border-blue-200 bg-blue-50/85 px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-wider text-[#2563EB] sm:px-2 sm:text-[10px]">
+                <span className="sm:hidden">Demo</span>
+                <span className="hidden sm:inline">Demo Workspace</span>
+              </span>
+            ) : previewMode ? (
               <span className="shrink-0 rounded-md border border-[#DDD6FE] bg-white/75 px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-wider text-[#7047EB]">
                 Preview
               </span>
@@ -83,9 +104,9 @@ export function DashboardTopbar({
             type="search"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="Search projects..."
+            placeholder="Search projects, clients, reports..."
             aria-label="Search projects"
-            className="h-8 w-48 rounded-[10px] border border-white/85 bg-white/55 pr-12 pl-8 text-[12px] text-[#10152E] placeholder:text-[#526080]/75 transition-all focus:w-56 focus:border-[#2563EB]/45 focus:bg-white/85 focus:outline-none"
+            className="h-9 w-56 rounded-[11px] border border-white/85 bg-white/55 pr-12 pl-8 text-[12.5px] text-[#10152E] placeholder:text-[#526080]/75 transition-all focus:w-72 focus:border-[#2563EB]/45 focus:bg-white/85 focus:outline-none"
           />
           <kbd
             aria-hidden="true"
@@ -104,9 +125,12 @@ export function DashboardTopbar({
               setProfileOpen(false);
             }}
             aria-label="Notifications"
-            className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[10px] border border-white/85 bg-white/55 text-[#526080] transition-colors hover:bg-white/85 hover:text-[#10152E]"
+            className="relative inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-[11px] border border-white/85 bg-white/55 text-[#526080] transition-colors hover:bg-white/85 hover:text-[#10152E]"
           >
             <Bell className="h-4 w-4" />
+            {notifications.length > 0 ? (
+              <span className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-[#7047EB] ring-2 ring-white" />
+            ) : null}
           </button>
 
           <AnimatePresence>
@@ -116,28 +140,40 @@ export function DashboardTopbar({
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -4, scale: 0.98 }}
                 transition={{ duration: 0.16 }}
-                className="absolute right-0 mt-2 w-64 rounded-[14px] border border-white/90 bg-white/95 p-3.5 shadow-[0_18px_40px_-10px_rgba(37,99,235,0.2)] backdrop-blur-xl"
+                className="absolute right-0 mt-2 w-72 rounded-[14px] border border-white/90 bg-white/95 p-3.5 shadow-[0_18px_40px_-10px_rgba(37,99,235,0.2)] backdrop-blur-xl"
               >
                 <p className="text-[12px] font-bold text-[#10152E]">Workspace Notifications</p>
-                <p className="mt-1 text-[11.5px] text-[#526080]">
-                  No new notifications. Project updates and Telegram replies appear here.
-                </p>
+                {notifications.length === 0 ? (
+                  <p className="mt-1 text-[11.5px] text-[#526080]">
+                    No new notifications. Incoming AI reports and review alerts appear here.
+                  </p>
+                ) : (
+                  <ul className="mt-2 space-y-1.5">
+                    {notifications.slice(0, 5).map((item) => (
+                      <li key={item.id} className="rounded-[10px] border border-slate-100 bg-slate-50/80 p-2">
+                        <p className="text-[12px] font-semibold text-[#10152E]">{item.title}</p>
+                        <p className="text-[11px] text-[#526080]">{item.detail}</p>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </motion.div>
             ) : null}
           </AnimatePresence>
         </div>
 
-        {/* Tablet/Mobile AI Analyst Drawer Toggle */}
-        <button
-          type="button"
-          onClick={onToggleAnalyst}
-          aria-pressed={analystOpen}
-          aria-label={analystOpen ? "Hide AI Analyst panel" : "Show AI Analyst panel"}
-          className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[10px] border border-white/85 bg-white/60 px-2.5 text-[12px] font-semibold text-[#2563EB] transition-colors hover:bg-white xl:hidden"
-        >
-          <Bot className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">AI Analyst</span>
-        </button>
+        {onToggleAnalyst ? (
+          <button
+            type="button"
+            onClick={onToggleAnalyst}
+            aria-pressed={analystOpen}
+            aria-label={analystOpen ? "Hide AI Analyst panel" : "Show AI Analyst panel"}
+            className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-[11px] border border-white/85 bg-white/60 px-2.5 text-[12px] font-semibold text-[#2563EB] transition-colors hover:bg-white xl:hidden"
+          >
+            <Bot className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">AI Analyst</span>
+          </button>
+        ) : null}
 
         {/* User Avatar & Dropdown */}
         <div className="relative">
@@ -148,10 +184,16 @@ export function DashboardTopbar({
               setNotificationsOpen(false);
             }}
             aria-label="User profile menu"
-            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[10px] border border-white/85 bg-white/60 px-2 text-[12px] font-semibold text-[#10152E] transition-colors hover:bg-white/90"
+            className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-[11px] border border-white/85 bg-white/60 px-2.5 text-left transition-colors hover:bg-white/90"
           >
-            <span className="flex h-6 w-6 items-center justify-center rounded-[8px] bg-gradient-to-br from-[#2563EB] to-[#7047EB] text-[10px] font-bold text-white">
+            <span className="flex h-6.5 w-6.5 items-center justify-center rounded-full bg-gradient-to-br from-[#2563EB] to-[#7047EB] text-[10.5px] font-bold text-white">
               {initials}
+            </span>
+            <span className="hidden leading-tight sm:block">
+              <span className="block max-w-[140px] truncate text-[12px] font-semibold text-[#10152E]">
+                {displayName}
+              </span>
+              <span className="block text-[10px] font-medium text-[#526080]">Developer</span>
             </span>
             <ChevronDown className="h-3.5 w-3.5 text-[#526080]" />
           </button>
@@ -166,10 +208,8 @@ export function DashboardTopbar({
                 className="absolute right-0 mt-2 w-56 rounded-[14px] border border-white/90 bg-white/95 p-2 shadow-[0_18px_40px_-10px_rgba(37,99,235,0.2)] backdrop-blur-xl"
               >
                 <div className="border-b border-slate-200/70 px-2.5 py-2">
-                  <p className="truncate text-[12px] font-bold text-[#10152E]">{user?.email ?? "Preview Session"}</p>
-                  <p className="text-[11px] text-[#526080]">
-                    {previewMode ? "Isolated UI Preview" : "Authenticated Workspace"}
-                  </p>
+                  <p className="truncate text-[12px] font-bold text-[#10152E]">{displayName}</p>
+                  <p className="truncate text-[11px] text-[#526080]">{displayEmail}</p>
                 </div>
                 {user && onLogout ? (
                   <button

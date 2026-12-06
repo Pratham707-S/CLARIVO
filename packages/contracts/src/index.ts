@@ -202,6 +202,26 @@ export const TechnicalPlanningRequirementReferenceSchema = z.object({
   requirementId: z.string(),
   version: z.number().int().positive(),
 });
+export const AnalystMessageRequestSchema = z.object({
+  conversationId: z.string().min(1).optional(),
+  message: z.string().trim().min(1).max(4000),
+});
+export const AnalystCitationSchema = z.object({
+  requirementId: z.string().nullable(),
+  sourceMessageId: z.string().nullable(),
+  quotation: z.string().nullable(),
+});
+export const AnalystActionSchema = z.object({
+  type: z.enum(["VIEW_EVIDENCE", "VIEW_REQUIREMENT", "VIEW_BLUEPRINT", "VIEW_TECHNICAL_PLAN", "START_INTERVIEW"]),
+  label: z.string().min(1).max(80),
+  targetId: z.string().nullable(),
+});
+export const AnalystResponseSchema = z.object({
+  answer: z.string().min(1).max(4000),
+  citations: z.array(AnalystCitationSchema).max(20),
+  actions: z.array(AnalystActionSchema).max(8),
+  needsHumanReview: z.boolean(),
+});
 export const TechnicalRecommendationSchema = z.object({
   recommendation: z.string().min(1).max(500),
   reasoning: z.string().min(1).max(1500),
@@ -449,6 +469,8 @@ export type CreateIntakeLink = z.infer<typeof CreateIntakeLinkSchema>;
 export type PublicIntakeStart = z.infer<typeof PublicIntakeStartSchema>;
 export type TechnicalPlanOutput = z.infer<typeof TechnicalPlanOutputSchema>;
 export type TechnicalRecommendation = z.infer<typeof TechnicalRecommendationSchema>;
+export type AnalystMessageRequest = z.infer<typeof AnalystMessageRequestSchema>;
+export type AnalystResponse = z.infer<typeof AnalystResponseSchema>;
 export type PublicIntakeMessage = z.infer<typeof PublicIntakeMessageSchema>;
 export type CompleteInterview = z.infer<typeof CompleteInterviewSchema>;
 export type ReportJobView = z.infer<typeof ReportJobViewSchema>;

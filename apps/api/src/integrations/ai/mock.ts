@@ -1,5 +1,11 @@
-import type { AnalysisOutput, InterviewInterpretation, TechnicalPlanOutput } from "@clarivo/contracts";
-import type { AIAnalysisInput, AIInterviewInput, AITechnicalPlanningInput, AIProvider } from "./provider.js";
+import type { AnalysisOutput, AnalystResponse, InterviewInterpretation, TechnicalPlanOutput } from "@clarivo/contracts";
+import type {
+  AIAnalysisInput,
+  AIAnalystInput,
+  AIInterviewInput,
+  AITechnicalPlanningInput,
+  AIProvider,
+} from "./provider.js";
 
 export class MockAIProvider implements AIProvider {
   constructor(
@@ -26,5 +32,13 @@ export class MockAIProvider implements AIProvider {
       throw new Error("Mock technical plan output is not configured.");
     }
     return this.technicalPlanOutput;
+  }
+  async analyst(_input: AIAnalystInput): Promise<AnalystResponse> {
+    return {
+      answer: "The project context is available for review. Ask about requirements, evidence, decisions, or readiness.",
+      citations: [],
+      actions: [],
+      needsHumanReview: false,
+    };
   }
 }

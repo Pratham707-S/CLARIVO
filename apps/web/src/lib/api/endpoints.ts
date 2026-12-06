@@ -166,6 +166,21 @@ export interface TechnicalPlanView {
   updatedAt: string;
 }
 
+export interface AnalystConversationMessage {
+  id: string;
+  role: "USER" | "ASSISTANT";
+  content: string;
+  citations: Array<{ requirementId: string | null; sourceMessageId: string | null; quotation: string | null }> | null;
+  actions: Array<{ type: string; label: string; targetId: string | null }> | null;
+  createdAt: string;
+}
+export interface AnalystResponseView {
+  answer: string;
+  citations: Array<{ requirementId: string | null; sourceMessageId: string | null; quotation: string | null }>;
+  actions: Array<{ type: string; label: string; targetId: string | null }>;
+  needsHumanReview: boolean;
+}
+
 export const clarivoApi = {
   health: {
     live: (signal?: AbortSignal) => apiRequest<HealthStatus>("/health/live", signal ? { signal } : {}),
@@ -279,6 +294,16 @@ export const clarivoApi = {
       apiRequest<{ plan: TechnicalPlanView }>(
         `/api/v1/projects/${encodeURIComponent(projectId)}/technical-plan/${encodeURIComponent(planId)}/review`,
         { method: "POST", body: { decision }, idempotencyKey },
+      ),
+    analystConversation: (projectId: string, conversationId?: string, signal?: AbortSignal) =>
+      apiRequest<{ conversation: { id: string; messages: AnalystConversationMessage[] } | null }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/analyst${conversationId ? `?conversationId=${encodeURIComponent(conversationId)}` : ""}`,
+        signal ? { signal } : {},
+      ),
+    askAnalyst: (projectId: string, message: string, idempotencyKey: string, conversationId?: string) =>
+      apiRequest<{ conversationId: string; response: AnalystResponseView }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/analyst/messages`,
+        { method: "POST", body: { message, ...(conversationId ? { conversationId } : {}) }, idempotencyKey },
       ),
     detectConflicts: (projectId: string) =>
       apiRequest<{ conflicts: ProjectConflictItem[] }>(

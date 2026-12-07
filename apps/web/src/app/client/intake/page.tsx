@@ -500,14 +500,14 @@ function IntakeContent() {
             aria-label="Primary"
             className="hidden items-center gap-7 text-[13.5px] font-medium text-[#334155] md:flex"
           >
-            <Link href="/#for-clients" className="transition hover:text-[#0B1026]">
-              For Clients
+            <Link href="/#features" className="transition hover:text-[#0B1026]">
+              Features
             </Link>
-            <Link href="/#for-developers" className="transition hover:text-[#0B1026]">
-              For Developers
+            <Link href="/#use-cases" className="transition hover:text-[#0B1026]">
+              Use Cases
             </Link>
-            <Link href="/#about" className="transition hover:text-[#0B1026]">
-              About
+            <Link href="/#how-it-works" className="transition hover:text-[#0B1026]">
+              How it Works
             </Link>
           </nav>
 

@@ -71,7 +71,7 @@ export function useClientPortalData(): ClientPortalState {
 
     // Public intake sessions are authorized by their one-time session token,
     // not by the authenticated project list. Keep that project context intact.
-    if (stored?.mode === "public" && stored.sessionToken) {
+    if (stored?.mode === "public" && stored.sessionToken && (!preferredProjectId || stored.projectId === preferredProjectId)) {
       try {
         const [fresh, viewData] = await Promise.all([
           publicIntakeApi.session(stored.sessionId, stored.sessionToken),

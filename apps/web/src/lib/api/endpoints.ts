@@ -282,11 +282,13 @@ export const clarivoApi = {
     ready: (signal?: AbortSignal) => apiRequest<ReadinessStatus>("/health/ready", signal ? { signal } : {}),
   },
   demo: {
-    createDeveloperSession: () =>
-      apiRequest<DemoDeveloperSessionResult>("/api/v1/demo/developer-session", {
+    createDeveloperSession: async () => {
+      clearStoredIntakeSession();
+      return apiRequest<DemoDeveloperSessionResult>("/api/v1/demo/developer-session", {
         method: "POST",
         includeCsrf: false,
-      }),
+      });
+    },
   },
   guest: {
     analyze: (input: GuestAnalysisInput, signal?: AbortSignal) =>
@@ -298,18 +300,22 @@ export const clarivoApi = {
       }),
   },
   auth: {
-    register: (input: CredentialsInput) =>
-      apiRequest<AuthResponse>("/api/v1/auth/register", {
+    register: async (input: CredentialsInput) => {
+      clearStoredIntakeSession();
+      return apiRequest<AuthResponse>("/api/v1/auth/register", {
         method: "POST",
         body: input,
         includeCsrf: false,
-      }),
-    login: (input: CredentialsInput) =>
-      apiRequest<AuthResponse>("/api/v1/auth/login", {
+      });
+    },
+    login: async (input: CredentialsInput) => {
+      clearStoredIntakeSession();
+      return apiRequest<AuthResponse>("/api/v1/auth/login", {
         method: "POST",
         body: input,
         includeCsrf: false,
-      }),
+      });
+    },
     logout: async () => {
       try {
         await apiRequest<void>("/api/v1/auth/logout", {
@@ -327,15 +333,17 @@ export const clarivoApi = {
         `/api/v1/invitations/${encodeURIComponent(token)}`,
         signal ? { signal } : {},
       ),
-    accept: (token: string, password: string) =>
-      apiRequest<{
+    accept: async (token: string, password: string) => {
+      clearStoredIntakeSession();
+      return apiRequest<{
         user: AuthUser;
         project: { id: string; name: string };
       }>(`/api/v1/invitations/${encodeURIComponent(token)}/accept`, {
         method: "POST",
         body: { password },
         includeCsrf: false,
-      }),
+      });
+    },
     create: (projectId: string, email: string, expiresInHours = 72) =>
       apiRequest<{
         member: { user: AuthUser; role: string } | null;

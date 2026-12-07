@@ -232,7 +232,13 @@ export default function ClientInterviewPage() {
     const requestedProjectId =
       typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("projectId") : null;
 
-    if (authed) {
+    const existing = loadStoredIntakeSession();
+    const hasMatchingPublicSession =
+      existing?.mode === "public" &&
+      Boolean(existing.sessionToken) &&
+      (!requestedProjectId || existing.projectId === requestedProjectId);
+
+    if (authed && !hasMatchingPublicSession) {
       try {
         const projectsRes = await clarivoApi.projects.list(undefined, "client");
         const clientProject = selectClientProject(projectsRes.projects, requestedProjectId);
@@ -288,7 +294,6 @@ export default function ClientInterviewPage() {
       }
     }
 
-    const existing = loadStoredIntakeSession();
     if (existing && (!requestedProjectId || existing.projectId === requestedProjectId)) {
       setStored(existing);
       setSession(existing.session);
@@ -1348,9 +1353,17 @@ export default function ClientInterviewPage() {
                               {session.currentQuestion.question}
                             </p>
                             <div className="mt-3 flex flex-wrap gap-2">
-                              {/^(do|does|did|would|will|should|can|could|is|are|have|has)\b/i.test(
-                                session.currentQuestion.question.trim(),
-                              ) ? (
+                              {(() => {
+                                const q = session.currentQuestion.question.trim();
+                                const startsBooleanVerb =
+                                  /^(do|does|did|would|will|should|can|could|is|are|have|has)\b/i.test(q);
+                                const isOpenEndedRequest =
+                                  /\b(what|which|who|where|when|how|why)\b/i.test(q) ||
+                                  /^(can|could|would|will)\s+you\s+(tell|share|describe|explain|specify|list|clarify|provide|walk|let)\b/i.test(
+                                    q,
+                                  );
+                                return startsBooleanVerb && !isOpenEndedRequest;
+                              })() ? (
                                 <>
                                   <button
                                     type="button"

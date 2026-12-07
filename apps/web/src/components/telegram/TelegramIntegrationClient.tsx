@@ -397,7 +397,7 @@ export function TelegramIntegrationClient() {
       onSelectNav={navigate}
       searchQuery={search}
       onSearchChange={setSearch}
-      onNewProject={() => navigate("overview")}
+      onNewProject={() => router.push("/dashboard?newProject=1")}
       user={user}
       isDemoWorkspace={demoWorkspace}
       showAnalystPanel={false}

@@ -75,7 +75,7 @@ export function DashboardTopbar({
 
         <div className="min-w-0">
           <div className="flex items-center gap-1.5 sm:gap-2">
-            <h1 className="truncate text-[14px] font-bold tracking-tight text-[#10152E] sm:text-[16px]">
+            <h1 className="whitespace-nowrap text-[13px] font-bold tracking-tight text-[#10152E] sm:text-[16px]">
               Project Workspace
             </h1>
             {isDemoWorkspace ? (

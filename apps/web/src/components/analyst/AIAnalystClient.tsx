@@ -134,7 +134,7 @@ export function AIAnalystClient() {
       onSelectNav={selectNav}
       searchQuery=""
       onSearchChange={() => undefined}
-      onNewProject={() => router.push("/dashboard")}
+      onNewProject={() => router.push("/dashboard?newProject=1")}
       user={user}
       isDemoWorkspace={isDemoWorkspace}
       showAnalystPanel={false}
@@ -230,6 +230,14 @@ export function AIAnalystClient() {
               <textarea
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    if (message.trim() && !sending && projectId) {
+                      e.currentTarget.form?.requestSubmit();
+                    }
+                  }
+                }}
                 placeholder="Ask about requirements, evidence or next steps…"
                 rows={2}
                 maxLength={4000}

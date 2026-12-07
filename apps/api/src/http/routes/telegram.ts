@@ -3,11 +3,12 @@ import type { PrismaClient } from "@prisma/client";
 import { TelegramLinkTokenSchema } from "@clarivo/contracts";
 import type { Env } from "../../config/env.js";
 import {
+  claimTelegramUpdate,
   createTelegramClient,
   createTelegramLinkToken,
+  executeClaimedTelegramUpdate,
   getTelegramBotStatus,
   listTelegramConnections,
-  processTelegramUpdate,
   revokeTelegramConnection,
 } from "../../integrations/telegram.js";
 import { createInterviewSession, getInterviewView } from "../../application/interview.js";
@@ -38,14 +39,21 @@ export function telegramRouter(dependencies: { prisma: PrismaClient; env: Env; p
         throw new AppError("TELEGRAM_MODE_CONFLICT", "Telegram webhook mode is disabled while polling is active.", 409);
       if (request.header("x-telegram-bot-api-secret-token") !== dependencies.env.TELEGRAM_WEBHOOK_SECRET)
         throw new AppError("TELEGRAM_WEBHOOK_UNAUTHORIZED", "The Telegram webhook secret is invalid.", 401);
-      const result = await processTelegramUpdate(
+      const claimed = await claimTelegramUpdate(dependencies.prisma, request.body);
+      if (claimed.duplicate) {
+        response.json({ ok: true, duplicate: true });
+        return;
+      }
+      response.json({ ok: true, duplicate: false, accepted: true });
+      void executeClaimedTelegramUpdate(
         dependencies.prisma,
         bot,
         dependencies.provider,
-        request.body,
+        claimed.update,
         dependencies.env.GEMINI_MODEL,
-      );
-      response.json({ ok: true, duplicate: result.duplicate });
+      ).catch((error) => {
+        console.error("[telegram-webhook] Async update processing failed:", error);
+      });
     } catch (error) {
       next(error);
     }

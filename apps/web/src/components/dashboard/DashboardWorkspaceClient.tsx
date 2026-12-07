@@ -49,6 +49,18 @@ export function DashboardWorkspaceClient() {
   const [creatingProject, setCreatingProject] = useState(false);
   const [createProjectError, setCreateProjectError] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("newProject") === "1") {
+      setNewProjectModalOpen(true);
+      params.delete("newProject");
+      const next = params.toString();
+      const nextUrl = next ? `${window.location.pathname}?${next}` : window.location.pathname;
+      window.history.replaceState({}, "", nextUrl);
+    }
+  }, []);
+
   const loadWorkspaceData = useCallback(async (signal?: AbortSignal) => {
     setLoadingData(true);
     setDataError(null);

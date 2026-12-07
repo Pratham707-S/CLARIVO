@@ -6,7 +6,7 @@ import "@/components/marketing/hero/hero.css";
 
 export function FooterCTA() {
   return (
-    <div className="mx-auto flex max-w-2xl flex-col items-center text-center">
+    <div id="pricing" className="mx-auto flex max-w-2xl scroll-mt-24 flex-col items-center text-center">
       <h2 className="font-display text-[clamp(2.25rem,4.8vw,3.75rem)] font-bold leading-[1.08] tracking-[-0.03em] text-[#111827]">
         Great projects begin
         <br />

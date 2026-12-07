@@ -323,24 +323,21 @@ export async function revokeTelegramConnection(
   return result;
 }
 
-export async function processTelegramUpdate(
+export async function claimTelegramUpdate(
   prisma: PrismaClient,
-  bot: TelegramBotClient,
-  provider: AIProvider,
   raw: unknown,
-  model = "gemini-2.5-flash",
-) {
+): Promise<{ duplicate: true } | { duplicate: false; update: TelegramUpdate }> {
   const parsed = TelegramWebhookUpdateSchema.safeParse(raw);
   if (!parsed.success) throw new AppError("TELEGRAM_UPDATE_INVALID", "The Telegram update format is invalid.", 400);
   const update = parsed.data;
   const existing = await prisma.telegramUpdate.findUnique({ where: { updateId: update.update_id } });
   if (existing?.status === "PROCESSED" || existing?.status === "PROCESSING") return { duplicate: true };
-  if (existing?.status === "FAILED")
+  if (existing?.status === "FAILED") {
     await prisma.telegramUpdate.update({
       where: { updateId: update.update_id },
       data: { status: "PROCESSING", errorCode: null, payload: raw as object },
     });
-  else {
+  } else {
     try {
       await prisma.telegramUpdate.create({ data: { updateId: update.update_id, payload: raw as object } });
     } catch (error) {
@@ -348,6 +345,16 @@ export async function processTelegramUpdate(
       throw error;
     }
   }
+  return { duplicate: false, update };
+}
+
+export async function executeClaimedTelegramUpdate(
+  prisma: PrismaClient,
+  bot: TelegramBotClient,
+  provider: AIProvider,
+  update: TelegramUpdate,
+  model = "gemini-2.5-flash",
+) {
   try {
     const result = await processNewUpdate(prisma, bot, provider, update, model);
     await prisma.telegramUpdate.update({
@@ -368,6 +375,18 @@ export async function processTelegramUpdate(
       .catch(() => undefined);
     throw error;
   }
+}
+
+export async function processTelegramUpdate(
+  prisma: PrismaClient,
+  bot: TelegramBotClient,
+  provider: AIProvider,
+  raw: unknown,
+  model = "gemini-2.5-flash",
+) {
+  const claimed = await claimTelegramUpdate(prisma, raw);
+  if (claimed.duplicate) return { duplicate: true };
+  return executeClaimedTelegramUpdate(prisma, bot, provider, claimed.update, model);
 }
 
 async function processNewUpdate(

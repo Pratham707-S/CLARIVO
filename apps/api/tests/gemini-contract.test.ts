@@ -296,4 +296,44 @@ describe("Gemini interview contract boundary", () => {
     expect(adapted.requirementProposals[0]?.evidence[0]?.sourceMessageId).toBe("source-2");
     expect(adapted.requirementProposals[0]?.evidence[0]?.quotation).toBe("15% discount");
   });
+
+  it("derives exact code-point offsets for Unicode, smart punctuation, emoji, and multilingual quotations", () => {
+    const sourceText = "Cliente 🚀 dijo: “Pago con UPI ₹5,000 + rápida” — confirmed!";
+    const quotation = "“Pago con UPI ₹5,000 + rápida”";
+    const provider = parseProviderInterviewResponse({
+      intent: "ANSWER",
+      summary: "Client specified UPI payment in INR with multilingual notes.",
+      assistantMessage: "Noted UPI payment support.",
+      proposals: [
+        {
+          candidateReference: "candidate-1",
+          description: "Support UPI payments up to ₹5,000.",
+          classification: "CONFIRMED",
+          evidenceQuotations: [quotation],
+          unresolvedDecisions: [],
+          changeReason: "Confirmed UPI payment option.",
+        },
+      ],
+      nextQuestion: null,
+      conversationAction: "ACKNOWLEDGE_ONLY",
+      answersCurrentQuestion: true,
+      requiresHumanReview: false,
+    });
+    const adapted = adaptProviderInterviewResponse(provider, {
+      projectId: "project-1",
+      sessionId: "session-1",
+      question: "How should clients pay?",
+      response: sourceText,
+      responseSourceMessageId: "source-unicode",
+      requirements: [
+        { id: "requirement-1", description: "Payment method.", classification: "UNCLEAR", unresolvedDecisions: [] },
+      ],
+      previousTurns: [],
+      recentSourceMessages: [{ id: "source-unicode", channel: "telegram", content: sourceText }],
+    });
+    const ev = adapted.requirementProposals[0]?.evidence[0];
+    expect(ev).toBeDefined();
+    expect(ev?.sourceMessageId).toBe("source-unicode");
+    expect(Array.from(sourceText).slice(ev!.startOffset, ev!.endOffset).join("")).toBe(quotation);
+  });
 });

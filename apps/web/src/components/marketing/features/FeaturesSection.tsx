@@ -21,8 +21,14 @@ export function FeaturesSection() {
     <section
       id="features"
       aria-labelledby="features-heading"
-      className="relative z-10 mx-auto w-full max-w-[1200px] px-4 py-16 sm:px-6 sm:py-20 lg:px-8 lg:py-24"
+      className="relative z-10 mx-auto w-full max-w-[1200px] scroll-mt-24 px-4 py-16 sm:px-6 sm:py-20 lg:px-8 lg:py-24"
     >
+      <span id="discovery-studio" className="sr-only" aria-hidden="true" />
+      <span id="living-blueprint" className="sr-only" aria-hidden="true" />
+      <span id="ai-analyst" className="sr-only" aria-hidden="true" />
+      <span id="client-interviews" className="sr-only" aria-hidden="true" />
+      <span id="project-readiness" className="sr-only" aria-hidden="true" />
+      <span id="project-brief" className="sr-only" aria-hidden="true" />
       <div className="grid grid-cols-1 items-center gap-10 lg:grid-cols-12 lg:gap-12">
         {/* Left column (~40%): Editorial copy + synced active feature explanation */}
         <div className="lg:col-span-5">

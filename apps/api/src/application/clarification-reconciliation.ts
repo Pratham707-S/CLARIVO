@@ -75,6 +75,33 @@ const QUESTION_STOP_WORDS = new Set([
   "days",
 ]);
 
+const GENERIC_ACTOR_OR_DOMAIN_NOUNS = new Set([
+  "user",
+  "client",
+  "customer",
+  "patient",
+  "doctor",
+  "clinic",
+  "admin",
+  "administrator",
+  "staff",
+  "owner",
+  "partner",
+  "member",
+  "appointment",
+  "booking",
+  "order",
+  "delivery",
+  "restaurant",
+  "store",
+  "website",
+  "portal",
+  "platform",
+  "app",
+  "feature",
+  "detail",
+]);
+
 const TOPIC_SYNONYMS: Record<string, string> = {
   infrastructure: "hosting",
   deployment: "hosting",
@@ -85,6 +112,12 @@ const TOPIC_SYNONYMS: Record<string, string> = {
   gps: "map",
   mapping: "map",
   navigation: "map",
+  rbac: "authentication",
+  login: "authentication",
+  otp: "authentication",
+  password: "authentication",
+  oauth: "authentication",
+  sso: "authentication",
 };
 
 const UNCERTAINTY_PATTERN =
@@ -137,21 +170,49 @@ export function hasSubstantiveAnswer(
     if (UNCERTAINTY_PATTERN.test(sentence)) continue;
     const sTokens = tokenize(sentence);
     let overlap = 0;
+    let nonGenericOverlap = 0;
     let newConcreteTokens = 0;
     const qRoots = Array.from(qTokens).map((t) => t.slice(0, 5));
     for (const token of qTokens) {
-      if (sTokens.has(token)) overlap += 1;
+      if (sTokens.has(token)) {
+        overlap += 1;
+        if (!GENERIC_ACTOR_OR_DOMAIN_NOUNS.has(token)) {
+          nonGenericOverlap += 1;
+        }
+      }
     }
     for (const token of sTokens) {
       if (!qTokens.has(token) && !qRoots.some((root) => token.startsWith(root))) {
         newConcreteTokens += 1;
       }
     }
-    if ((overlap >= 2 && newConcreteTokens >= 1) || (overlap >= 1 && newConcreteTokens >= 2)) {
+    if (
+      nonGenericOverlap >= 1 &&
+      ((overlap >= 2 && newConcreteTokens >= 1) || newConcreteTokens >= 2)
+    ) {
       return { answered: true, excerpt: sentence };
     }
   }
   return { answered: false };
+}
+
+export function isAnswerRelevantToClarification(question: string, answer: string): boolean {
+  const trimmed = answer.trim();
+  if (!trimmed) return false;
+  if (hasSubstantiveAnswer(question, trimmed).answered) return true;
+  // Short direct replies (e.g., "Yes, required", "No", "SMS only") are allowed when unambiguous
+  const wordCount = trimmed.split(/\s+/).length;
+  if (wordCount <= 5 && !/\b(razorpay|stripe|paypal|upi|card|cash)\b/i.test(trimmed)) {
+    return true;
+  }
+  const qTokens = tokenize(question);
+  const aTokens = tokenize(trimmed);
+  for (const token of qTokens) {
+    if (!GENERIC_ACTOR_OR_DOMAIN_NOUNS.has(token) && aTokens.has(token)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function filterNewClarifications<T extends { question: string; priority: "HIGH" | "MEDIUM" | "LOW" }>(

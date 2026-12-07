@@ -433,4 +433,142 @@ describe("adaptive client interview", () => {
     expect(await prisma.interviewTurn.count({ where: { sessionId } })).toBe(2);
     expect(await prisma.requirement.count({ where: { projectId } })).toBe(1);
   });
+
+  it("syncs skipped interview questions to OPEN clarifications without duplicates and extracts requirements from public clarification answers (BUG-41/42)", async () => {
+    const suffix = `${Date.now()}-clar`;
+    const owner = await register(createApp({ prisma }), `clar-owner-${suffix}@example.com`);
+    const projectRes = await owner.agent
+      .post("/api/v1/projects")
+      .set("x-csrf-token", owner.csrf)
+      .set("idempotency-key", `${suffix}-proj`)
+      .send({ name: "Clinic Clarification Sync" });
+    expect(projectRes.status).toBe(201);
+    const projectId = projectRes.body.project.id as string;
+
+    const linkRes = await owner.agent
+      .post(`/api/v1/projects/${projectId}/intake-links`)
+      .set("x-csrf-token", owner.csrf)
+      .send({ expiresInHours: 24 });
+    expect(linkRes.status).toBe(201);
+
+    let extractPayment = true;
+    const app = createApp({
+      prisma,
+      aiProvider: {
+        async analyze(input) {
+          const razorpayMsg = input.messages.find((m) => m.content.includes("Razorpay"));
+          if (!extractPayment) throw new Error("Simulated AI extraction failure");
+          return {
+            projectObjective: "Clinic booking platform",
+            requirements: razorpayMsg
+              ? [
+                  {
+                    description: "Integrate Razorpay for online appointment payments supporting UPI and cards.",
+                    category: "FUNCTIONAL",
+                    classification: "CONFIRMED",
+                    evidence: [
+                      {
+                        sourceMessageId: razorpayMsg.id,
+                        quotation: razorpayMsg.content,
+                        startOffset: 0,
+                        endOffset: Array.from(razorpayMsg.content).length,
+                      },
+                    ],
+                    unresolvedDecisions: [],
+                    dependencyCandidates: [],
+                    contradictionCandidates: [],
+                  },
+                ]
+              : [],
+            clarificationQuestions: [],
+            clientResponsibilities: [],
+            scopeAmbiguities: [],
+            briefDraft: {
+              objective: "Clinic booking platform",
+              scope: [],
+              deliverables: [],
+              nonFunctionalRequirements: [],
+              clientResponsibilities: [],
+              unresolvedDecisions: [],
+            },
+          };
+        },
+        async interpretInterview() {
+          return {
+            intent: "UNCLEAR",
+            summary: "Ok",
+            requirementProposals: [],
+            nextQuestion: null,
+            requiresHumanReview: false,
+          };
+        },
+      },
+    });
+
+    const startRes = await request(app)
+      .post(`/api/v1/public/intake/${linkRes.body.token}/start`)
+      .set("idempotency-key", `${suffix}-start`)
+      .send({ projectName: "Clinic Clarification Sync", content: "We need a clinic booking platform." });
+    expect(startRes.status).toBe(201);
+    const sessionId = startRes.body.response.session.id as string;
+    const sessionToken = startRes.body.sessionToken as string;
+
+    // Create an open interview question about payment gateway and skip it -> must create 1 OPEN Clarification
+    const q = await prisma.interviewQuestion.create({
+      data: {
+        sessionId,
+        sequence: 99,
+        question: "What payment methods or payment gateways should be integrated for online appointment reservations?",
+        priority: "HIGH",
+      },
+    });
+    const sessionState = await prisma.interviewSession.findUniqueOrThrow({ where: { id: sessionId } });
+    const skipRes = await request(app)
+      .post(`/api/v1/public/intake/sessions/${sessionId}/skip`)
+      .set("x-clarivo-intake-session", sessionToken)
+      .send({ expectedStateVersion: sessionState.stateVersion, reason: "Skipped from Telegram." });
+    expect(skipRes.status).toBe(200);
+
+    const openClarifications = await prisma.clarification.findMany({ where: { projectId, status: "OPEN" } });
+    expect(openClarifications).toHaveLength(1);
+    const paymentClar = openClarifications[0]!;
+    expect(
+      (await prisma.interviewQuestion.findUniqueOrThrow({ where: { id: q.id } })).clarificationId,
+    ).toBe(paymentClar.id);
+
+    // Also add an unrelated Auth clarification -> submitting Razorpay into it must keep Auth OPEN while extracting Razorpay
+    const authClar = await prisma.clarification.create({
+      data: {
+        project: { connect: { id: projectId } },
+        analysisRun: { connect: { id: paymentClar.analysisRunId } },
+        question: "Are there specific user authentication or role-based access control requirements?",
+        priority: "HIGH",
+        status: "OPEN",
+      },
+    });
+
+    // Simulate AI failure on first clarification answer -> SourceMessage still persisted, Auth remains OPEN
+    extractPayment = false;
+    const ansFail = await request(app)
+      .post(`/api/v1/public/intake/sessions/${sessionId}/clarifications/${authClar.id}`)
+      .set("x-clarivo-intake-session", sessionToken)
+      .send({ answer: "Use Razorpay for online appointment payments supporting UPI and cards." });
+    expect(ansFail.status).toBe(200);
+    expect(ansFail.body.resolved).toBe(false);
+    expect(ansFail.body.analysisStatus).toBe("FAILED");
+    expect((await prisma.clarification.findUniqueOrThrow({ where: { id: authClar.id } })).status).toBe("OPEN");
+
+    // Now answer payment clarification with AI enabled -> resolves paymentClar AND extracts Razorpay requirement
+    extractPayment = true;
+    const ansPay = await request(app)
+      .post(`/api/v1/public/intake/sessions/${sessionId}/clarifications/${paymentClar.id}`)
+      .set("x-clarivo-intake-session", sessionToken)
+      .send({ answer: "Use Razorpay for online appointment payments supporting UPI and cards." });
+    expect(ansPay.status).toBe(200);
+    expect(ansPay.body.resolved).toBe(true);
+    expect(ansPay.body.analysisStatus).toBe("SUCCEEDED");
+    expect((await prisma.clarification.findUniqueOrThrow({ where: { id: paymentClar.id } })).status).toBe("RESOLVED");
+    expect((await prisma.clarification.findUniqueOrThrow({ where: { id: authClar.id } })).status).toBe("OPEN");
+    expect(await prisma.requirement.count({ where: { projectId } })).toBe(1);
+  });
 });

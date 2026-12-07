@@ -2,7 +2,11 @@ import { createHash, randomBytes } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import { AppError } from "../http/errors.js";
 import { createIntakeTelegramLinkToken } from "../integrations/telegram.js";
+import type { AIProvider } from "../integrations/ai/provider.js";
+import { runProjectAnalysis } from "./analysis.js";
+import { isAnswerRelevantToClarification, reconcileProjectClarifications } from "./clarification-reconciliation.js";
 import { getProjectClientView } from "./client-view.js";
+import { enqueueReportRefresh } from "./report.js";
 import {
   completeInterview,
   ensureNextQuestion,
@@ -209,7 +213,14 @@ export async function getPublicIntakeClientView(
 
 export async function answerPublicIntakeClarification(
   prisma: PrismaClient,
-  input: { sessionId: string; sessionToken: string; clarificationId: string; answer: string },
+  input: {
+    sessionId: string;
+    sessionToken: string;
+    clarificationId: string;
+    answer: string;
+    provider?: AIProvider;
+    model?: string;
+  },
 ) {
   const access = await findSession(prisma, input.sessionId, input.sessionToken);
   const answer = input.answer.trim();
@@ -218,29 +229,80 @@ export async function answerPublicIntakeClarification(
     where: { id: input.clarificationId, projectId: access.projectId },
   });
   if (!existing) throw new AppError("CLARIFICATION_NOT_FOUND", "The requested clarification was not found.", 404);
-  return prisma.$transaction(async (transaction) => {
-    const sourceMessage = await transaction.sourceMessage.create({
+
+  const relevant = isAnswerRelevantToClarification(existing.question, answer);
+
+  const { updated, sourceMessage } = await prisma.$transaction(async (transaction) => {
+    const createdMessage = await transaction.sourceMessage.create({
       data: { projectId: access.projectId, content: answer, channel: "website-intake" },
     });
-    const updated = await transaction.clarification.update({
-      where: { id: existing.id },
-      data: { status: "RESOLVED" },
-    });
-    await transaction.auditEvent.create({
-      data: {
-        projectId: access.projectId,
-        actorId: access.ownerUserId,
-        action: "CLARIFICATION_RESOLVED",
-        metadata: {
-          clarificationId: existing.id,
-          answer,
-          sourceMessageId: sourceMessage.id,
-          channel: "public-intake",
+    let clarificationRecord = existing;
+    if (relevant) {
+      clarificationRecord = await transaction.clarification.update({
+        where: { id: existing.id },
+        data: { status: "RESOLVED" },
+      });
+      await transaction.interviewQuestion.updateMany({
+        where: { clarificationId: existing.id, status: { in: ["OPEN", "SKIPPED"] } },
+        data: { status: "ANSWERED", answeredAt: new Date() },
+      });
+      await transaction.auditEvent.create({
+        data: {
+          projectId: access.projectId,
+          actorId: access.ownerUserId,
+          action: "CLARIFICATION_RESOLVED",
+          metadata: {
+            clarificationId: existing.id,
+            answer,
+            sourceMessageId: createdMessage.id,
+            channel: "public-intake",
+          },
         },
-      },
-    });
-    return { clarification: updated };
+      });
+    } else {
+      await transaction.auditEvent.create({
+        data: {
+          projectId: access.projectId,
+          actorId: access.ownerUserId,
+          action: "CLARIFICATION_NOTE_RECORDED",
+          metadata: {
+            clarificationId: existing.id,
+            answer,
+            sourceMessageId: createdMessage.id,
+            channel: "public-intake",
+            reason: "Answer did not address this clarification topic; kept clarification open.",
+          },
+        },
+      });
+    }
+    return { updated: clarificationRecord, sourceMessage: createdMessage };
   });
+
+  let analysisStatus: "SUCCEEDED" | "FAILED" | "SKIPPED" = "SKIPPED";
+  if (input.provider) {
+    try {
+      await runProjectAnalysis(
+        { prisma, provider: input.provider, model: input.model ?? "gemini-2.5-flash" },
+        { projectId: access.projectId, idempotencyKey: `clarification-analysis-${sourceMessage.id}` },
+      );
+      analysisStatus = "SUCCEEDED";
+    } catch {
+      analysisStatus = "FAILED";
+    }
+  }
+
+  await reconcileProjectClarifications(prisma, {
+    projectId: access.projectId,
+    actorId: access.ownerUserId,
+  }).catch(() => undefined);
+
+  const session = await prisma.interviewSession.findUnique({
+    where: { id: access.interviewSessionId },
+    select: { stateVersion: true },
+  });
+  await enqueueReportRefresh(prisma, access.projectId, session?.stateVersion ?? 1).catch(() => undefined);
+
+  return { clarification: updated, resolved: relevant, analysisStatus };
 }
 
 export async function completePublicIntake(

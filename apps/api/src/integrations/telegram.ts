@@ -456,16 +456,20 @@ async function processNewUpdate(
     const openClarifications = await prisma.clarification.count({
       where: { projectId: connection.projectId, status: "OPEN" },
     });
+    const questionLine =
+      session.currentQuestion
+        ? session.currentQuestion.question
+        : session.status === "COMPLETED"
+          ? "None (discovery is complete — view your brief and report in CLARIVO)"
+          : session.status === "PAUSED"
+            ? "Paused (send /resume to continue)"
+            : "None (send /complete to finish discovery or share more details)";
     await deliver(
       prisma,
       bot,
       connection.id,
       chatId,
-      `Project: ${connection.project.name}\nInterview status: ${session.status}\nPending clarifications: ${openClarifications}\nReadiness blockers: ${session.remainingCriticalBlockers}${
-        session.currentQuestion
-          ? `\nCurrent question: ${session.currentQuestion.question}`
-          : "\nCurrent question: None (send /complete to finish discovery or share more details)"
-      }`,
+      `Project: ${connection.project.name}\nInterview status: ${session.status}\nPending clarifications: ${openClarifications}\nReadiness blockers: ${session.remainingCriticalBlockers}\nCurrent question: ${questionLine}`,
     );
     return { connectionId: connection.id };
   }
@@ -524,7 +528,9 @@ async function processNewUpdate(
         connection.id,
         chatId,
         error instanceof AppError && error.code === "INTERVIEW_NOT_ACTIVE"
-          ? "This interview is already paused or completed. Check your CLARIVO portal for the latest brief and report."
+          ? session.status === "COMPLETED"
+            ? `Discovery for "${connection.project.name}" is already complete. View your brief and report in CLARIVO.`
+            : "This interview is currently paused. Send /resume first to continue, or unpause before completing."
           : error instanceof AppError && error.code === "INTERVIEW_STATE_CONFLICT"
             ? "This interview changed in another session. Please send /complete again."
             : "I couldn’t complete the discovery session right now. Please try again.",

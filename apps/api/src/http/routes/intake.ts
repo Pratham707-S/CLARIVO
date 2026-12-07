@@ -157,6 +157,8 @@ export function intakeRouter(dependencies: {
             sessionToken: sessionToken(request),
             clarificationId: param(request.params.clarificationId),
             answer: body.answer,
+            provider: dependencies.provider,
+            model: dependencies.model,
           }),
         );
       } catch (error) {

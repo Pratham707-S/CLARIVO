@@ -1250,7 +1250,13 @@ export default function ClientInterviewPage() {
 
                 {isCompleted ? (
                   <div className="flex items-center justify-between border-b border-emerald-200 bg-emerald-50/90 px-5 py-2.5 text-[12.5px] text-emerald-900">
-                    <span className="font-medium">Discovery completed! Your draft project report is processing.</span>
+                    <span className="font-medium">
+                      {report?.status === "SUCCEEDED"
+                        ? "Discovery completed! Your project report and brief are ready."
+                        : report?.status === "FAILED"
+                          ? "Discovery completed! Report generation encountered an issue — retry from Dashboard."
+                          : "Discovery completed! Your draft project report is processing."}
+                    </span>
                     <div className="flex items-center gap-3">
                       <Link href="/client/summary" className="font-bold text-emerald-800 underline">
                         Summary

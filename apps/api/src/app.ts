@@ -58,7 +58,7 @@ export function createApp(
   app.use(analysisRouter({ prisma, provider, model: env.GEMINI_MODEL }));
   app.use(technicalPlanningRouter({ prisma, provider, model: env.GEMINI_MODEL }));
   app.use(analystRouter({ prisma, provider, model: env.GEMINI_MODEL }));
-  app.use(egrrRouter({ prisma }));
+  app.use(egrrRouter({ prisma, provider, model: env.GEMINI_MODEL }));
   app.use(interviewRouter({ prisma, provider, model: env.GEMINI_MODEL }));
   app.use(agreementRouter({ prisma }));
   app.use(telegramRouter({ prisma, env, provider }));

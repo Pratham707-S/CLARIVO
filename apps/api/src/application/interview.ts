@@ -3,6 +3,7 @@ import type { Prisma, PrismaClient, ProjectRole } from "@prisma/client";
 import { InterviewInterpretationSchema, type InterviewInterpretation } from "@clarivo/contracts";
 import { AppError } from "../http/errors.js";
 import { detectConflicts, recomputeBlockers, reviseRequirement } from "./egrr.js";
+import { isSemanticallySimilarQuestion } from "./clarification-reconciliation.js";
 import { projectMembership } from "./projects.js";
 import type { AIProvider, AIProviderInvocationTelemetry } from "../integrations/ai/provider.js";
 import { AIProviderError } from "../integrations/ai/provider.js";
@@ -231,9 +232,51 @@ export async function skipInterviewQuestion(
       orderBy: { sequence: "asc" },
     });
     if (!question) throw new AppError("INTERVIEW_QUESTION_NOT_FOUND", "There is no open interview question.", 409);
+    let clarificationId = question.clarificationId;
+    if (!clarificationId) {
+      const openClarifications = await transaction.clarification.findMany({
+        where: { projectId: session.projectId, status: "OPEN" },
+        select: { id: true, question: true },
+      });
+      const existingClarification = openClarifications.find((c) =>
+        isSemanticallySimilarQuestion(c.question, question.question),
+      );
+      if (existingClarification) {
+        clarificationId = existingClarification.id;
+      } else {
+        let analysisRun = await transaction.analysisRun.findFirst({
+          where: { projectId: session.projectId },
+          orderBy: { createdAt: "desc" },
+          select: { id: true },
+        });
+        if (!analysisRun) {
+          analysisRun = await transaction.analysisRun.create({
+            data: {
+              projectId: session.projectId,
+              status: "SUCCEEDED",
+              model: "clarification-skip",
+              requestHash: `skip-${question.id}`,
+              idempotencyKey: `skip-${question.id}`,
+              completedAt: new Date(),
+            },
+            select: { id: true },
+          });
+        }
+        const createdClarification = await transaction.clarification.create({
+          data: {
+            projectId: session.projectId,
+            analysisRunId: analysisRun.id,
+            question: question.question,
+            priority: question.priority,
+            status: "OPEN",
+          },
+        });
+        clarificationId = createdClarification.id;
+      }
+    }
     await transaction.interviewQuestion.update({
       where: { id: question.id },
-      data: { status: "SKIPPED", skipReason: input.reason },
+      data: { status: "SKIPPED", skipReason: input.reason, clarificationId },
     });
     await transaction.interviewSession.update({
       where: { id: input.sessionId },

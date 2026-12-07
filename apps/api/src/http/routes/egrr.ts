@@ -19,9 +19,10 @@ import {
 import { projectMembership, requireRole } from "../../application/projects.js";
 import { requireAuth, requireCsrf } from "../auth.js";
 import { AppError } from "../errors.js";
+import type { AIProvider } from "../../integrations/ai/provider.js";
 import { parseBody } from "../validation.js";
 
-export function egrrRouter(dependencies: { prisma: PrismaClient }): Router {
+export function egrrRouter(dependencies: { prisma: PrismaClient; provider?: AIProvider; model?: string }): Router {
   const router = Router();
   router.use("/api/v1/projects", requireAuth());
 
@@ -133,6 +134,8 @@ export function egrrRouter(dependencies: { prisma: PrismaClient }): Router {
           status: body.status,
           ...(body.answer ? { answer: body.answer } : {}),
           ...(body.sourceMessageId ? { sourceMessageId: body.sourceMessageId } : {}),
+          ...(dependencies.provider ? { provider: dependencies.provider } : {}),
+          ...(dependencies.model ? { model: dependencies.model } : {}),
         });
         response.json({ clarification });
       } catch (error) {

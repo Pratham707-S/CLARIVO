@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   filterNewClarifications,
   hasSubstantiveAnswer,
+  isAnswerRelevantToClarification,
   isSemanticallySimilarQuestion,
 } from "../src/application/clarification-reconciliation.js";
 
@@ -107,6 +108,36 @@ describe("clarification reconciliation & deduplication", () => {
       isSemanticallySimilarQuestion(
         "Are there any specific scalability or hosting requirements needed within the 60-day timeline?",
         "Are there specific hosting infrastructure requirements preferred for deployment within the 60-day timeline?",
+      ),
+    ).toBe(true);
+  });
+
+  it("never resolves unrelated authentication or reminder-channel clarifications from actor-noun overlap (BUG-41)", () => {
+    expect(
+      hasSubstantiveAnswer(
+        "Is user authentication required for patients and doctors, and what roles or permission levels should exist?",
+        "Clinic administrators will manage doctor profiles and schedules.",
+      ).answered,
+    ).toBe(false);
+
+    expect(
+      hasSubstantiveAnswer(
+        "What channels should be used for appointment reminders (e.g., SMS, email, push notifications)?",
+        "Patients must be able to reserve appointments through the website and check available doctor time slots.",
+      ).answered,
+    ).toBe(false);
+
+    expect(
+      isAnswerRelevantToClarification(
+        "Are there specific user authentication or role-based access control requirements for patients, doctors, and clinic administrators?",
+        "Use Razorpay for online appointment payments, supporting UPI and cards. Patients can also pay at the clinic.",
+      ),
+    ).toBe(false);
+
+    expect(
+      isAnswerRelevantToClarification(
+        "Are there specific user authentication or role-based access control requirements for patients, doctors, and clinic administrators?",
+        "Patients log in with mobile OTP and doctors/admins use email and password with RBAC.",
       ),
     ).toBe(true);
   });

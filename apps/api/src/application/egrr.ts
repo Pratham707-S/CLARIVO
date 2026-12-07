@@ -8,7 +8,11 @@ import type {
 } from "@prisma/client";
 import type { EvidenceCandidate, RequirementRevision } from "@clarivo/contracts";
 import { AppError } from "../http/errors.js";
+import type { AIProvider } from "../integrations/ai/provider.js";
+import { runProjectAnalysis } from "./analysis.js";
+import { isAnswerRelevantToClarification, reconcileProjectClarifications } from "./clarification-reconciliation.js";
 import { validateEvidence } from "./evidence.js";
+import { enqueueReportRefresh } from "./report.js";
 
 type Tx = Prisma.TransactionClient;
 
@@ -170,9 +174,11 @@ export async function updateClarification(
     status: "RESOLVED" | "DISMISSED";
     answer?: string;
     sourceMessageId?: string;
+    provider?: AIProvider;
+    model?: string;
   },
 ) {
-  return prisma.$transaction(async (transaction) => {
+  const { updated, createdMessageId, resolved } = await prisma.$transaction(async (transaction) => {
     const clarification = await transaction.clarification.findFirst({
       where: { id: input.clarificationId, projectId: input.projectId },
     });
@@ -188,6 +194,7 @@ export async function updateClarification(
         422,
       );
     let sourceMessageId = input.sourceMessageId;
+    let newlyCreatedMessageId: string | undefined;
     if (sourceMessageId) {
       const message = await transaction.sourceMessage.findFirst({
         where: { id: sourceMessageId, projectId: input.projectId },
@@ -199,36 +206,86 @@ export async function updateClarification(
         data: { projectId: input.projectId, content: trimmedAnswer, channel: "client-portal" },
       });
       sourceMessageId = createdMessage.id;
+      newlyCreatedMessageId = createdMessage.id;
     }
-    const updated = await transaction.clarification.update({
-      where: { id: input.clarificationId },
-      data: { status: input.status },
-    });
-    if (input.status === "RESOLVED" && clarification.requirementId) {
-      const remainingOpen = await transaction.clarification.count({
-        where: { projectId: input.projectId, requirementId: clarification.requirementId, status: "OPEN" },
+
+    const shouldResolve =
+      input.status === "DISMISSED" ||
+      Boolean(input.sourceMessageId) ||
+      (trimmedAnswer ? isAnswerRelevantToClarification(clarification.question, trimmedAnswer) : false);
+
+    let updatedRecord = clarification;
+    if (shouldResolve) {
+      updatedRecord = await transaction.clarification.update({
+        where: { id: input.clarificationId },
+        data: { status: input.status },
       });
-      if (remainingOpen === 0) {
-        await transaction.requirement.update({
-          where: { id: clarification.requirementId },
-          data: { clarificationStatus: "RESOLVED" },
+      if (input.status === "RESOLVED") {
+        await transaction.interviewQuestion.updateMany({
+          where: { clarificationId: input.clarificationId, status: { in: ["OPEN", "SKIPPED"] } },
+          data: { status: "ANSWERED", answeredAt: new Date() },
         });
       }
-    }
-    await transaction.auditEvent.create({
-      data: {
-        projectId: input.projectId,
-        actorId: input.userId,
-        action: `CLARIFICATION_${input.status}`,
-        metadata: {
-          clarificationId: input.clarificationId,
-          answer: trimmedAnswer,
-          sourceMessageId,
+      if (input.status === "RESOLVED" && clarification.requirementId) {
+        const remainingOpen = await transaction.clarification.count({
+          where: { projectId: input.projectId, requirementId: clarification.requirementId, status: "OPEN" },
+        });
+        if (remainingOpen === 0) {
+          await transaction.requirement.update({
+            where: { id: clarification.requirementId },
+            data: { clarificationStatus: "RESOLVED" },
+          });
+        }
+      }
+      await transaction.auditEvent.create({
+        data: {
+          projectId: input.projectId,
+          actorId: input.userId,
+          action: `CLARIFICATION_${input.status}`,
+          metadata: {
+            clarificationId: input.clarificationId,
+            answer: trimmedAnswer,
+            sourceMessageId,
+          },
         },
-      },
-    });
-    return updated;
+      });
+    } else {
+      await transaction.auditEvent.create({
+        data: {
+          projectId: input.projectId,
+          actorId: input.userId,
+          action: "CLARIFICATION_NOTE_RECORDED",
+          metadata: {
+            clarificationId: input.clarificationId,
+            answer: trimmedAnswer,
+            sourceMessageId,
+            reason: "Answer did not address this clarification topic; kept clarification open.",
+          },
+        },
+      });
+    }
+    return { updated: updatedRecord, createdMessageId: newlyCreatedMessageId, resolved: shouldResolve };
   });
+
+  if (input.status === "RESOLVED" && createdMessageId && input.provider) {
+    try {
+      await runProjectAnalysis(
+        { prisma, provider: input.provider, model: input.model ?? "gemini-2.5-flash" },
+        { projectId: input.projectId, idempotencyKey: `clarification-analysis-${createdMessageId}` },
+      );
+    } catch {
+      // SourceMessage is already persisted; extraction can be safely retried without losing client data.
+    }
+    await reconcileProjectClarifications(prisma, {
+      projectId: input.projectId,
+      actorId: input.userId,
+    }).catch(() => undefined);
+    await enqueueReportRefresh(prisma, input.projectId, 1).catch(() => undefined);
+  } else if (resolved) {
+    await enqueueReportRefresh(prisma, input.projectId, 1).catch(() => undefined);
+  }
+
+  return updated;
 }
 
 export async function detectConflicts(prisma: PrismaClient, input: { projectId: string; userId: string }) {

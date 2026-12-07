@@ -48,7 +48,7 @@ export function RoleSelection() {
       await clarivoApi.auth.me();
       const { projects } = await clarivoApi.projects.list(undefined, "client");
       if (projects.length > 0) {
-        router.push("/client/dashboard");
+        router.push("/client/entry");
         return;
       }
       setShowClientAccessPanel(true);

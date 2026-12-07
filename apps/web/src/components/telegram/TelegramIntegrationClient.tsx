@@ -141,24 +141,48 @@ export function TelegramIntegrationClient() {
     else setLoading(true);
     setError(null);
     try {
-      const [detail, requirementsResult, clarificationsResult, connectionsResult, activeResult, reportResult] =
-        await Promise.all([
-          clarivoApi.projects.get(selectedId),
-          clarivoApi.projects.requirements(selectedId),
-          clarivoApi.projects.clarifications(selectedId),
-          clarivoApi.projects.telegramConnections(selectedId),
-          clarivoApi.projects.activeInterview(selectedId),
-          projectPortalApi.report(selectedId),
-        ]);
+      const [
+        detail,
+        requirementsResult,
+        clarificationsResult,
+        connectionsResult,
+        activeResult,
+        overviewResult,
+        reportResult,
+      ] = await Promise.all([
+        clarivoApi.projects.get(selectedId),
+        clarivoApi.projects.requirements(selectedId),
+        clarivoApi.projects.clarifications(selectedId),
+        clarivoApi.projects.telegramConnections(selectedId),
+        clarivoApi.projects.activeInterview(selectedId),
+        projectPortalApi.overview(selectedId),
+        projectPortalApi.report(selectedId),
+      ]);
       if (currentSequence !== sequence.current) return;
       setMembers(detail.project.members ?? []);
       setRequirements(requirementsResult.requirements);
       setClarifications(clarificationsResult.clarifications);
       setConnections(connectionsResult.connections);
-      setSession(activeResult.session);
+      const fallbackInterview = overviewResult.interviews[0] ?? null;
+      const resolvedSession: InterviewSessionView | null =
+        activeResult.session ??
+        (fallbackInterview
+          ? {
+              id: fallbackInterview.id,
+              projectId: selectedId,
+              clientUserId: null,
+              status: fallbackInterview.status,
+              stateVersion: fallbackInterview.stateVersion,
+              currentQuestion: null,
+              remainingCriticalBlockers: 0,
+              createdAt: fallbackInterview.updatedAt,
+              updatedAt: fallbackInterview.updatedAt,
+            }
+          : null);
+      setSession(resolvedSession);
       setReport(reportResult);
-      if (activeResult.session) {
-        const history = await clarivoApi.projects.interviewHistory(selectedId, activeResult.session.id);
+      if (resolvedSession) {
+        const history = await clarivoApi.projects.interviewHistory(selectedId, resolvedSession.id);
         if (currentSequence === sequence.current) setTurns(history.turns);
       } else setTurns([]);
     } catch (cause) {
@@ -588,14 +612,24 @@ export function TelegramIntegrationClient() {
                 ) : (
                   filteredConnections.map((connection) => {
                     const member = members.find((item) => item.user.id === connection.clientUserId);
+                    const isInternalDemoOrOwner =
+                      !member ||
+                      member.role !== "CLIENT" ||
+                      member.user.email.endsWith("@demo.clarivo.invalid");
+                    const displayClientLabel = isInternalDemoOrOwner
+                      ? "Public Intake Client"
+                      : member.user.email;
                     return (
                       <div key={connection.id} className="rounded-2xl border border-white/90 bg-white/65 p-3">
                         <div className="flex items-start justify-between gap-2">
-                          <span className="flex items-center gap-2 text-[12.5px] font-semibold">
-                            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-sky-100 text-sky-600">
+                          <span
+                            title={member?.user.email ?? displayClientLabel}
+                            className="flex min-w-0 items-center gap-2 text-[12.5px] font-semibold"
+                          >
+                            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-sky-100 text-sky-600">
                               <Send className="h-4 w-4" />
                             </span>
-                            {member?.user.email ?? `Client ${connection.clientUserId.slice(0, 8)}`}
+                            <span className="truncate">{displayClientLabel}</span>
                           </span>
                           <span
                             className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${tone(connection.status)}`}

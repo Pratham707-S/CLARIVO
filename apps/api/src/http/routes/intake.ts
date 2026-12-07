@@ -122,12 +122,12 @@ export function intakeRouter(dependencies: {
 
   router.get("/api/v1/public/intake/sessions/:sessionId", async (request, response, next) => {
     try {
-      response.json({
-        session: await getPublicIntakeSession(dependencies.prisma, {
+      response.json(
+        await getPublicIntakeSession(dependencies.prisma, {
           sessionId: param(request.params.sessionId),
           sessionToken: sessionToken(request),
         }),
-      });
+      );
     } catch (error) {
       next(error);
     }

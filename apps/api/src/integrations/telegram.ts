@@ -6,6 +6,7 @@ import { AppError } from "../http/errors.js";
 import {
   completeInterview,
   createInterviewSession,
+  ensureNextQuestion,
   getInterviewView,
   pauseInterview,
   resumeInterview,
@@ -452,23 +453,30 @@ async function processNewUpdate(
   }
   const session = await activeInterview(prisma, connection.projectId, connection.clientUserId);
   if (text === "/status") {
+    const openClarifications = await prisma.clarification.count({
+      where: { projectId: connection.projectId, status: "OPEN" },
+    });
     await deliver(
       prisma,
       bot,
       connection.id,
       chatId,
-      `Project: ${connection.project.name}\nInterview status: ${session.status}\nOpen blockers: ${session.remainingCriticalBlockers}${
-        session.currentQuestion ? `\nCurrent question: ${session.currentQuestion.question}` : ""
+      `Project: ${connection.project.name}\nInterview status: ${session.status}\nPending clarifications: ${openClarifications}\nReadiness blockers: ${session.remainingCriticalBlockers}${
+        session.currentQuestion
+          ? `\nCurrent question: ${session.currentQuestion.question}`
+          : "\nCurrent question: None (send /complete to finish discovery or share more details)"
       }`,
     );
     return { connectionId: connection.id };
   }
   if (text === "/skip") {
     try {
+      await ensureNextQuestion(prisma, session.id);
+      const refreshed = await getInterviewView(prisma, session.id);
       const skipped = await skipInterviewQuestion(prisma, {
         sessionId: session.id,
         userId: connection.clientUserId,
-        expectedStateVersion: session.stateVersion,
+        expectedStateVersion: refreshed.stateVersion,
         reason: "Skipped from Telegram.",
       });
       await deliver(
@@ -554,11 +562,15 @@ async function processNewUpdate(
   }
   if (text === "/resume") {
     try {
-      const resumed = await resumeInterview(prisma, {
+      let resumed = await resumeInterview(prisma, {
         sessionId: session.id,
         userId: connection.clientUserId,
         expectedStateVersion: session.stateVersion,
       });
+      if (!resumed.currentQuestion) {
+        await ensureNextQuestion(prisma, session.id);
+        resumed = await getInterviewView(prisma, session.id);
+      }
       await deliver(
         prisma,
         bot,
@@ -566,7 +578,7 @@ async function processNewUpdate(
         chatId,
         resumed.currentQuestion
           ? `Welcome back — we can continue. ${resumed.currentQuestion.question}`
-          : "Welcome back — tell me when you’re ready to continue the project discussion.",
+          : "Welcome back — tell me when you’re ready to continue, or send /complete if discovery is finished.",
       );
     } catch (error) {
       await deliver(
@@ -612,12 +624,11 @@ async function processNewUpdate(
     const generatedMessage = interpretation?.assistantMessage;
     const followUpQuestion = result.session.currentQuestion?.question;
     const conversationalReply =
-      generatedMessage &&
-      interpretation?.conversationAction === "ASK_QUESTION" &&
-      followUpQuestion &&
-      !/[?？]/.test(generatedMessage)
-        ? `${generatedMessage} ${followUpQuestion}`
-        : generatedMessage;
+      generatedMessage && followUpQuestion && !/[?？]/.test(generatedMessage)
+        ? `${generatedMessage}\n\nNext question: ${followUpQuestion}`
+        : generatedMessage && !followUpQuestion && !/[?？]/.test(generatedMessage)
+          ? `${generatedMessage} Share any additional details or send /complete when you’re ready to finish discovery.`
+          : generatedMessage;
     const reply =
       result.session.status === "NEEDS_HUMAN_REVIEW"
         ? "Thanks, I’ve recorded that. It may conflict with an earlier detail, so a project analyst will review it before we continue."

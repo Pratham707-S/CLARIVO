@@ -408,7 +408,7 @@ function IntakeContent() {
         sessionToken: res.sessionToken,
         sessionId: res.session.id,
         projectId: res.project.id,
-        projectName: resolvedProjectName,
+        projectName: res.project.name ?? resolvedProjectName,
         session: res.session,
         requirements: [],
         report: null,

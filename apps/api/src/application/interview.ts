@@ -505,7 +505,7 @@ async function finalizeResponse(
     !interpretation.requiresHumanReview
   )
     await ensureNextQuestion(prisma, input.sessionId);
-  const session = await getInterviewView(prisma, input.sessionId);
+  let session = await getInterviewView(prisma, input.sessionId);
   let analysisStatus: "SUCCEEDED" | "FAILED" | "IN_PROGRESS" = "SUCCEEDED";
   try {
     await runProjectAnalysis(
@@ -514,6 +514,10 @@ async function finalizeResponse(
     );
   } catch (error) {
     analysisStatus = error instanceof AppError && error.code === "ANALYSIS_IN_PROGRESS" ? "IN_PROGRESS" : "FAILED";
+  }
+  if (interpretation.intent !== "CONTRADICTORY" && !interpretation.requiresHumanReview) {
+    await ensureNextQuestion(prisma, input.sessionId);
+    session = await getInterviewView(prisma, input.sessionId);
   }
   const report = await enqueueReportRefresh(prisma, result.projectId, session.stateVersion);
   const requirements = await prisma.requirement.findMany({

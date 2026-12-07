@@ -86,4 +86,28 @@ describe("clarification reconciliation & deduplication", () => {
       ]),
     ).toHaveLength(1);
   });
+
+  it("resolves payment gateway clarifications when concrete provider and methods are given, without resolving vague restatements", () => {
+    const gatewayQuestion = "What specific payment gateway providers should be integrated for online payments?";
+
+    expect(
+      hasSubstantiveAnswer(gatewayQuestion, "We'll use Razorpay for online payments supporting UPI and cards.").answered,
+    ).toBe(true);
+
+    expect(hasSubstantiveAnswer(gatewayQuestion, "We need online payments.").answered).toBe(false);
+
+    expect(
+      hasSubstantiveAnswer(
+        "What is the specific process or criteria for onboarding the initial 50 local restaurants?",
+        "Onboard 50 local restaurants initially.",
+      ).answered,
+    ).toBe(false);
+
+    expect(
+      isSemanticallySimilarQuestion(
+        "Are there any specific scalability or hosting requirements needed within the 60-day timeline?",
+        "Are there specific hosting infrastructure requirements preferred for deployment within the 60-day timeline?",
+      ),
+    ).toBe(true);
+  });
 });

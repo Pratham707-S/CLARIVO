@@ -502,9 +502,9 @@ function isSemanticallySimilar(first: string, second: string): boolean {
   ]);
   const tokenize = (value: string) =>
     new Set(
-      (value.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter(
-        (token) => token.length > 2 && !stopWords.has(token),
-      ),
+      (value.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
+        .map((token) => (token.length > 4 && token.endsWith("s") ? token.slice(0, -1) : token))
+        .filter((token) => token.length > 2 && !stopWords.has(token)),
     );
   const a = tokenize(first);
   const b = tokenize(second);
@@ -513,7 +513,7 @@ function isSemanticallySimilar(first: string, second: string): boolean {
   for (const token of a) if (b.has(token)) overlap += 1;
   const minSize = Math.min(a.size, b.size);
   const unionSize = a.size + b.size - overlap;
-  return (minSize >= 3 && overlap === minSize) || overlap / unionSize >= 0.75;
+  return (minSize >= 2 && overlap === minSize) || overlap / unionSize >= 0.67;
 }
 
 function isUniqueConstraint(error: unknown): boolean {

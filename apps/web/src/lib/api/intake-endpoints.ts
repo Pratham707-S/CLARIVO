@@ -1,6 +1,6 @@
 import { CompleteInterviewSchema, PublicIntakeMessageSchema, PublicIntakeStartSchema } from "@clarivo/contracts";
 import { apiRequest } from "./client";
-import type { ClientViewResponse, InterviewSessionView } from "./client-portal";
+import type { ClientViewResponse, InterviewSessionView, InterviewTurn } from "./client-portal";
 
 export type PublicIntakeStartInput = (typeof PublicIntakeStartSchema)["_output"];
 export type PublicIntakeMessageInput = (typeof PublicIntakeMessageSchema)["_output"];
@@ -18,7 +18,11 @@ export const publicIntakeApi = {
       },
     ),
   session: (sessionId: string, sessionToken: string) =>
-    apiRequest<{ session: InterviewSessionView }>(`/api/v1/public/intake/sessions/${encodeURIComponent(sessionId)}`, {
+    apiRequest<{
+      session: InterviewSessionView;
+      projectName?: string;
+      turns?: InterviewTurn[];
+    }>(`/api/v1/public/intake/sessions/${encodeURIComponent(sessionId)}`, {
       headers: { "X-Clarivo-Intake-Session": sessionToken },
       includeCsrf: false,
     }),
@@ -74,7 +78,7 @@ export const publicIntakeApi = {
   telegramLinkFromToken: (linkToken: string, idempotencyKey: string, projectName?: string) =>
     apiRequest<{
       sessionToken: string;
-      project: { id: string };
+      project: { id: string; name?: string };
       session: InterviewSessionView;
       telegram: { token: string; expiresAt: string; botUsername: string; deepLink: string };
     }>(`/api/v1/public/intake/${encodeURIComponent(linkToken)}/telegram-link`, {

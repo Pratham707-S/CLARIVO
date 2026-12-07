@@ -56,7 +56,36 @@ const QUESTION_STOP_WORDS = new Set([
   "project",
   "online",
   "workflow",
+  "provider",
+  "option",
+  "method",
+  "service",
+  "tool",
+  "platform",
+  "detail",
+  "process",
+  "criteria",
+  "preferred",
+  "support",
+  "supported",
+  "available",
+  "needed",
+  "timeline",
+  "day",
+  "days",
 ]);
+
+const TOPIC_SYNONYMS: Record<string, string> = {
+  infrastructure: "hosting",
+  deployment: "hosting",
+  server: "hosting",
+  cloud: "hosting",
+  scale: "scalability",
+  scalable: "scalability",
+  gps: "map",
+  mapping: "map",
+  navigation: "map",
+};
 
 const UNCERTAINTY_PATTERN =
   /\b(haven'?t decided|have not decided|not decided|undecided|not sure|unsure|don'?t know|do not know|to be decided|tbd|maybe later|decide later|figure out later|not yet decided)\b/i;
@@ -66,6 +95,7 @@ function tokenize(text: string): Set<string> {
   return new Set(
     raw
       .map((token) => (token.length > 4 && token.endsWith("s") ? token.slice(0, -1) : token))
+      .map((token) => TOPIC_SYNONYMS[token] ?? token)
       .filter((token) => token.length > 2 && !QUESTION_STOP_WORDS.has(token)),
   );
 }
@@ -107,11 +137,17 @@ export function hasSubstantiveAnswer(
     if (UNCERTAINTY_PATTERN.test(sentence)) continue;
     const sTokens = tokenize(sentence);
     let overlap = 0;
+    let newConcreteTokens = 0;
+    const qRoots = Array.from(qTokens).map((t) => t.slice(0, 5));
     for (const token of qTokens) {
       if (sTokens.has(token)) overlap += 1;
     }
-    const threshold = qTokens.size <= 2 ? 1 : 2;
-    if (overlap >= threshold) {
+    for (const token of sTokens) {
+      if (!qTokens.has(token) && !qRoots.some((root) => token.startsWith(root))) {
+        newConcreteTokens += 1;
+      }
+    }
+    if ((overlap >= 2 && newConcreteTokens >= 1) || (overlap >= 1 && newConcreteTokens >= 2)) {
       return { answered: true, excerpt: sentence };
     }
   }

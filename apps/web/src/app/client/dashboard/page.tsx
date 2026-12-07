@@ -105,7 +105,19 @@ export default function ClientDashboardPage() {
       <ClientShell
         title="Project Overview"
         subtitle="Everything about your project in one place."
-        headerRight={refreshButton}
+        headerRight={
+        <div className="flex items-center gap-2">
+          {selectedProjectId ? (
+            <Link
+              href={`/client/entry?projectId=${encodeURIComponent(selectedProjectId)}`}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#cdd8ff] bg-white/90 px-3 py-1.5 text-[12px] font-semibold text-[#2563EB] shadow-xs transition hover:border-[#2563EB]"
+            >
+              <span>Website / Telegram</span>
+            </Link>
+          ) : null}
+          {refreshButton}
+        </div>
+      }
       >
         <ProjectOverviewSkeleton />
       </ClientShell>
@@ -117,7 +129,19 @@ export default function ClientDashboardPage() {
       <ClientShell
         title="Project Overview"
         subtitle="Everything about your project in one place."
-        headerRight={refreshButton}
+        headerRight={
+        <div className="flex items-center gap-2">
+          {selectedProjectId ? (
+            <Link
+              href={`/client/entry?projectId=${encodeURIComponent(selectedProjectId)}`}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#cdd8ff] bg-white/90 px-3 py-1.5 text-[12px] font-semibold text-[#2563EB] shadow-xs transition hover:border-[#2563EB]"
+            >
+              <span>Website / Telegram</span>
+            </Link>
+          ) : null}
+          {refreshButton}
+        </div>
+      }
       >
         <div className="flex min-h-[calc(100dvh-160px)] items-center justify-center px-2">
           <motion.div
@@ -189,7 +213,19 @@ export default function ClientDashboardPage() {
       <ClientShell
         title="Project Overview"
         subtitle="Everything about your project in one place."
-        headerRight={refreshButton}
+        headerRight={
+        <div className="flex items-center gap-2">
+          {selectedProjectId ? (
+            <Link
+              href={`/client/entry?projectId=${encodeURIComponent(selectedProjectId)}`}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#cdd8ff] bg-white/90 px-3 py-1.5 text-[12px] font-semibold text-[#2563EB] shadow-xs transition hover:border-[#2563EB]"
+            >
+              <span>Website / Telegram</span>
+            </Link>
+          ) : null}
+          {refreshButton}
+        </div>
+      }
       >
         <div className="flex min-h-[calc(100dvh-160px)] items-center justify-center px-2">
           <motion.div
@@ -236,7 +272,19 @@ export default function ClientDashboardPage() {
       projects={projects}
       selectedProjectId={selectedProjectId}
       onSelectProject={setSelectedProjectId}
-      headerRight={refreshButton}
+      headerRight={
+        <div className="flex items-center gap-2">
+          {selectedProjectId ? (
+            <Link
+              href={`/client/entry?projectId=${encodeURIComponent(selectedProjectId)}`}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#cdd8ff] bg-white/90 px-3 py-1.5 text-[12px] font-semibold text-[#2563EB] shadow-xs transition hover:border-[#2563EB]"
+            >
+              <span>Website / Telegram</span>
+            </Link>
+          ) : null}
+          {refreshButton}
+        </div>
+      }
     >
       <div className="mx-auto max-w-6xl space-y-6">
         <ProjectSummaryHero

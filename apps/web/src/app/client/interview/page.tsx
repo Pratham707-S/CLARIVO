@@ -299,12 +299,28 @@ export default function ClientInterviewPage() {
 
       if (existing.mode === "public" && existing.sessionToken) {
         try {
-          const fresh = (await publicIntakeApi.session(existing.sessionId, existing.sessionToken)) as {
-            session: InterviewSessionView;
+          const [fresh, viewRes] = await Promise.all([
+            publicIntakeApi.session(existing.sessionId, existing.sessionToken),
+            publicIntakeApi.clientView(existing.sessionId, existing.sessionToken).catch(() => null),
+          ]);
+          const hydratedMessages =
+            fresh.turns && fresh.turns.length > 0 ? turnsToStoredMessages(fresh.turns) : existing.messages;
+          const hydratedProjectName = viewRes?.project?.name ?? fresh.projectName ?? existing.projectName;
+          const hydratedRequirements = viewRes?.requirements ?? existing.requirements;
+          const updatedPublic: StoredIntakeSession = {
+            ...existing,
+            projectName: hydratedProjectName,
+            session: fresh.session,
+            requirements: hydratedRequirements,
+            messages: hydratedMessages,
+            updatedAt: new Date().toISOString(),
           };
+          setStored(updatedPublic);
           setSession(fresh.session);
+          setRequirements(hydratedRequirements);
+          setMessages(hydratedMessages);
           if (fresh.session.status === "PAUSED") setLocallyPaused(true);
-          saveStoredIntakeSession({ ...existing, session: fresh.session, updatedAt: new Date().toISOString() });
+          saveStoredIntakeSession(updatedPublic);
         } catch (err) {
           if (err instanceof ClarivoApiError && (err.status === 401 || err.status === 403)) {
             setError({

@@ -185,7 +185,15 @@ export async function skipPublicIntakeQuestion(
 
 export async function getPublicIntakeSession(prisma: PrismaClient, input: { sessionId: string; sessionToken: string }) {
   const access = await findSession(prisma, input.sessionId, input.sessionToken);
-  return getInterviewView(prisma, access.interviewSessionId);
+  const [session, project, turns] = await Promise.all([
+    getInterviewView(prisma, access.interviewSessionId),
+    prisma.project.findUnique({ where: { id: access.projectId }, select: { name: true } }),
+    prisma.interviewTurn.findMany({
+      where: { sessionId: access.interviewSessionId },
+      orderBy: { sequence: "asc" },
+    }),
+  ]);
+  return { session, projectName: project?.name ?? "Client Project", turns };
 }
 
 export async function getPublicIntakeClientView(
@@ -294,6 +302,37 @@ export async function claimPublicIntakeSession(
       data: { clientUserId: input.userId },
     });
 
+    // Reconcile any public-intake Telegram tokens/connections so public credentials
+    // cannot bypass registered-account permissions after claiming.
+    await transaction.telegramLinkToken.updateMany({
+      where: {
+        projectId: access.projectId,
+        clientUserId: access.ownerUserId,
+        usedAt: null,
+        revokedAt: null,
+      },
+      data: { revokedAt: new Date() },
+    });
+    const publicTgConn = await transaction.telegramConnection.findUnique({
+      where: { projectId_clientUserId: { projectId: access.projectId, clientUserId: access.ownerUserId } },
+    });
+    if (publicTgConn) {
+      const existingClientTgConn = await transaction.telegramConnection.findUnique({
+        where: { projectId_clientUserId: { projectId: access.projectId, clientUserId: input.userId } },
+      });
+      if (!existingClientTgConn) {
+        await transaction.telegramConnection.update({
+          where: { id: publicTgConn.id },
+          data: { clientUserId: input.userId },
+        });
+      } else {
+        await transaction.telegramConnection.update({
+          where: { id: publicTgConn.id },
+          data: { status: "REVOKED", revokedAt: new Date() },
+        });
+      }
+    }
+
     await transaction.auditEvent.create({
       data: {
         projectId: access.projectId,
@@ -332,7 +371,7 @@ export async function createPublicIntakeTelegramLinkFromToken(
   }
 
   const rawSessionToken = randomBytes(32).toString("base64url");
-  let created: { projectId: string; interviewSessionId: string; intakeSessionId: string };
+  let created: { projectId: string; projectName: string; interviewSessionId: string; intakeSessionId: string };
   try {
     created = await prisma.$transaction(async (transaction) => {
       const project = link.projectId
@@ -365,7 +404,12 @@ export async function createPublicIntakeTelegramLinkFromToken(
           metadata: { intakeSessionId: intakeSession.id, channel: "telegram" },
         },
       });
-      return { projectId: project.id, interviewSessionId: interview.id, intakeSessionId: intakeSession.id };
+      return {
+        projectId: project.id,
+        projectName: project.name,
+        interviewSessionId: interview.id,
+        intakeSessionId: intakeSession.id,
+      };
     });
   } catch (error) {
     if (isUniqueConstraint(error))
@@ -386,7 +430,7 @@ export async function createPublicIntakeTelegramLinkFromToken(
   const session = await getInterviewView(prisma, created.interviewSessionId);
   return {
     sessionToken: rawSessionToken,
-    project: { id: created.projectId },
+    project: { id: created.projectId, name: created.projectName },
     session,
     telegram,
   };

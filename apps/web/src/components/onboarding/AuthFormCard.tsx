@@ -108,7 +108,7 @@ export function AuthFormCard({ mode }: AuthFormCardProps) {
     setColdStartNotice(false);
 
     let redirectTarget = safeNext;
-    if (mode === "signup" && (redirectTarget === "/client/dashboard" || redirectTarget === "/client")) {
+    if (redirectTarget === "/client/dashboard" || redirectTarget === "/client") {
       redirectTarget = "/client/entry";
     }
     const storedIntake = loadStoredIntakeSession();

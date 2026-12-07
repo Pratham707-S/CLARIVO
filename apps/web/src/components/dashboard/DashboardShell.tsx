@@ -60,14 +60,10 @@ export function DashboardShell({
   };
 
   return (
-    <div
-      className={`clarivo-dashboard-scope relative flex w-full overflow-x-hidden text-[#0F172A] ${
-        boundedHeight ? "min-h-dvh lg:h-dvh lg:overflow-hidden" : "min-h-dvh"
-      }`}
-    >
+    <div className="clarivo-dashboard-scope relative flex min-h-dvh w-full overflow-x-clip text-[#0F172A] lg:h-dvh lg:overflow-hidden">
       <DashboardBackground />
 
-      <div className="relative z-10 flex min-w-0 flex-1 items-start">
+      <div className="relative z-10 flex min-w-0 flex-1 items-start lg:h-dvh">
         <DashboardSidebar
           activeNav={activeNav}
           {...(onSelectNav ? { onSelectNav } : {})}
@@ -80,12 +76,8 @@ export function DashboardShell({
           onCloseMobile={() => setMobileSidebarOpen(false)}
         />
 
-        <div
-          className={`flex min-w-0 flex-1 flex-col ${
-            boundedHeight ? "min-h-dvh lg:h-dvh lg:overflow-hidden" : "min-h-dvh"
-          }`}
-        >
-          <div className="sticky top-0 z-30 border-b border-white/75 bg-white/55 px-4 py-2.5 backdrop-blur-xl sm:px-6">
+        <div className="flex min-h-dvh min-w-0 flex-1 flex-col lg:h-dvh lg:overflow-hidden">
+          <div className="sticky top-0 z-30 shrink-0 border-b border-white/75 bg-white/65 px-4 py-2.5 backdrop-blur-xl sm:px-6">
             <DashboardTopbar
               searchQuery={searchQuery}
               onSearchChange={onSearchChange}
@@ -100,8 +92,8 @@ export function DashboardShell({
           </div>
 
           <main
-            className={`min-w-0 flex-1 px-4 py-4 sm:px-6 sm:py-5 ${
-              boundedHeight ? "flex min-h-0 flex-col lg:overflow-hidden" : ""
+            className={`min-h-0 min-w-0 flex-1 px-4 py-4 sm:px-6 sm:py-5 ${
+              boundedHeight ? "flex flex-col lg:overflow-hidden" : "lg:overflow-y-auto"
             }`}
           >
             {children}

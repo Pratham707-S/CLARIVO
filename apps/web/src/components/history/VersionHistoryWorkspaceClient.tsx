@@ -46,6 +46,39 @@ function pretty(value: string): string {
     .replace(/(^|\s)\S/g, (letter) => letter.toUpperCase());
 }
 
+function WordDiff({
+  text,
+  otherText,
+  mode,
+}: {
+  text: string;
+  otherText: string;
+  mode: "removed" | "added";
+}) {
+  const otherWords = new Set(otherText.toLowerCase().split(/\s+/).filter(Boolean));
+  const tokens = text.split(/(\s+)/);
+  return (
+    <>
+      {tokens.map((token, idx) => {
+        if (!token.trim()) return <span key={idx}>{token}</span>;
+        const clean = token.toLowerCase();
+        const changed = !otherWords.has(clean);
+        if (!changed) return <span key={idx}>{token}</span>;
+        return (
+          <mark
+            key={idx}
+            className={`rounded px-0.5 ${
+              mode === "removed" ? "bg-rose-200/80 text-rose-950 line-through" : "bg-emerald-200/80 text-emerald-950"
+            }`}
+          >
+            {token}
+          </mark>
+        );
+      })}
+    </>
+  );
+}
+
 export function VersionHistoryWorkspaceClient() {
   const data = useDeveloperProjectData();
   const [rows, setRows] = useState<HistoryRow[]>([]);
@@ -55,7 +88,7 @@ export function VersionHistoryWorkspaceClient() {
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("ALL");
   const [page, setPage] = useState(1);
-  const pageSize = 10;
+  const pageSize = 6;
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -218,7 +251,7 @@ export function VersionHistoryWorkspaceClient() {
             </div>
 
             {activeTab === "changes" ? (
-              <div className="grid gap-4 xl:grid-cols-[minmax(0,1.15fr)_minmax(360px,0.95fr)]">
+              <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.05fr)_minmax(360px,0.95fr)]">
                 <GlassCard strong className="flex flex-col overflow-hidden p-0">
                   <div className="flex flex-col gap-3 border-b border-white/80 p-4 sm:flex-row">
                     <label className="relative flex-1">
@@ -351,7 +384,11 @@ export function VersionHistoryWorkspaceClient() {
                             Previous Wording
                           </p>
                           <p className="mt-2 text-[12.5px] leading-relaxed text-[#334155]">
-                            {selected.previous ?? "No prior wording (initial version created during discovery)."}
+                            {selected.previous ? (
+                              <WordDiff text={selected.previous} otherText={selected.current} mode="removed" />
+                            ) : (
+                              "No prior wording (initial version created during discovery)."
+                            )}
                           </p>
                         </div>
                         <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/55 p-3.5">
@@ -359,7 +396,11 @@ export function VersionHistoryWorkspaceClient() {
                             Current Wording (v{selected.version})
                           </p>
                           <p className="mt-2 text-[12.5px] font-medium leading-relaxed text-[#0F172A]">
-                            {selected.current}
+                            {selected.previous ? (
+                              <WordDiff text={selected.current} otherText={selected.previous} mode="added" />
+                            ) : (
+                              selected.current
+                            )}
                           </p>
                         </div>
                       </div>

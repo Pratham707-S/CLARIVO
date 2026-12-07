@@ -281,6 +281,7 @@ function ReadinessContent({
 }) {
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
   const [expandedChecks, setExpandedChecks] = useState<Record<string, boolean>>({});
+  const [showAllBlockers, setShowAllBlockers] = useState(false);
   const meta = statusMeta(readiness.status);
   const totalChecks = readiness.checks.length;
   const passedChecks = readiness.checks.filter((c) => c.passed).length;
@@ -383,7 +384,7 @@ function ReadinessContent({
       </div>
 
       {/* Grouped Checklist + Blockers */}
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,1.45fr)_minmax(300px,0.85fr)]">
+      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.45fr)_minmax(300px,0.85fr)]">
         <GlassCard strong className="space-y-4 p-5">
           <div className="flex items-center justify-between">
             <div>
@@ -502,30 +503,74 @@ function ReadinessContent({
             <p className="mt-3 text-[12.5px] text-[#64748B]">No critical blockers are recorded.</p>
           ) : (
             <div className="mt-3 space-y-2.5">
-              {blockers.map((check) => (
-                <div key={check.code} className="rounded-xl border border-rose-100 bg-rose-50/65 p-3">
-                  <p className="text-[13px] font-semibold text-rose-900">{check.label}</p>
-                  <p className="mt-1 text-[12px] leading-relaxed text-rose-800">{check.details}</p>
-                  {check.requirementIds.slice(0, 3).map((id) => (
-                    <Link
-                      key={id}
-                      href={`/dashboard/requirements?projectId=${encodeURIComponent(projectId)}&requirementId=${encodeURIComponent(id)}`}
-                      className="mt-2 flex items-center gap-1 text-[11.5px] font-bold text-[#4F46E5] hover:underline"
-                    >
-                      <span className="line-clamp-1">{requirementById.get(id)?.description ?? "Review requirement"}</span>
-                      <ChevronRight className="h-3.5 w-3.5 shrink-0" />
-                    </Link>
-                  ))}
-                  {check.requirementIds.length > 3 ? (
-                    <Link
-                      href={`/dashboard/requirements?projectId=${encodeURIComponent(projectId)}`}
-                      className="mt-1.5 inline-block text-[11px] font-semibold text-rose-700 underline"
-                    >
-                      +{check.requirementIds.length - 3} more requirements
-                    </Link>
-                  ) : null}
-                </div>
-              ))}
+              {(() => {
+                const reqApprovalBlockers = blockers.filter((b) => b.code.startsWith("REQUIREMENT_"));
+                const otherBlockers = blockers.filter((b) => !b.code.startsWith("REQUIREMENT_"));
+                const allApprovalReqIds = Array.from(
+                  new Set(reqApprovalBlockers.flatMap((b) => b.requirementIds)),
+                );
+                return (
+                  <>
+                    {reqApprovalBlockers.length > 0 ? (
+                      <div className="rounded-xl border border-rose-200/80 bg-rose-50/70 p-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-[13px] font-bold text-rose-900">
+                            {allApprovalReqIds.length || reqApprovalBlockers.length} requirement
+                            {(allApprovalReqIds.length || reqApprovalBlockers.length) === 1 ? "" : "s"} awaiting
+                            developer approval
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => setShowAllBlockers((prev) => !prev)}
+                            className="shrink-0 cursor-pointer text-[11.5px] font-semibold text-[#4F46E5] hover:underline"
+                          >
+                            {showAllBlockers ? "Compact" : "View All Blockers"}
+                          </button>
+                        </div>
+                        <p className="mt-1 text-[11.5px] text-rose-800">
+                          Approve or revise pending requirements before locking the brief snapshot.
+                        </p>
+                        {(showAllBlockers ? allApprovalReqIds : allApprovalReqIds.slice(0, 2)).map((id) => (
+                          <Link
+                            key={id}
+                            href={`/dashboard/requirements?projectId=${encodeURIComponent(projectId)}&requirementId=${encodeURIComponent(id)}`}
+                            className="mt-1.5 flex items-center gap-1 text-[11.5px] font-semibold text-[#4F46E5] hover:underline"
+                          >
+                            <span className="line-clamp-1">
+                              {requirementById.get(id)?.description ?? "Review requirement"}
+                            </span>
+                            <ChevronRight className="h-3.5 w-3.5 shrink-0" />
+                          </Link>
+                        ))}
+                        {!showAllBlockers && allApprovalReqIds.length > 2 ? (
+                          <p className="mt-1 text-[11px] font-semibold text-rose-700">
+                            +{allApprovalReqIds.length - 2} more awaiting approval
+                          </p>
+                        ) : null}
+                      </div>
+                    ) : null}
+
+                    {otherBlockers.map((check) => (
+                      <div key={check.code} className="rounded-xl border border-rose-100 bg-rose-50/65 p-3">
+                        <p className="text-[13px] font-semibold text-rose-900">{check.label}</p>
+                        <p className="mt-1 text-[12px] leading-relaxed text-rose-800">{check.details}</p>
+                        {check.requirementIds.slice(0, 2).map((id) => (
+                          <Link
+                            key={id}
+                            href={`/dashboard/requirements?projectId=${encodeURIComponent(projectId)}&requirementId=${encodeURIComponent(id)}`}
+                            className="mt-1.5 flex items-center gap-1 text-[11.5px] font-bold text-[#4F46E5] hover:underline"
+                          >
+                            <span className="line-clamp-1">
+                              {requirementById.get(id)?.description ?? "Review requirement"}
+                            </span>
+                            <ChevronRight className="h-3.5 w-3.5 shrink-0" />
+                          </Link>
+                        ))}
+                      </div>
+                    ))}
+                  </>
+                );
+              })()}
             </div>
           )}
         </GlassCard>

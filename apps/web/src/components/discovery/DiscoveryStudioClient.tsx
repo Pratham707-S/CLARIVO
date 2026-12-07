@@ -606,7 +606,7 @@ export function DiscoveryStudioClient() {
                     {
                       id: "clarifications" as const,
                       label: "Clarifications",
-                      count: clarifications.length,
+                      count: `${clarifications.filter((c) => c.status === "OPEN").length}/${clarifications.length}`,
                       icon: HelpCircle,
                     },
                     {
@@ -663,7 +663,7 @@ export function DiscoveryStudioClient() {
               </div>
 
               {activeTab === "requirements" ? (
-                <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:gap-5">
+                <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2 lg:gap-5">
                   <ClientRequestCard
                     messages={messages}
                     highlightedQuote={selectedRequirement?.evidence?.[0]?.quotedText ?? null}
@@ -672,6 +672,7 @@ export function DiscoveryStudioClient() {
                   />
 
                   <DiscoveredRequirementsCard
+                    projectId={activeProject.id}
                     requirements={queryFilteredRequirements}
                     activeFilter={activeFilter}
                     onResetFilter={() => setActiveFilter("ALL")}

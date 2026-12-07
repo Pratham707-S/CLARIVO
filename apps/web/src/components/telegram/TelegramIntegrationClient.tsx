@@ -760,11 +760,35 @@ export function TelegramIntegrationClient() {
             rightTitle="Live Discovery"
             rightPanel={
               <div className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <span className="text-[12px] text-[#64748B]">Interview lifecycle</span>
-                  <PortalStatusPill tone={session?.status === "COMPLETED" ? "emerald" : "blue"}>
-                    {session ? label(session.status) : "Not started"}
-                  </PortalStatusPill>
+                <div className="space-y-2 rounded-[12px] border border-white/90 bg-white/70 p-3 text-[12px]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[#64748B]">Telegram connection</span>
+                    <PortalStatusPill tone={connections.length > 0 ? "emerald" : "amber"}>
+                      {connections.length > 0 ? `Connected (${connections.length})` : "Not connected"}
+                    </PortalStatusPill>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[#64748B]">Bot configuration</span>
+                    <PortalStatusPill tone={bot?.configured ? "emerald" : "amber"}>
+                      {bot?.configured ? "Configured" : "Not configured"}
+                    </PortalStatusPill>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[#64748B]">Bot health</span>
+                    <PortalStatusPill tone={bot?.webhookConfigured ? "emerald" : "slate"}>
+                      {bot?.webhookConfigured ? "Webhook verified" : "Unverified"}
+                    </PortalStatusPill>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-2">
+                    <span className="text-[#64748B]">Project Discovery Lifecycle</span>
+                    <PortalStatusPill tone={session?.status === "COMPLETED" ? "emerald" : "blue"}>
+                      {session
+                        ? connections.length === 0
+                          ? `${label(session.status)} via Website`
+                          : label(session.status)
+                        : "Not started"}
+                    </PortalStatusPill>
+                  </div>
                 </div>
 
                 <section className="space-y-2 border-t border-white/80 pt-3">

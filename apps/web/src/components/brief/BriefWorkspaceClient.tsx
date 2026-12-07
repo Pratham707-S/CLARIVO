@@ -159,6 +159,65 @@ export function BriefWorkspaceClient() {
   const latestDeveloperDecision = agreement?.decisions.find((d) => d.party === "DEVELOPER") ?? null;
   const latestClientDecision = agreement?.decisions.find((d) => d.party === "CLIENT") ?? null;
   const isDemoDeveloper = Boolean(data.user?.email.endsWith("@demo.clarivo.invalid"));
+  const [expandedRiskGroup, setExpandedRiskGroup] = useState<string | null>(null);
+
+  const recordedFacts = useMemo(() => {
+    const corpus = (data.project?.messages ?? []).map((m) => m.content).join(" ");
+    const budgetMatch = corpus.match(/(?:₹|Rs\.?|INR|\$|USD)\s?[\d,]+(?:\.\d+)?(?:\s?(?:k|K|lakhs?|crore))?/i);
+    const timelineMatch = corpus.match(/\b\d+\s+(?:days?|weeks?|months?)\b/i);
+    const branchMatch = corpus.match(/\b\d+\s+(?:branches|locations|centers|gyms)\b/i);
+    const usersMatch = corpus.match(/\b\d[\d,]*\+?\s+(?:users|members|customers|clients|staff|students)\b/i);
+    return {
+      budget: budgetMatch?.[0] ?? null,
+      timeline: timelineMatch?.[0] ?? null,
+      branches: branchMatch?.[0] ?? null,
+      users: usersMatch?.[0] ?? null,
+    };
+  }, [data.project?.messages]);
+
+  const riskGroups = useMemo(() => {
+    const awaitingReview = requirements.filter((r) => r.approvalStatus === "PENDING");
+    const openQuestions = clarifications.filter((c) => c.status === "OPEN");
+    const openConflicts = conflicts.filter((c) => c.status === "OPEN");
+    const missingCriteria = requirements.filter(
+      (r) => r.classification === "MISSING" || r.classification === "UNCLEAR",
+    );
+    const techDecisions = technicalPlan?.recommendations.unresolvedTechnicalDecisions ?? [];
+    return [
+      {
+        id: "review",
+        title: "Requirements awaiting review",
+        count: awaitingReview.length,
+        summary: "Requires developer approval or revision before final sign-off.",
+        items: awaitingReview.map((r) => r.description),
+        href: `/dashboard/requirements?projectId=${encodeURIComponent(data.selectedProjectId ?? "")}`,
+      },
+      {
+        id: "questions",
+        title: "Unresolved client questions & conflicts",
+        count: openQuestions.length + openConflicts.length,
+        summary: "Open clarification questions and detected contradictions waiting for input.",
+        items: [...openQuestions.map((c) => c.question), ...openConflicts.map((c) => c.description)],
+        href: `/dashboard/interviews?projectId=${encodeURIComponent(data.selectedProjectId ?? "")}`,
+      },
+      {
+        id: "missing",
+        title: "Missing acceptance criteria",
+        count: missingCriteria.length,
+        summary: "Requirements marked Unclear or Missing that need concrete detail.",
+        items: missingCriteria.map((r) => r.description),
+        href: `/dashboard/requirements?projectId=${encodeURIComponent(data.selectedProjectId ?? "")}`,
+      },
+      {
+        id: "tech",
+        title: "Technical decisions",
+        count: techDecisions.length,
+        summary: "Architecture or stack choices flagged for engineering review.",
+        items: techDecisions,
+        href: `/dashboard/blueprint?projectId=${encodeURIComponent(data.selectedProjectId ?? "")}`,
+      },
+    ];
+  }, [clarifications, conflicts, data.selectedProjectId, requirements, technicalPlan]);
 
   async function handleCreateAndShareSnapshot() {
     if (!data.selectedProjectId) return;
@@ -394,23 +453,68 @@ export function BriefWorkspaceClient() {
             </div>
 
             {activeTab === "overview" ? (
-              <div className="grid gap-4 md:grid-cols-2">
-                <BriefSection title="Project Objective">
+              <div className="grid items-start gap-4 md:grid-cols-2">
+                <BriefSection title="Project Objective & Recorded Facts">
                   <p className="text-sm leading-relaxed text-[#334155]">{objective}</p>
                   <div className="mt-4 grid grid-cols-2 gap-3">
                     <Fact label="Readiness" value={status} />
-                    <Fact label="Requirements" value={`${grouped.CONFIRMED.length} confirmed / ${requirements.length} total`} />
+                    <Fact
+                      label="Requirements"
+                      value={`${grouped.CONFIRMED.length} confirmed / ${requirements.length} total`}
+                    />
+                    {recordedFacts.budget ? <Fact label="Recorded Budget" value={recordedFacts.budget} /> : null}
+                    {recordedFacts.timeline ? <Fact label="Recorded Timeline" value={recordedFacts.timeline} /> : null}
+                    {recordedFacts.branches ? <Fact label="Recorded Branches" value={recordedFacts.branches} /> : null}
+                    {recordedFacts.users ? <Fact label="Expected Users" value={recordedFacts.users} /> : null}
                   </div>
                 </BriefSection>
-                <BriefSection title="Risks & Open Questions">
-                  <ItemList
-                    items={[
-                      ...clarifications.filter((c) => c.status === "OPEN").map((item) => item.question),
-                      ...conflicts.filter((item) => item.status === "OPEN").map((item) => item.description),
-                      ...(readiness?.recommendedActions ?? []),
-                    ]}
-                    empty="No unresolved questions are recorded."
-                  />
+                <BriefSection title="Actionable Readiness Summary">
+                  <div className="space-y-2.5">
+                    {riskGroups.map((group) => {
+                      const isExpanded = expandedRiskGroup === group.id;
+                      return (
+                        <div key={group.id} className="rounded-xl border border-white/90 bg-white/70 p-3">
+                          <div className="flex items-center justify-between gap-2">
+                            <div>
+                              <p className="text-[13px] font-bold text-[#0F172A]">{group.title}</p>
+                              <p className="text-[11.5px] text-[#64748B]">{group.summary}</p>
+                            </div>
+                            <span
+                              className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                                group.count > 0 ? "bg-amber-50 text-amber-800" : "bg-emerald-50 text-emerald-700"
+                              }`}
+                            >
+                              {group.count}
+                            </span>
+                          </div>
+                          {group.count > 0 ? (
+                            <div className="mt-2 flex items-center gap-3 text-[11.5px] font-semibold">
+                              <button
+                                type="button"
+                                onClick={() => setExpandedRiskGroup(isExpanded ? null : group.id)}
+                                className="cursor-pointer text-[#4F46E5] hover:underline"
+                              >
+                                {isExpanded ? "Hide Details" : `View Details (${group.count})`}
+                              </button>
+                              <Link href={group.href} className="text-[#2563EB] hover:underline">
+                                Open Workspace →
+                              </Link>
+                            </div>
+                          ) : null}
+                          {isExpanded && group.items.length > 0 ? (
+                            <ul className="mt-2 max-h-40 space-y-1 overflow-y-auto border-t border-slate-100 pt-2 text-[12px] text-[#334155]">
+                              {group.items.map((item, idx) => (
+                                <li key={`${group.id}-${idx}`} className="flex gap-2">
+                                  <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#4F46E5]" />
+                                  <span>{item}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          ) : null}
+                        </div>
+                      );
+                    })}
+                  </div>
                 </BriefSection>
               </div>
             ) : null}

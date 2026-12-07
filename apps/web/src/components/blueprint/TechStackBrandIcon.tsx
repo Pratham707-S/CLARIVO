@@ -52,6 +52,17 @@ export function TechStackBrandIcon({ name, layer = "frontend", className = "h-5 
     );
   }
 
+  if (normalized.includes("tailwind")) {
+    return (
+      <svg viewBox="0 0 24 24" className={className} aria-hidden="true" fill="none">
+        <path
+          d="M12 6c-2.67 0-4.33 1.33-5 4 1-1.33 2.17-1.83 3.5-1.5.76.19 1.31.74 1.91 1.35C13.4 10.85 14.53 12 17 12c2.67 0 4.33-1.33 5-4-1 1.33-2.17 1.83-3.5 1.5-.76-.19-1.31-.74-1.91-1.35C15.6 7.15 14.47 6 12 6ZM7 12c-2.67 0-4.33 1.33-5 4 1-1.33 2.17-1.83 3.5-1.5.76.19 1.31.74 1.91 1.35C8.4 16.85 9.53 18 12 18c2.67 0 4.33-1.33 5-4-1 1.33-2.17 1.83-3.5 1.5-.76-.19-1.31-.74-1.91-1.35C10.6 13.15 9.47 12 7 12Z"
+          fill="#0EA5E9"
+        />
+      </svg>
+    );
+  }
+
   if (normalized.includes("vite")) {
     return (
       <svg viewBox="0 0 24 24" className={className} aria-hidden="true" fill="none">

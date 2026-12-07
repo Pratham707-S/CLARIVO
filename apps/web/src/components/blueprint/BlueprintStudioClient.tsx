@@ -17,14 +17,13 @@ import {
   Lock,
   LogIn,
   Network,
-  PanelRightClose,
-  PanelRightOpen,
   RefreshCw,
   Sparkles,
   X,
 } from "lucide-react";
 import {
   Background,
+  BackgroundVariant,
   Controls,
   Handle,
   MiniMap,
@@ -33,6 +32,7 @@ import {
   type Edge,
   type Node,
   type NodeProps,
+  type ReactFlowInstance,
 } from "@xyflow/react";
 import { DEMO_SESSION_STORAGE_KEY } from "@/components/onboarding/DemoAccess";
 import { DashboardBackground } from "@/components/dashboard/DashboardBackground";
@@ -56,6 +56,7 @@ import {
   setStoredDeveloperProjectId,
 } from "@/lib/developer/selected-project";
 import { TechStackBrandIcon } from "./TechStackBrandIcon";
+import { SystemDesignDiagram } from "./SystemDesignDiagram";
 
 type BlueprintTab = "blueprint" | "decisions" | "dependencies" | "tech-stack" | "system-design";
 type ModuleStatus = "CONFIRMED" | "NEEDS_DECISION" | "SUGGESTED";
@@ -65,12 +66,14 @@ interface ModuleData {
   category: string;
   requirements: ProjectRequirementItem[];
   status: ModuleStatus;
+  kindLabel?: string;
 }
 
 interface ModuleNodeData extends ModuleData {
   [key: string]: unknown;
   root?: boolean;
   projectName?: string;
+  proposedModule?: boolean;
 }
 
 function prettyLabel(value: string): string {
@@ -95,73 +98,67 @@ function moduleStatus(requirements: ProjectRequirementItem[]): ModuleStatus {
 
 function ModuleNode({ data }: NodeProps<Node<ModuleNodeData>>) {
   const isRoot = Boolean(data.root);
+  const isProposed = Boolean(data.proposedModule);
   const statusStyles = {
     CONFIRMED: {
-      label: "CONFIRMED",
+      label: "Confirmed",
       badge: "bg-emerald-100 text-emerald-700",
-      icon: <CheckCircle2 className="h-4 w-4" />,
+      icon: <CheckCircle2 className="h-3.5 w-3.5" />,
     },
     NEEDS_DECISION: {
-      label: "NEEDS_DECISION",
+      label: "Needs Decision",
       badge: "bg-amber-100 text-amber-800",
-      icon: <CircleHelp className="h-4 w-4" />,
+      icon: <CircleHelp className="h-3.5 w-3.5" />,
     },
-    SUGGESTED: { label: "SUGGESTED", badge: "bg-violet-100 text-violet-700", icon: <Sparkles className="h-4 w-4" /> },
+    SUGGESTED: {
+      label: "Proposed",
+      badge: "bg-violet-100 text-violet-700",
+      icon: <Sparkles className="h-3.5 w-3.5" />,
+    },
   } as const;
   const status = statusStyles[data.status];
 
   return (
     <div
-      className={`min-w-[220px] rounded-[18px] border p-4 shadow-[0_12px_28px_-16px_rgba(37,99,235,0.45)] ${
+      className={`w-[252px] rounded-2xl border p-3.5 shadow-sm ${
         isRoot
           ? "border-transparent bg-[linear-gradient(135deg,#2563EB_0%,#7047EB_100%)] text-white"
-          : "border-white/90 bg-white/90 text-[#10152E] backdrop-blur-xl"
+          : isProposed
+            ? "border-violet-200 bg-violet-50/95 text-[#0F172A]"
+            : "border-slate-200/90 bg-white text-[#0F172A]"
       }`}
     >
       {!isRoot ? (
-        <Handle type="target" position={Position.Top} className="!border-2 !border-[#7047EB] !bg-white" />
+        <Handle type="target" position={Position.Top} className="!border-2 !border-[#4F46E5] !bg-white" />
       ) : null}
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex items-center gap-2.5">
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2.5">
           <span
-            className={`flex h-9 w-9 items-center justify-center rounded-full ${isRoot ? "bg-white/20" : "bg-indigo-50 text-[#7047EB]"}`}
+            className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${
+              isRoot ? "bg-white/20" : isProposed ? "bg-violet-100 text-[#7C3AED]" : "bg-indigo-50 text-[#4F46E5]"
+            }`}
           >
-            {isRoot ? <Layers3 className="h-5 w-5" /> : <FolderKanban className="h-4 w-4" />}
+            {isRoot ? <Layers3 className="h-4 w-4" /> : <FolderKanban className="h-4 w-4" />}
           </span>
-          <div>
-            <p className={`text-[14px] font-bold ${isRoot ? "text-white" : "text-[#10152E]"}`}>{data.label}</p>
-            <p className={`text-[10.5px] ${isRoot ? "text-blue-100" : "text-[#526080]"}`}>
+          <div className="min-w-0">
+            <p className={`truncate text-[13px] font-bold ${isRoot ? "text-white" : "text-[#0F172A]"}`}>{data.label}</p>
+            <p className={`truncate text-[10.5px] ${isRoot ? "text-blue-100" : "text-[#64748B]"}`}>
               {isRoot
-                ? "System Blueprint"
-                : `${data.requirements.length} requirement${data.requirements.length === 1 ? "" : "s"}`}
+                ? "Project Scope Root"
+                : isProposed
+                  ? "Proposed Architecture Module"
+                  : `${data.kindLabel ?? "Requirement Category"} · ${data.requirements.length}`}
             </p>
           </div>
         </div>
         {!isRoot ? (
-          <span className={`flex items-center gap-1 rounded-full px-2 py-1 text-[10px] font-bold ${status.badge}`}>
+          <span className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${status.badge}`}>
             {status.icon}
-            {status.label === "NEEDS_DECISION"
-              ? "Needs Decision"
-              : status.label === "SUGGESTED"
-                ? "AI Suggested"
-                : "Confirmed"}
+            {status.label}
           </span>
         ) : null}
       </div>
-      {!isRoot ? (
-        <ul className="mt-3 space-y-1.5">
-          {data.requirements.slice(0, 3).map((requirement) => (
-            <li key={requirement.id} className="flex items-start gap-1.5 text-[11px] leading-snug text-[#34405f]">
-              <span className="mt-0.5 text-emerald-600">✓</span>
-              <span className="line-clamp-2">{requirement.description}</span>
-            </li>
-          ))}
-          {data.requirements.length > 3 ? (
-            <li className="text-[10.5px] font-semibold text-[#7047EB]">+ {data.requirements.length - 3} more</li>
-          ) : null}
-        </ul>
-      ) : null}
-      <Handle type="source" position={Position.Bottom} className="!border-2 !border-[#7047EB] !bg-white" />
+      <Handle type="source" position={Position.Bottom} className="!border-2 !border-[#4F46E5] !bg-white" />
     </div>
   );
 }
@@ -187,11 +184,12 @@ function buildGraph(
   projectName: string,
   requirements: ProjectRequirementItem[],
   dependencies: ProjectDependencyItem[],
+  technicalPlan: TechnicalPlanView | null,
 ) {
   const modules = getModules(requirements);
   const requirementModule = new Map(requirements.map((item) => [item.id, item.category]));
   const columns = Math.min(3, Math.max(1, modules.length));
-  const totalWidth = (columns - 1) * 320;
+  const totalWidth = (columns - 1) * 300;
   const nodes: Node<ModuleNodeData>[] = [
     {
       id: "project-root",
@@ -207,18 +205,49 @@ function buildGraph(
     nodes.push({
       id,
       type: "module",
-      position: { x: (index % 3) * 320, y: 210 + Math.floor(index / 3) * 290 },
-      data: { ...module },
+      position: { x: (index % 3) * 300, y: 170 + Math.floor(index / 3) * 145 },
+      data: { ...module, kindLabel: "Requirement Category" },
     });
   });
-  const edges: Edge[] = modules.map((module) => ({
-    id: `root-${module.category}`,
-    source: "project-root",
-    target: moduleIds.get(module.category)!,
-    type: "smoothstep",
-    animated: false,
-    style: { stroke: "#7047EB", strokeWidth: 2 },
-  }));
+
+  const proposedModules = technicalPlan?.recommendations.modules.slice(0, 6) ?? [];
+  const proposedBaseY = 170 + Math.max(1, Math.ceil(modules.length / 3)) * 145 + 30;
+  const proposedIds: string[] = [];
+  proposedModules.forEach((mod, index) => {
+    const id = `proposed-${index}`;
+    proposedIds.push(id);
+    nodes.push({
+      id,
+      type: "module",
+      position: { x: (index % 3) * 300, y: proposedBaseY + Math.floor(index / 3) * 135 },
+      data: {
+        label: mod.name,
+        category: `PROPOSED_${index}`,
+        requirements: [],
+        status: "SUGGESTED",
+        proposedModule: true,
+      },
+    });
+  });
+
+  const edges: Edge[] = [
+    ...modules.map((module) => ({
+      id: `root-${module.category}`,
+      source: "project-root",
+      target: moduleIds.get(module.category)!,
+      type: "smoothstep",
+      animated: false,
+      style: { stroke: "#4F46E5", strokeWidth: 1.8 },
+    })),
+    ...proposedIds.map((pid) => ({
+      id: `root-${pid}`,
+      source: modules[0] ? moduleIds.get(modules[0].category)! : "project-root",
+      target: pid,
+      type: "smoothstep",
+      animated: false,
+      style: { stroke: "#7C3AED", strokeDasharray: "5 4", strokeWidth: 1.6 },
+    })),
+  ];
   const seenDependencies = new Set<string>();
   for (const dependency of dependencies) {
     if (!dependency.toRequirementId) continue;
@@ -275,7 +304,10 @@ export function BlueprintStudioClient() {
   const [blueprintViewMode, setBlueprintViewMode] = useState<"canvas" | "list">("canvas");
   const [reviewingDepId, setReviewingDepId] = useState<string | null>(null);
   const [isCanvasExpanded, setIsCanvasExpanded] = useState(false);
-  const [inspectorCollapsed, setInspectorCollapsed] = useState(false);
+  const [showResolvedDecisions, setShowResolvedDecisions] = useState(false);
+  const [showDismissedDecisions, setShowDismissedDecisions] = useState(false);
+  const [selectedDecisionId, setSelectedDecisionId] = useState<string | null>(null);
+  const [rfInstance, setRfInstance] = useState<ReactFlowInstance<Node<ModuleNodeData>, Edge> | null>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -309,9 +341,7 @@ export function BlueprintStudioClient() {
       setDependencies(dependencyResult.dependencies);
       setReadiness(readinessResult.readiness);
       setTechnicalPlan(planResult.plan);
-      setSelectedModuleCategory(
-        (current) => current ?? getModules(requirementResult.requirements)[0]?.category ?? null,
-      );
+      // Keep inspector closed by default until user clicks a node
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") return;
       setError(
@@ -418,9 +448,17 @@ export function BlueprintStudioClient() {
   }, [loadProject, selectedProjectId, user]);
 
   const graph = useMemo(
-    () => buildGraph(selectedProject?.name ?? "Project Blueprint", requirements, dependencies),
-    [dependencies, requirements, selectedProject?.name],
+    () => buildGraph(selectedProject?.name ?? "Project Blueprint", requirements, dependencies, technicalPlan),
+    [dependencies, requirements, selectedProject?.name, technicalPlan],
   );
+
+  useEffect(() => {
+    if (!rfInstance) return;
+    const id = window.setTimeout(() => {
+      void rfInstance.fitView({ padding: 0.22 });
+    }, 80);
+    return () => window.clearTimeout(id);
+  }, [graph.nodes, rfInstance]);
   const selectedModule = selectedModuleCategory
     ? (graph.modules.find((module) => module.category === selectedModuleCategory) ?? null)
     : null;
@@ -604,48 +642,35 @@ export function BlueprintStudioClient() {
         {activeTab === "blueprint" ? (
           <div
             className={`grid grid-cols-1 gap-4 ${
-              inspectorCollapsed ? "" : "xl:grid-cols-[minmax(0,1.65fr)_minmax(330px,0.75fr)]"
+              selectedModule ? "xl:grid-cols-[minmax(0,1.65fr)_minmax(330px,0.75fr)]" : ""
             }`}
           >
             <div
               ref={canvasRef}
               className={
                 isCanvasExpanded
-                  ? "fixed inset-4 z-50 rounded-2xl bg-[#F8FAFC] shadow-2xl [&:fullscreen]:inset-0 [&:fullscreen]:h-screen [&:fullscreen]:w-screen"
-                  : "h-[620px] rounded-2xl bg-[#F8FAFC]/80 [&:fullscreen]:h-screen [&:fullscreen]:w-screen [&:fullscreen]:bg-[#F8FAFC]"
+                  ? "fixed inset-4 z-50 rounded-2xl bg-[#F4F8FF] shadow-2xl [&:fullscreen]:inset-0 [&:fullscreen]:h-screen [&:fullscreen]:w-screen"
+                  : "h-[600px] rounded-2xl bg-[#F4F8FF] [&:fullscreen]:h-screen [&:fullscreen]:w-screen [&:fullscreen]:bg-[#F4F8FF]"
               }
             >
-              <GlassCard className="relative h-full overflow-hidden bg-[linear-gradient(145deg,#F8FAFC_0%,#EFF6FF_100%)] p-3">
-                <div className="absolute left-5 top-5 z-10 flex items-center gap-1 rounded-xl border border-white bg-white/90 p-1 shadow-sm">
+              <GlassCard className="relative h-full overflow-hidden bg-[#F4F8FF] p-3">
+                <div className="absolute left-5 top-5 z-10 flex items-center gap-1 rounded-xl border border-slate-200/80 bg-white/95 p-1 shadow-sm">
                   <button
                     type="button"
                     onClick={() => setBlueprintViewMode("canvas")}
-                    className={`cursor-pointer rounded-lg px-3 py-2 text-[12px] font-semibold transition-colors ${blueprintViewMode === "canvas" ? "bg-[linear-gradient(135deg,#2563EB_0%,#7047EB_100%)] text-white" : "text-[#0F172A] hover:bg-white"}`}
+                    className={`cursor-pointer rounded-lg px-3 py-1.5 text-[12px] font-semibold transition-colors ${blueprintViewMode === "canvas" ? "bg-[linear-gradient(135deg,#2563EB_0%,#7047EB_100%)] text-white" : "text-[#0F172A] hover:bg-slate-50"}`}
                   >
                     Visual Canvas
                   </button>
                   <button
                     type="button"
                     onClick={() => setBlueprintViewMode("list")}
-                    className={`cursor-pointer rounded-lg px-3 py-2 text-[12px] font-semibold transition-colors ${blueprintViewMode === "list" ? "bg-[linear-gradient(135deg,#2563EB_0%,#7047EB_100%)] text-white" : "text-[#0F172A] hover:bg-white"}`}
+                    className={`cursor-pointer rounded-lg px-3 py-1.5 text-[12px] font-semibold transition-colors ${blueprintViewMode === "list" ? "bg-[linear-gradient(135deg,#2563EB_0%,#7047EB_100%)] text-white" : "text-[#0F172A] hover:bg-slate-50"}`}
                   >
                     List View
                   </button>
                 </div>
                 <div className="absolute right-5 top-5 z-10 flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setInspectorCollapsed((prev) => !prev)}
-                    aria-label={inspectorCollapsed ? "Show blueprint inspector" : "Hide blueprint inspector"}
-                    title={inspectorCollapsed ? "Show inspector" : "Collapse inspector"}
-                    className="hidden rounded-xl border border-white bg-white/90 p-2.5 text-[#0F172A] shadow-sm hover:text-[#2563EB] xl:inline-flex"
-                  >
-                    {inspectorCollapsed ? (
-                      <PanelRightOpen className="h-4 w-4" />
-                    ) : (
-                      <PanelRightClose className="h-4 w-4" />
-                    )}
-                  </button>
                   <button
                     type="button"
                     onClick={() => {
@@ -659,7 +684,7 @@ export function BlueprintStudioClient() {
                     }}
                     aria-label="Fullscreen canvas"
                     aria-pressed={isCanvasExpanded}
-                    className={`rounded-xl border border-white p-2.5 shadow-sm hover:text-[#2563EB] ${isCanvasExpanded ? "bg-[#2563EB] text-white hover:text-white" : "bg-white/90 text-[#0F172A]"}`}
+                    className={`rounded-xl border border-slate-200/80 p-2 shadow-sm hover:text-[#2563EB] ${isCanvasExpanded ? "bg-[#2563EB] text-white hover:text-white" : "bg-white/95 text-[#0F172A]"}`}
                   >
                     <Fullscreen className="h-4 w-4" />
                   </button>
@@ -667,7 +692,7 @@ export function BlueprintStudioClient() {
                     type="button"
                     onClick={() => selectedProjectId && void loadProject(selectedProjectId)}
                     aria-label="Refresh blueprint"
-                    className="rounded-xl border border-white bg-white/90 p-2.5 text-[#0F172A] shadow-sm hover:text-[#2563EB]"
+                    className="rounded-xl border border-slate-200/80 bg-white/95 p-2 text-[#0F172A] shadow-sm hover:text-[#2563EB]"
                   >
                     <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
                   </button>
@@ -726,18 +751,23 @@ export function BlueprintStudioClient() {
                     nodes={graph.nodes}
                     edges={graph.edges}
                     nodeTypes={nodeTypes}
-                    fitView
-                    fitViewOptions={{ padding: 0.2 }}
+                    onInit={(instance) => {
+                      setRfInstance(instance);
+                      void instance.fitView({ padding: 0.22 });
+                    }}
                     onNodeClick={(_, node) => {
                       if (node.id !== "project-root") setSelectedModuleCategory((node.data as ModuleNodeData).category);
                     }}
                     minZoom={0.35}
                     maxZoom={1.5}
                     proOptions={{ hideAttribution: true }}
+                    style={{ backgroundColor: "#F4F8FF" }}
                   >
-                    <Background color="#93C5FD" gap={20} size={1.4} />
+                    <Background variant={BackgroundVariant.Dots} color="#93C5FD" bgColor="#F4F8FF" gap={20} size={1.5} />
                     <Controls position="bottom-left" />
                     <MiniMap
+                      bgColor="#FFFFFF"
+                      maskColor="rgba(219, 234, 254, 0.55)"
                       nodeColor={(node) => (node.id === "project-root" ? "#4F46E5" : "#2563EB")}
                       position="bottom-right"
                     />
@@ -745,8 +775,8 @@ export function BlueprintStudioClient() {
                 )}
               </GlassCard>
             </div>
-            {!inspectorCollapsed ? (
-              <GlassCard className="flex h-[620px] flex-col overflow-hidden p-0">
+            {selectedModule ? (
+              <GlassCard className="flex h-[600px] flex-col overflow-hidden p-0">
               <div className="flex items-center justify-between border-b border-white/80 px-5 py-4">
                 <div className="flex items-center gap-2.5">
                   <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-violet-50 text-[#7047EB]">
@@ -812,79 +842,136 @@ export function BlueprintStudioClient() {
           <GlassCard className="p-5">
             {activeTab === "decisions" ? (
               <div className="space-y-5">
-                <div>
-                  <h2 className="text-lg font-bold text-[#10152E]">Decisions to resolve</h2>
-                  <p className="mt-1 text-[13px] text-[#526080]">
-                    Open clarifications and contradictions waiting for input.
-                  </p>
-                  <div className="mt-3 space-y-2">
-                    {[
-                      ...clarifications
-                        .filter((item) => item.status === "OPEN")
-                        .map((item) => ({
-                          id: item.id,
-                          title: item.question,
-                          detail: `${item.priority} priority · OPEN`,
-                        })),
-                      ...conflicts
-                        .filter((item) => item.status === "OPEN")
-                        .map((item) => ({
-                          id: item.id,
-                          title: item.description,
-                          detail: `Conflict · ${item.status}`,
-                        })),
-                    ].map((item) => (
-                      <div key={item.id} className="rounded-xl border border-amber-200/80 bg-amber-50/50 p-3">
-                        <div className="flex items-center gap-2">
-                          <CircleHelp className="h-4 w-4 text-amber-600" />
-                          <p className="text-[13px] font-semibold text-[#10152E]">{item.title}</p>
-                        </div>
-                        <p className="mt-1 text-[11.5px] text-[#526080]">{item.detail}</p>
-                      </div>
-                    ))}
-                    {clarifications.filter((c) => c.status === "OPEN").length === 0 &&
-                    conflicts.filter((c) => c.status === "OPEN").length === 0 ? (
-                      <p className="text-[13px] text-[#526080]">No open decisions or contradictions remain.</p>
-                    ) : null}
+                <div className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-indigo-100 bg-indigo-50/50 p-3.5 text-[12.5px] text-[#475569]">
+                  <div>
+                    <h2 className="text-[16px] font-bold text-[#0F172A]">Decisions &amp; Open Clarifications</h2>
+                    <p className="mt-0.5">
+                      Project clarifications ({clarifications.filter((c) => c.status === "OPEN").length} open) track
+                      individual client questions. Module &ldquo;Needs Decision&rdquo; ({stats.decisions}) counts
+                      categories containing unclear or missing requirements.
+                    </p>
                   </div>
                 </div>
 
-                {clarifications.some((c) => c.status === "RESOLVED") ? (
-                  <div>
-                    <h3 className="text-[15px] font-bold text-[#10152E]">
-                      Resolved decisions ({clarifications.filter((c) => c.status === "RESOLVED").length})
-                    </h3>
-                    <div className="mt-2 space-y-2">
-                      {clarifications
-                        .filter((item) => item.status === "RESOLVED")
-                        .map((item) => (
-                          <div key={item.id} className="rounded-xl border border-emerald-200/80 bg-emerald-50/50 p-3">
-                            <div className="flex items-center gap-2">
-                              <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                              <p className="text-[13px] font-semibold text-[#10152E]">{item.question}</p>
+                <div className="space-y-2.5">
+                  {[
+                    ...clarifications
+                      .filter((item) => item.status === "OPEN")
+                      .map((item) => ({
+                        id: item.id,
+                        title: item.question,
+                        detail: `${item.priority} priority · OPEN`,
+                        linkedReq: item.requirementId
+                          ? requirements.find((r) => r.id === item.requirementId) ?? null
+                          : null,
+                      })),
+                    ...conflicts
+                      .filter((item) => item.status === "OPEN")
+                      .map((item) => ({
+                        id: item.id,
+                        title: item.description,
+                        detail: `Conflict · ${item.status}`,
+                        linkedReq: null,
+                      })),
+                  ].map((item) => {
+                    const isOpen = selectedDecisionId === item.id;
+                    return (
+                      <div key={item.id} className="rounded-xl border border-amber-200/80 bg-amber-50/50 p-3.5">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedDecisionId((prev) => (prev === item.id ? null : item.id))}
+                          className="flex w-full cursor-pointer items-start justify-between gap-3 text-left"
+                        >
+                          <div className="flex items-start gap-2.5">
+                            <CircleHelp className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                            <div>
+                              <p className="text-[13px] font-semibold text-[#0F172A]">{item.title}</p>
+                              <p className="mt-0.5 text-[11.5px] text-[#64748B]">{item.detail}</p>
                             </div>
-                            <p className="mt-1 text-[11.5px] text-emerald-800">{item.priority} priority · RESOLVED</p>
                           </div>
-                        ))}
-                    </div>
+                          <span className="shrink-0 text-[11px] font-semibold text-[#4F46E5]">
+                            {isOpen ? "Hide details" : "Inspect"}
+                          </span>
+                        </button>
+                        {isOpen ? (
+                          <div className="mt-2.5 border-t border-amber-200/60 pt-2.5 text-[12px] text-[#334155]">
+                            {item.linkedReq ? (
+                              <>
+                                <p className="font-semibold text-[#0F172A]">
+                                  Linked requirement: {item.linkedReq.description}
+                                </p>
+                                {item.linkedReq.evidence[0]?.quotedText ? (
+                                  <p className="mt-1 italic text-[#64748B]">
+                                    &ldquo;{item.linkedReq.evidence[0].quotedText}&rdquo;
+                                  </p>
+                                ) : null}
+                              </>
+                            ) : (
+                              <p className="text-[#64748B]">
+                                Project-level decision. Resolve via Client Interviews or Discovery Studio.
+                              </p>
+                            )}
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                  {clarifications.filter((c) => c.status === "OPEN").length === 0 &&
+                  conflicts.filter((c) => c.status === "OPEN").length === 0 ? (
+                    <p className="text-[13px] text-[#64748B]">No open decisions or contradictions remain.</p>
+                  ) : null}
+                </div>
+
+                {clarifications.some((c) => c.status === "RESOLVED") ? (
+                  <div className="border-t border-slate-200/70 pt-3">
+                    <button
+                      type="button"
+                      onClick={() => setShowResolvedDecisions((prev) => !prev)}
+                      className="cursor-pointer text-[13px] font-bold text-[#0F172A] hover:text-[#4F46E5]"
+                    >
+                      {showResolvedDecisions ? "Hide" : "Show"} Resolved Decisions (
+                      {clarifications.filter((c) => c.status === "RESOLVED").length})
+                    </button>
+                    {showResolvedDecisions ? (
+                      <div className="mt-2.5 space-y-2">
+                        {clarifications
+                          .filter((item) => item.status === "RESOLVED")
+                          .map((item) => (
+                            <div key={item.id} className="rounded-xl border border-emerald-200/80 bg-emerald-50/50 p-3">
+                              <div className="flex items-center gap-2">
+                                <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                                <p className="text-[13px] font-semibold text-[#0F172A]">{item.question}</p>
+                              </div>
+                              <p className="mt-1 text-[11.5px] text-emerald-800">{item.priority} priority · RESOLVED</p>
+                            </div>
+                          ))}
+                      </div>
+                    ) : null}
                   </div>
                 ) : null}
 
                 {clarifications.some((c) => c.status === "DISMISSED") ? (
-                  <div>
-                    <h3 className="text-[14px] font-bold text-[#526080]">
-                      Dismissed / Deduplicated ({clarifications.filter((c) => c.status === "DISMISSED").length})
-                    </h3>
-                    <div className="mt-2 space-y-2">
-                      {clarifications
-                        .filter((item) => item.status === "DISMISSED")
-                        .map((item) => (
-                          <div key={item.id} className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
-                            <p className="text-[12.5px] font-medium text-[#526080]">{item.question}</p>
-                            <p className="mt-1 text-[11px] text-slate-500">{item.priority} priority · DISMISSED</p>
-                          </div>
-                        ))}
-                    </div>
+                  <div className="border-t border-slate-200/70 pt-3">
+                    <button
+                      type="button"
+                      onClick={() => setShowDismissedDecisions((prev) => !prev)}
+                      className="cursor-pointer text-[13px] font-bold text-[#64748B] hover:text-[#0F172A]"
+                    >
+                      {showDismissedDecisions ? "Hide" : "Show"} Dismissed / Deduplicated (
+                      {clarifications.filter((c) => c.status === "DISMISSED").length})
+                    </button>
+                    {showDismissedDecisions ? (
+                      <div className="mt-2.5 space-y-2">
+                        {clarifications
+                          .filter((item) => item.status === "DISMISSED")
+                          .map((item) => (
+                            <div key={item.id} className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+                              <p className="text-[12.5px] font-medium text-[#64748B]">{item.question}</p>
+                              <p className="mt-1 text-[11px] text-slate-500">{item.priority} priority · DISMISSED</p>
+                            </div>
+                          ))}
+                      </div>
+                    ) : null}
                   </div>
                 ) : null}
               </div>
@@ -972,9 +1059,28 @@ export function BlueprintStudioClient() {
                     );
                   })}
                   {dependencies.length === 0 ? (
-                    <p className="text-[13px] text-[#64748B]">
-                      No persisted dependency edges are recorded for this project.
-                    </p>
+                    <div className="rounded-2xl border border-dashed border-indigo-200 bg-indigo-50/40 p-5">
+                      <p className="text-[14px] font-bold text-[#0F172A]">No dependency relationships recorded yet</p>
+                      <p className="mt-1 text-[12.5px] leading-relaxed text-[#64748B]">
+                        Requirement dependencies capture prerequisite or blocking order between features (for example,
+                        authentication before member billing). None have been persisted for this project yet.
+                      </p>
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        <Link
+                          href={`/dashboard/requirements?projectId=${encodeURIComponent(selectedProject?.id ?? "")}`}
+                          className="inline-flex items-center gap-1 rounded-xl bg-white px-3 py-1.5 text-[12px] font-semibold text-[#4F46E5] shadow-2xs hover:bg-indigo-50"
+                        >
+                          Review Requirements <ArrowRight className="h-3.5 w-3.5" />
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab("system-design")}
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-xl bg-white px-3 py-1.5 text-[12px] font-semibold text-[#0F172A] shadow-2xs hover:bg-slate-50"
+                        >
+                          Open System Design <ArrowRight className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
                   ) : null}
                 </div>
               </div>
@@ -1090,7 +1196,7 @@ export function BlueprintStudioClient() {
               <div>
                 <h2 className="text-lg font-bold text-[#0F172A]">System Design</h2>
                 <p className="mt-1 text-[13px] leading-relaxed text-[#64748B]">
-                  Technical architecture remains a recommendation until a developer approves it.
+                  Interactive architecture visualization based on the generated technical plan.
                 </p>
                 {!technicalPlan ? (
                   <button
@@ -1103,84 +1209,10 @@ export function BlueprintStudioClient() {
                     Generate technical plan
                   </button>
                 ) : (
-                  <div className="mt-4 space-y-4">
-                    {/* Light System Architecture Flow Diagram */}
-                    <div className="rounded-2xl border border-indigo-100 bg-[linear-gradient(145deg,#F8FAFC_0%,#EFF6FF_100%)] p-4">
-                      <p className="text-[11px] font-bold tracking-wider text-[#4F46E5] uppercase">
-                        Architecture Flow
-                      </p>
-                      <div className="mt-3 grid gap-3 md:grid-cols-4">
-                        {[
-                          {
-                            tier: "Client App",
-                            value: technicalPlan.recommendations.frontend.recommendation,
-                            tone: "border-blue-200 bg-white",
-                          },
-                          {
-                            tier: "API & Services",
-                            value: technicalPlan.recommendations.backend.recommendation,
-                            tone: "border-indigo-200 bg-white",
-                          },
-                          {
-                            tier: "Data Layer",
-                            value: technicalPlan.recommendations.database.recommendation,
-                            tone: "border-violet-200 bg-white",
-                          },
-                          {
-                            tier: "Integrations",
-                            value:
-                              technicalPlan.recommendations.integrations.length > 0
-                                ? technicalPlan.recommendations.integrations.map((i) => i.name).join(", ")
-                                : "Standard REST / Webhooks",
-                            tone: "border-emerald-200 bg-white",
-                          },
-                        ].map((node) => (
-                          <div key={node.tier} className={`rounded-xl border p-3 shadow-2xs ${node.tone}`}>
-                            <p className="text-[10.5px] font-bold tracking-wider text-[#64748B] uppercase">
-                              {node.tier}
-                            </p>
-                            <p className="mt-1 text-[12.5px] font-bold text-[#0F172A]">{node.value}</p>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="rounded-xl border border-white bg-white/85 p-4">
-                      <p className="text-[11px] font-bold uppercase tracking-wide text-[#64748B]">Architecture</p>
-                      <p className="mt-1 text-[15px] font-bold text-[#0F172A]">
-                        {technicalPlan.recommendations.architecture.recommendation}
-                      </p>
-                      <p className="mt-1 text-[12px] leading-relaxed text-[#64748B]">
-                        {technicalPlan.recommendations.architecture.reasoning}
-                      </p>
-                    </div>
-                    <div className="grid gap-3 md:grid-cols-2">
-                      {technicalPlan.recommendations.modules.map((module) => (
-                        <div key={module.name} className="rounded-xl border border-white bg-white/85 p-4">
-                          <p className="text-[13px] font-bold text-[#0F172A]">{module.name}</p>
-                          <p className="mt-1 text-[12px] text-[#64748B]">{module.description}</p>
-                          <p className="mt-1.5 text-[12px] font-semibold text-[#4F46E5]">{module.recommendation}</p>
-                        </div>
-                      ))}
-                    </div>
-                    {technicalPlan.recommendations.unresolvedTechnicalDecisions.length ? (
-                      <div className="rounded-xl border border-amber-200 bg-amber-50 p-4">
-                        <p className="text-[12px] font-bold text-amber-800">Unresolved technical decisions</p>
-                        <ul className="mt-1 list-disc pl-4 text-[12px] text-amber-900">
-                          {technicalPlan.recommendations.unresolvedTechnicalDecisions.map((item) => (
-                            <li key={item}>{item}</li>
-                          ))}
-                        </ul>
-                      </div>
-                    ) : null}
+                  <div className="mt-4">
+                    <SystemDesignDiagram technicalPlan={technicalPlan} readiness={readiness} />
                   </div>
                 )}
-                {readiness ? (
-                  <p className="mt-3 rounded-xl bg-indigo-50 p-3 text-[12px] text-[#34405f]">
-                    Current backend readiness: <strong>{readiness.status}</strong>. This is a server-owned state, not a
-                    generated percentage.
-                  </p>
-                ) : null}
               </div>
             )}
           </GlassCard>

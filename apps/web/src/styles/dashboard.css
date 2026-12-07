@@ -13,3 +13,9 @@
   --dash-border: #e2e8f0;
   --dash-glass-border: rgba(255, 255, 255, 0.85);
 }
+
+.clarivo-dashboard-scope .react-flow {
+  background-color: #f4f8ff !important;
+  --xy-background-color: #f4f8ff;
+  --xy-node-background-color: transparent;
+}

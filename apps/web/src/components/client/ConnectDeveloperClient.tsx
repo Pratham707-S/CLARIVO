@@ -64,7 +64,7 @@ export function ConnectDeveloperClient() {
           : `Connected to ${result.developer.email}. Opening your workspace…`,
       );
       router.replace(
-        projects[0] ? `/client/dashboard?projectId=${encodeURIComponent(projects[0].id)}` : "/client/dashboard",
+        projects[0] ? `/client/entry?projectId=${encodeURIComponent(projects[0].id)}` : "/client/entry",
       );
     } catch (cause) {
       setError(cause instanceof ClarivoApiError ? cause.message : "The developer connection could not be completed.");

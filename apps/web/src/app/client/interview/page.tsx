@@ -158,7 +158,7 @@ export default function ClientInterviewPage() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   async function handleContinueOnTelegram() {
-    const projectId = session?.projectId ?? stored?.projectId;
+    const projectId = authenticatedProject?.id ?? session?.projectId ?? stored?.projectId;
     if (!projectId) return;
     setTelegramOpening(true);
     setError(null);
@@ -211,15 +211,76 @@ export default function ClientInterviewPage() {
     setInitializing(true);
     setError(null);
 
+    let authed = false;
     try {
       await clarivoApi.auth.me();
+      authed = true;
       setIsAuthenticated(true);
     } catch {
       setIsAuthenticated(false);
     }
 
+    const requestedProjectId =
+      typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("projectId") : null;
+
+    if (authed) {
+      try {
+        const projectsRes = await clarivoApi.projects.list(undefined, "client");
+        const clientProject = selectClientProject(projectsRes.projects, requestedProjectId);
+        if (clientProject) {
+          setAuthenticatedProject(clientProject);
+          const activeRes = await clientAuthenticatedApi.activeInterview(clientProject.id);
+          if (!activeRes.session) {
+            setStored(null);
+            setSession(null);
+            setRequirements([]);
+            setReport(null);
+            setLastInterpretation(null);
+            setMessages([]);
+            setInitializing(false);
+            return;
+          }
+
+          const activeSession = activeRes.session;
+          let loadedReqs: ClientRequirement[] = [];
+          try {
+            const viewRes = (await projectPortalApi.clientView(clientProject.id)) as ClientViewResponse;
+            loadedReqs = viewRes.requirements ?? [];
+          } catch {
+            // ignore
+          }
+
+          const history = await clientAuthenticatedApi.interviewHistory(clientProject.id, activeSession.id);
+          const loadedMessages = turnsToStoredMessages(history.turns);
+
+          const authSession: StoredIntakeSession = {
+            mode: "authenticated",
+            projectId: clientProject.id,
+            projectName: clientProject.name,
+            sessionId: activeSession.id,
+            session: activeSession,
+            requirements: loadedReqs,
+            report: null,
+            lastInterpretation: null,
+            messages: loadedMessages,
+            updatedAt: new Date().toISOString(),
+          };
+          setStored(authSession);
+          setSession(activeSession);
+          if (activeSession.status === "PAUSED") setLocallyPaused(true);
+          setRequirements(loadedReqs);
+          setMessages(loadedMessages);
+          saveStoredIntakeSession(authSession);
+          setInitializing(false);
+          return;
+        }
+      } catch {
+        // Fall through to stored session if client project lookup fails
+      }
+    }
+
     const existing = loadStoredIntakeSession();
-    if (existing) {
+    if (existing && (!requestedProjectId || existing.projectId === requestedProjectId)) {
       setStored(existing);
       setSession(existing.session);
       setRequirements(existing.requirements);
@@ -245,80 +306,12 @@ export default function ClientInterviewPage() {
             });
           }
         }
-      } else if (existing.mode === "authenticated") {
-        try {
-          const fresh = await clientAuthenticatedApi.interview(existing.projectId, existing.sessionId);
-          const refreshed = { ...existing, session: fresh.session, updatedAt: new Date().toISOString() };
-          setSession(fresh.session);
-          saveStoredIntakeSession(refreshed);
-        } catch (err) {
-          if (err instanceof ClarivoApiError && (err.status === 401 || err.status === 403)) {
-            setError({
-              code: err.code,
-              message: "Your project session has expired or is no longer available. Please sign in again.",
-              blocked: true,
-            });
-          }
-        }
       }
       setInitializing(false);
       return;
     }
 
-    // Check authenticated client projects
-    try {
-      await clarivoApi.auth.me();
-      setIsAuthenticated(true);
-      const projectsRes = await clarivoApi.projects.list(undefined, "client");
-      const requestedProjectId = new URLSearchParams(window.location.search).get("projectId");
-      const clientProject = selectClientProject(projectsRes.projects, requestedProjectId);
-      if (!clientProject) {
-        setInitializing(false);
-        return;
-      }
-      setAuthenticatedProject(clientProject);
-
-      const activeRes = await clientAuthenticatedApi.activeInterview(clientProject.id);
-      if (!activeRes.session) {
-        setInitializing(false);
-        return;
-      }
-
-      const activeSession = activeRes.session;
-      let loadedReqs: ClientRequirement[] = [];
-      try {
-        const viewRes = (await projectPortalApi.clientView(clientProject.id)) as ClientViewResponse;
-        loadedReqs = viewRes.requirements ?? [];
-      } catch {
-        // User may be OWNER rather than CLIENT
-      }
-
-      const history = await clientAuthenticatedApi.interviewHistory(clientProject.id, activeSession.id);
-      const loadedMessages = turnsToStoredMessages(history.turns);
-
-      const authSession: StoredIntakeSession = {
-        mode: "authenticated",
-        sessionId: activeSession.id,
-        projectId: clientProject.id,
-        projectName: clientProject.name,
-        session: activeSession,
-        requirements: loadedReqs,
-        report: null,
-        lastInterpretation: (activeSession.summary?.lastInterpretation as InterviewInterpretation | undefined) ?? null,
-        messages: loadedMessages,
-        updatedAt: new Date().toISOString(),
-      };
-
-      setStored(authSession);
-      setSession(activeSession);
-      setRequirements(loadedReqs);
-      setMessages(loadedMessages);
-      saveStoredIntakeSession(authSession);
-    } catch {
-      // No active session yet — show empty ChatGPT-style welcome state
-    } finally {
-      setInitializing(false);
-    }
+    setInitializing(false);
   }, []);
 
   useEffect(() => {
@@ -924,7 +917,7 @@ export default function ClientInterviewPage() {
 
           {/* Right Controls */}
           <div className="flex items-center gap-2">
-            {hasActiveConversation && !isCompleted && isAuthenticated && (session?.projectId || stored?.projectId) ? (
+            {!isCompleted && isAuthenticated && (authenticatedProject?.id || session?.projectId || stored?.projectId) ? (
               <button
                 type="button"
                 disabled={telegramOpening}

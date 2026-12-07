@@ -160,11 +160,11 @@ export function RoleSelection() {
                     </button>
                   </div>
                   <div className="mt-2 flex items-center justify-between text-[12px]">
-                    <Link href="/login?next=/client/dashboard" className="font-semibold text-[#2563EB] hover:underline">
+                    <Link href="/login?next=/client/entry" className="font-semibold text-[#2563EB] hover:underline">
                       Sign in as existing client →
                     </Link>
                     <Link
-                      href="/signup?next=/client/dashboard"
+                      href="/signup?next=/client/entry"
                       className="font-semibold text-[#7047EB] hover:underline"
                     >
                       Create client account →

@@ -17,6 +17,7 @@ import {
   HelpCircle,
   Loader2,
   Menu,
+  MessageCircle,
   Mic,
   MicOff,
   Paperclip,
@@ -139,6 +140,8 @@ export default function ClientInterviewPage() {
   const [sending, setSending] = useState(false);
   const [completing, setCompleting] = useState(false);
   const [locallyPaused, setLocallyPaused] = useState(false);
+  const [telegramOpening, setTelegramOpening] = useState(false);
+  const [telegramLinkUrl, setTelegramLinkUrl] = useState<string | null>(null);
   const [quickOpen, setQuickOpen] = useState(false);
   const [error, setError] = useState<{
     code?: string;
@@ -153,6 +156,32 @@ export default function ClientInterviewPage() {
   } | null>(null);
 
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+
+  async function handleContinueOnTelegram() {
+    const projectId = session?.projectId ?? stored?.projectId;
+    if (!projectId) return;
+    setTelegramOpening(true);
+    setError(null);
+    try {
+      const [link, status] = await Promise.all([
+        clarivoApi.projects.createClientTelegramLink(projectId, createIdempotencyKey("tg-link")),
+        clarivoApi.projects.status(),
+      ]);
+      const username = status.bot?.username ?? "GetClarivoBot";
+      const url = `https://t.me/${encodeURIComponent(username)}?start=${encodeURIComponent(link.telegram.token)}`;
+      setTelegramLinkUrl(url);
+      window.open(url, "_blank", "noopener,noreferrer");
+    } catch (cause) {
+      setError({
+        message:
+          cause instanceof ClarivoApiError
+            ? cause.message
+            : "Telegram is temporarily unavailable. You can continue right here on the website.",
+      });
+    } finally {
+      setTelegramOpening(false);
+    }
+  }
 
   const persistState = useCallback(
     (next: {
@@ -895,6 +924,23 @@ export default function ClientInterviewPage() {
 
           {/* Right Controls */}
           <div className="flex items-center gap-2">
+            {hasActiveConversation && !isCompleted && isAuthenticated && (session?.projectId || stored?.projectId) ? (
+              <button
+                type="button"
+                disabled={telegramOpening}
+                onClick={() => void handleContinueOnTelegram()}
+                aria-label="Continue on Telegram"
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#bfdbfe] bg-[#eff6ff] px-3 py-1.5 text-[12px] font-semibold text-[#1d4ed8] shadow-xs transition hover:bg-[#dbeafe] disabled:opacity-60"
+              >
+                {telegramOpening ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <MessageCircle className="h-3.5 w-3.5" />
+                )}
+                <span className="hidden sm:inline">Continue on Telegram</span>
+                <span className="sm:hidden">Telegram</span>
+              </button>
+            ) : null}
             {hasActiveConversation && !isCompleted ? (
               <>
                 <button
@@ -943,6 +989,43 @@ export default function ClientInterviewPage() {
             </Link>
           </div>
         </header>
+
+        {telegramLinkUrl ? (
+          <div className="mx-4 mb-2 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#bfdbfe] bg-[#eff6ff]/95 px-4 py-2.5 text-[12.5px] text-[#1e3a8a] sm:mx-6">
+            <div className="flex flex-wrap items-center gap-2">
+              <MessageCircle className="h-4 w-4 shrink-0 text-[#2563EB]" />
+              <span>
+                Telegram link ready (valid for 15 minutes):{" "}
+                <a
+                  href={telegramLinkUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-semibold underline hover:text-[#1d4ed8]"
+                >
+                  Open @GetClarivoBot in Telegram
+                </a>
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void bootstrap()}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-[#93c5fd] bg-white px-2.5 py-1 text-[11.5px] font-semibold text-[#1d4ed8] hover:bg-blue-50"
+              >
+                <RefreshCw className="h-3 w-3" />
+                <span>Sync messages</span>
+              </button>
+              <button
+                type="button"
+                aria-label="Dismiss Telegram link"
+                onClick={() => setTelegramLinkUrl(null)}
+                className="cursor-pointer rounded-full p-1 text-[#1d4ed8] hover:bg-blue-100"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        ) : null}
 
         {/* Workspace Body: Full-Width ChatGPT Conversation */}
         <div className="grid min-h-0 flex-1 grid-cols-1 px-4 pb-4 sm:px-6 sm:pb-5">

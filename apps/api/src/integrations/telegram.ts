@@ -4,10 +4,12 @@ import { TelegramWebhookUpdateSchema } from "@clarivo/contracts";
 import type { Env } from "../config/env.js";
 import { AppError } from "../http/errors.js";
 import {
+  completeInterview,
   createInterviewSession,
   getInterviewView,
   pauseInterview,
   resumeInterview,
+  skipInterviewQuestion,
   submitInterviewResponse,
 } from "../application/interview.js";
 import type { AIProvider } from "./ai/provider.js";
@@ -200,6 +202,7 @@ export function createTelegramPollingRunner(
     | "TELEGRAM_POLL_TIMEOUT_SEC"
     | "TELEGRAM_POLL_INTERVAL_MS"
     | "TELEGRAM_WEBHOOK_URL"
+    | "GEMINI_MODEL"
   >,
   logger?: TelegramPollingLogger,
 ): TelegramPollingRunner | undefined {
@@ -209,7 +212,7 @@ export function createTelegramPollingRunner(
   const client = new TelegramApiClient(env.TELEGRAM_BOT_TOKEN, env.TELEGRAM_API_TIMEOUT_MS, env.TELEGRAM_MAX_ATTEMPTS);
   return new TelegramPollingRunner(
     client,
-    (update) => processTelegramUpdate(prisma, client, provider, update),
+    (update) => processTelegramUpdate(prisma, client, provider, update, env.GEMINI_MODEL),
     env.TELEGRAM_POLL_TIMEOUT_SEC,
     env.TELEGRAM_POLL_INTERVAL_MS,
     logger,
@@ -296,6 +299,7 @@ export async function processTelegramUpdate(
   bot: TelegramBotClient,
   provider: AIProvider,
   raw: unknown,
+  model = "gemini-2.5-flash",
 ) {
   const parsed = TelegramWebhookUpdateSchema.safeParse(raw);
   if (!parsed.success) throw new AppError("TELEGRAM_UPDATE_INVALID", "The Telegram update format is invalid.", 400);
@@ -316,7 +320,7 @@ export async function processTelegramUpdate(
     }
   }
   try {
-    const result = await processNewUpdate(prisma, bot, provider, update);
+    const result = await processNewUpdate(prisma, bot, provider, update, model);
     await prisma.telegramUpdate.update({
       where: { updateId: update.update_id },
       data: {
@@ -342,13 +346,54 @@ async function processNewUpdate(
   bot: TelegramBotClient,
   provider: AIProvider,
   update: TelegramUpdate,
+  model: string,
 ) {
   const message = update.message;
   if (!message?.text) return { connectionId: undefined };
   const chatId = String(message.chat.id);
   const text = message.text.trim();
   if (text.startsWith("/start ")) {
-    const connection = await linkChat(prisma, update.update_id, chatId, message.from?.id, text.slice(7).trim());
+    try {
+      const { connection, projectName } = await linkChat(
+        prisma,
+        update.update_id,
+        chatId,
+        message.from?.id,
+        text.slice(7).trim(),
+      );
+      const session = await activeInterview(prisma, connection.projectId, connection.clientUserId);
+      await deliver(
+        prisma,
+        bot,
+        connection.id,
+        chatId,
+        session.currentQuestion
+          ? `Hi, I’m CLARIVO, an AI Business Analyst. You’re connected to "${projectName}". ${session.currentQuestion.question}`
+          : `Hi, I’m CLARIVO, an AI Business Analyst. You’re connected to "${projectName}". Tell me what you want to build.`,
+      );
+      return { connectionId: connection.id };
+    } catch (error) {
+      const msg =
+        error instanceof AppError && error.code === "TELEGRAM_CHAT_ALREADY_LINKED"
+          ? "This Telegram chat is already linked to another project member."
+          : "This Telegram link is invalid, already used, or expired. Please request a fresh connection link from CLARIVO.";
+      await bot.sendMessage(chatId, msg);
+      return { connectionId: undefined };
+    }
+  }
+  const connection = await prisma.telegramConnection.findFirst({
+    where: { telegramChatId: chatId, status: "ACTIVE" },
+    orderBy: { updatedAt: "desc" },
+    include: { project: { select: { name: true } } },
+  });
+  if (text === "/start") {
+    if (!connection) {
+      await bot.sendMessage(
+        chatId,
+        "This Telegram chat is not linked to a CLARIVO project yet. Open your CLARIVO Client Portal and tap 'Continue on Telegram' to connect.",
+      );
+      return { connectionId: undefined };
+    }
     const session = await activeInterview(prisma, connection.projectId, connection.clientUserId);
     await deliver(
       prisma,
@@ -356,12 +401,11 @@ async function processNewUpdate(
       connection.id,
       chatId,
       session.currentQuestion
-        ? `Hi, I’m CLARIVO, an AI Business Analyst. I’ll help turn your project idea into a clear brief. ${session.currentQuestion.question}`
-        : "Hi, I’m CLARIVO, an AI Business Analyst. I’ll help turn your project idea into a clear brief. Tell me what you want to build.",
+        ? `You’re connected to "${connection.project.name}". ${session.currentQuestion.question}`
+        : `You’re connected to "${connection.project.name}". Send your project details anytime, or use /help for commands.`,
     );
     return { connectionId: connection.id };
   }
-  const connection = await prisma.telegramConnection.findFirst({ where: { telegramChatId: chatId, status: "ACTIVE" } });
   if (!connection) {
     await bot.sendMessage(
       chatId,
@@ -375,10 +419,83 @@ async function processNewUpdate(
       connectionId: connection.id,
       actorId: connection.clientUserId,
     });
-    await bot.sendMessage(chatId, "Telegram access has been revoked for this project.");
+    await bot.sendMessage(chatId, `Telegram access has been revoked for "${connection.project.name}".`);
     return { connectionId: connection.id };
   }
   const session = await activeInterview(prisma, connection.projectId, connection.clientUserId);
+  if (text === "/status") {
+    await deliver(
+      prisma,
+      bot,
+      connection.id,
+      chatId,
+      `Project: ${connection.project.name}\nInterview status: ${session.status}\nOpen blockers: ${session.remainingCriticalBlockers}${
+        session.currentQuestion ? `\nCurrent question: ${session.currentQuestion.question}` : ""
+      }`,
+    );
+    return { connectionId: connection.id };
+  }
+  if (text === "/skip") {
+    try {
+      const skipped = await skipInterviewQuestion(prisma, {
+        sessionId: session.id,
+        userId: connection.clientUserId,
+        expectedStateVersion: session.stateVersion,
+        reason: "Skipped from Telegram.",
+      });
+      await deliver(
+        prisma,
+        bot,
+        connection.id,
+        chatId,
+        skipped.currentQuestion
+          ? `Got it — I’ve marked that as a pending clarification so we can revisit it later. Next question: ${skipped.currentQuestion.question}`
+          : "Got it — I’ve marked that as a pending clarification so you can revisit it later in CLARIVO. Send another detail or use /complete when you’re done.",
+      );
+    } catch (error) {
+      await deliver(
+        prisma,
+        bot,
+        connection.id,
+        chatId,
+        error instanceof AppError && error.code === "INTERVIEW_QUESTION_NOT_FOUND"
+          ? "There is no open question to skip right now. Share your next requirement or send /complete."
+          : error instanceof AppError && error.code === "INTERVIEW_STATE_CONFLICT"
+            ? "This interview changed in another session. Please send /skip again."
+            : "I couldn’t skip that question right now. Please try again.",
+      );
+    }
+    return { connectionId: connection.id };
+  }
+  if (text === "/complete") {
+    try {
+      await completeInterview(prisma, {
+        sessionId: session.id,
+        userId: connection.clientUserId,
+        expectedStateVersion: session.stateVersion,
+      });
+      await deliver(
+        prisma,
+        bot,
+        connection.id,
+        chatId,
+        `Discovery for "${connection.project.name}" is now complete! Your requirements, clarifications, and report are ready in the CLARIVO portal.`,
+      );
+    } catch (error) {
+      await deliver(
+        prisma,
+        bot,
+        connection.id,
+        chatId,
+        error instanceof AppError && error.code === "INTERVIEW_NOT_ACTIVE"
+          ? "This interview is already paused or completed. Check your CLARIVO portal for the latest brief and report."
+          : error instanceof AppError && error.code === "INTERVIEW_STATE_CONFLICT"
+            ? "This interview changed in another session. Please send /complete again."
+            : "I couldn’t complete the discovery session right now. Please try again.",
+      );
+    }
+    return { connectionId: connection.id };
+  }
   if (text === "/pause") {
     try {
       await pauseInterview(prisma, {
@@ -442,13 +559,13 @@ async function processNewUpdate(
       bot,
       connection.id,
       chatId,
-      "Send your project details naturally. Use /pause to take a break, /resume to continue, or /stop to unlink Telegram.",
+      "Send your project details naturally. Commands: /status (active project), /skip (skip current question), /complete (finish discovery), /pause, /resume, or /stop (unlink Telegram).",
     );
     return { connectionId: connection.id };
   }
   try {
     const result = (await submitInterviewResponse(
-      { prisma, provider, model: "telegram" },
+      { prisma, provider, model },
       {
         sessionId: session.id,
         userId: connection.clientUserId,
@@ -498,7 +615,10 @@ async function linkChat(
   token: string,
 ) {
   const linked = await prisma.$transaction(async (transaction) => {
-    const link = await transaction.telegramLinkToken.findUnique({ where: { tokenHash: hashToken(token) } });
+    const link = await transaction.telegramLinkToken.findUnique({
+      where: { tokenHash: hashToken(token) },
+      include: { project: { select: { name: true } } },
+    });
     if (!link || link.usedAt || link.revokedAt || link.expiresAt <= new Date())
       throw new AppError("TELEGRAM_LINK_INVALID", "This Telegram link is invalid or expired.", 403);
     const existingChat = await transaction.telegramConnection.findUnique({
@@ -523,6 +643,7 @@ async function linkChat(
         telegramUserId: telegramUserId?.toString() ?? null,
         status: "ACTIVE",
         revokedAt: null,
+        updatedAt: new Date(),
       },
     });
     await transaction.telegramLinkToken.update({ where: { id: link.id }, data: { usedAt: new Date() } });
@@ -534,7 +655,7 @@ async function linkChat(
         metadata: { connectionId: connection.id, updateId },
       },
     });
-    return connection;
+    return { connection, projectName: link.project.name };
   });
   return linked;
 }

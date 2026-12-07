@@ -50,7 +50,10 @@ export function ConnectDeveloperClient() {
       window.history.replaceState(null, "", "/connect-developer");
 
       // Confirm that the response cookies established the client session before navigating.
-      const [{ user }, { projects }] = await Promise.all([clarivoApi.auth.me(), clarivoApi.projects.list()]);
+      const [{ user }, { projects }] = await Promise.all([
+        clarivoApi.auth.me(),
+        clarivoApi.projects.list(undefined, "client"),
+      ]);
       if (user.id !== result.user.id) {
         throw new Error("The connected client session could not be verified.");
       }
@@ -61,7 +64,7 @@ export function ConnectDeveloperClient() {
           : `Connected to ${result.developer.email}. Opening your workspace…`,
       );
       router.replace(
-        projects[0] ? `/client/dashboard?projectId=${encodeURIComponent(projects[0].id)}` : "/client/dashboard",
+        projects[0] ? `/client/entry?projectId=${encodeURIComponent(projects[0].id)}` : "/client/entry",
       );
     } catch (cause) {
       setError(cause instanceof ClarivoApiError ? cause.message : "The developer connection could not be completed.");

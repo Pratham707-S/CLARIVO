@@ -142,9 +142,27 @@ export function ClientInterviewsClient() {
       setRequirements(requirementsResult.requirements);
       setClarifications(clarificationsResult.clarifications);
       setReport(reportResult);
-      setSession(activeResult.session);
+      const fallbackOverviewSession = overviewResult.interviews[0] ?? null;
+      const targetSessionId = activeResult.session?.id ?? fallbackOverviewSession?.id ?? null;
       if (activeResult.session) {
-        const historyResult = await clarivoApi.projects.interviewHistory(projectId, activeResult.session.id, signal);
+        setSession(activeResult.session);
+      } else if (fallbackOverviewSession) {
+        setSession({
+          id: fallbackOverviewSession.id,
+          projectId,
+          clientUserId: null,
+          status: fallbackOverviewSession.status as InterviewSessionView["status"],
+          stateVersion: 1,
+          currentQuestion: null,
+          remainingCriticalBlockers: 0,
+          createdAt: fallbackOverviewSession.updatedAt,
+          updatedAt: fallbackOverviewSession.updatedAt,
+        });
+      } else {
+        setSession(null);
+      }
+      if (targetSessionId) {
+        const historyResult = await clarivoApi.projects.interviewHistory(projectId, targetSessionId, signal);
         if (!signal?.aborted && sequence === requestSequence.current) setHistory({ turns: historyResult.turns });
       } else {
         setHistory(null);
@@ -337,7 +355,7 @@ export function ClientInterviewsClient() {
       onSelectNav={navigate}
       searchQuery={search}
       onSearchChange={setSearch}
-      onNewProject={() => navigate("overview")}
+      onNewProject={() => router.push("/dashboard?newProject=1")}
       user={user}
       isDemoWorkspace={isDemoWorkspace}
       showAnalystPanel={false}

@@ -37,6 +37,7 @@ export function DashboardWorkspaceClient() {
 
   const [loadingData, setLoadingData] = useState(false);
   const [dataError, setDataError] = useState<string | null>(null);
+  const [portalAccessDenied, setPortalAccessDenied] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>("paste");
   const [workspaceExpanded, setWorkspaceExpanded] = useState(false);
@@ -48,9 +49,22 @@ export function DashboardWorkspaceClient() {
   const [creatingProject, setCreatingProject] = useState(false);
   const [createProjectError, setCreateProjectError] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("newProject") === "1") {
+      setNewProjectModalOpen(true);
+      params.delete("newProject");
+      const next = params.toString();
+      const nextUrl = next ? `${window.location.pathname}?${next}` : window.location.pathname;
+      window.history.replaceState({}, "", nextUrl);
+    }
+  }, []);
+
   const loadWorkspaceData = useCallback(async (signal?: AbortSignal) => {
     setLoadingData(true);
     setDataError(null);
+    setPortalAccessDenied(false);
 
     try {
       const { projects: fetchedProjects } = await clarivoApi.projects.list(signal);
@@ -89,6 +103,13 @@ export function DashboardWorkspaceClient() {
       setTelegramConnectionsByProject(nextTelegramCounts);
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") return;
+      if (err instanceof ClarivoApiError && err.status === 403) {
+        setProjects([]);
+        setOverviewsByProject({});
+        setTelegramConnectionsByProject({});
+        setPortalAccessDenied(true);
+        return;
+      }
       setDataError(
         err instanceof ClarivoApiError || err instanceof Error
           ? err.message
@@ -308,6 +329,30 @@ export function DashboardWorkspaceClient() {
               Create Account
             </Link>
           </div>
+        </GlassCard>
+      </div>
+    );
+  }
+
+  if (portalAccessDenied) {
+    return (
+      <div className="clarivo-dashboard-scope relative flex min-h-dvh items-center justify-center p-4">
+        <DashboardBackground />
+        <GlassCard strong className="w-full max-w-md p-7 text-center">
+          <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-rose-100 text-rose-700">
+            <Lock className="h-5 w-5" />
+          </span>
+          <h1 className="mt-4 text-xl font-bold text-[#10152E]">Developer Portal access required</h1>
+          <p className="mt-2 text-[13.5px] leading-relaxed text-[#526080]">
+            This account is not authorized to manage developer projects. Sign in with a developer or collaborator
+            account.
+          </p>
+          <Link
+            href="/client"
+            className="mt-6 inline-flex items-center justify-center rounded-xl bg-[linear-gradient(135deg,#2563EB_0%,#7047EB_100%)] px-5 py-2.5 text-[13.5px] font-semibold text-white"
+          >
+            Open Client Portal
+          </Link>
         </GlassCard>
       </div>
     );

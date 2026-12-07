@@ -1,6 +1,12 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import { AppError } from "../http/errors.js";
+import { createIntakeTelegramLinkToken } from "../integrations/telegram.js";
+import type { AIProvider } from "../integrations/ai/provider.js";
+import { runProjectAnalysis } from "./analysis.js";
+import { isAnswerRelevantToClarification, reconcileProjectClarifications } from "./clarification-reconciliation.js";
+import { getProjectClientView } from "./client-view.js";
+import { enqueueReportRefresh } from "./report.js";
 import {
   completeInterview,
   ensureNextQuestion,
@@ -183,7 +189,120 @@ export async function skipPublicIntakeQuestion(
 
 export async function getPublicIntakeSession(prisma: PrismaClient, input: { sessionId: string; sessionToken: string }) {
   const access = await findSession(prisma, input.sessionId, input.sessionToken);
-  return getInterviewView(prisma, access.interviewSessionId);
+  const [session, project, turns] = await Promise.all([
+    getInterviewView(prisma, access.interviewSessionId),
+    prisma.project.findUnique({ where: { id: access.projectId }, select: { name: true } }),
+    prisma.interviewTurn.findMany({
+      where: { sessionId: access.interviewSessionId },
+      orderBy: { sequence: "asc" },
+    }),
+  ]);
+  return { session, projectName: project?.name ?? "Client Project", turns };
+}
+
+export async function getPublicIntakeClientView(
+  prisma: PrismaClient,
+  input: { sessionId: string; sessionToken: string },
+) {
+  const access = await findSession(prisma, input.sessionId, input.sessionToken);
+  return getProjectClientView(prisma, {
+    projectId: access.projectId,
+    interviewSessionId: access.interviewSessionId,
+  });
+}
+
+export async function answerPublicIntakeClarification(
+  prisma: PrismaClient,
+  input: {
+    sessionId: string;
+    sessionToken: string;
+    clarificationId: string;
+    answer: string;
+    provider?: AIProvider;
+    model?: string;
+  },
+) {
+  const access = await findSession(prisma, input.sessionId, input.sessionToken);
+  const answer = input.answer.trim();
+  if (!answer) throw new AppError("VALIDATION_ERROR", "An answer is required.", 400);
+  const existing = await prisma.clarification.findFirst({
+    where: { id: input.clarificationId, projectId: access.projectId },
+  });
+  if (!existing) throw new AppError("CLARIFICATION_NOT_FOUND", "The requested clarification was not found.", 404);
+
+  const relevant = isAnswerRelevantToClarification(existing.question, answer);
+
+  const { updated, sourceMessage } = await prisma.$transaction(async (transaction) => {
+    const createdMessage = await transaction.sourceMessage.create({
+      data: { projectId: access.projectId, content: answer, channel: "website-intake" },
+    });
+    let clarificationRecord = existing;
+    if (relevant) {
+      clarificationRecord = await transaction.clarification.update({
+        where: { id: existing.id },
+        data: { status: "RESOLVED" },
+      });
+      await transaction.interviewQuestion.updateMany({
+        where: { clarificationId: existing.id, status: { in: ["OPEN", "SKIPPED"] } },
+        data: { status: "ANSWERED", answeredAt: new Date() },
+      });
+      await transaction.auditEvent.create({
+        data: {
+          projectId: access.projectId,
+          actorId: access.ownerUserId,
+          action: "CLARIFICATION_RESOLVED",
+          metadata: {
+            clarificationId: existing.id,
+            answer,
+            sourceMessageId: createdMessage.id,
+            channel: "public-intake",
+          },
+        },
+      });
+    } else {
+      await transaction.auditEvent.create({
+        data: {
+          projectId: access.projectId,
+          actorId: access.ownerUserId,
+          action: "CLARIFICATION_NOTE_RECORDED",
+          metadata: {
+            clarificationId: existing.id,
+            answer,
+            sourceMessageId: createdMessage.id,
+            channel: "public-intake",
+            reason: "Answer did not address this clarification topic; kept clarification open.",
+          },
+        },
+      });
+    }
+    return { updated: clarificationRecord, sourceMessage: createdMessage };
+  });
+
+  let analysisStatus: "SUCCEEDED" | "FAILED" | "SKIPPED" = "SKIPPED";
+  if (input.provider) {
+    try {
+      await runProjectAnalysis(
+        { prisma, provider: input.provider, model: input.model ?? "gemini-2.5-flash" },
+        { projectId: access.projectId, idempotencyKey: `clarification-analysis-${sourceMessage.id}` },
+      );
+      analysisStatus = "SUCCEEDED";
+    } catch {
+      analysisStatus = "FAILED";
+    }
+  }
+
+  await reconcileProjectClarifications(prisma, {
+    projectId: access.projectId,
+    actorId: access.ownerUserId,
+  }).catch(() => undefined);
+
+  const session = await prisma.interviewSession.findUnique({
+    where: { id: access.interviewSessionId },
+    select: { stateVersion: true },
+  });
+  await enqueueReportRefresh(prisma, access.projectId, session?.stateVersion ?? 1).catch(() => undefined);
+
+  return { clarification: updated, resolved: relevant, analysisStatus };
 }
 
 export async function completePublicIntake(
@@ -196,6 +315,217 @@ export async function completePublicIntake(
     userId: access.ownerUserId,
     expectedStateVersion: input.expectedStateVersion,
   });
+}
+
+export async function claimPublicIntakeSession(
+  prisma: PrismaClient,
+  input: { sessionId: string; sessionToken: string; userId: string },
+) {
+  const access = await findSession(prisma, input.sessionId, input.sessionToken);
+  return prisma.$transaction(async (transaction) => {
+    const interviewSession = await transaction.interviewSession.findUnique({
+      where: { id: access.interviewSessionId },
+      select: { id: true, clientUserId: true },
+    });
+    if (!interviewSession)
+      throw new AppError("INTERVIEW_NOT_FOUND", "The requested interview session could not be found.", 404);
+    if (interviewSession.clientUserId && interviewSession.clientUserId !== input.userId)
+      throw new AppError(
+        "INTAKE_SESSION_ALREADY_CLAIMED",
+        "This intake session has already been linked to another client account.",
+        409,
+      );
+
+    const existingMembership = await transaction.projectMember.findUnique({
+      where: { projectId_userId: { projectId: access.projectId, userId: input.userId } },
+    });
+    if (existingMembership && (existingMembership.role === "OWNER" || existingMembership.role === "COLLABORATOR")) {
+      throw new AppError(
+        "ROLE_CONFLICT",
+        "Developer project members cannot claim their own intake link as a client.",
+        409,
+      );
+    }
+    if (!existingMembership) {
+      await transaction.projectMember.create({
+        data: { projectId: access.projectId, userId: input.userId, role: "CLIENT" },
+      });
+    }
+
+    if (!interviewSession.clientUserId) {
+      await transaction.interviewSession.update({
+        where: { id: interviewSession.id },
+        data: { clientUserId: input.userId },
+      });
+    }
+
+    await transaction.projectAgreement.updateMany({
+      where: { projectId: access.projectId, clientUserId: null },
+      data: { clientUserId: input.userId },
+    });
+
+    // Reconcile any public-intake Telegram tokens/connections so public credentials
+    // cannot bypass registered-account permissions after claiming.
+    await transaction.telegramLinkToken.updateMany({
+      where: {
+        projectId: access.projectId,
+        clientUserId: access.ownerUserId,
+        usedAt: null,
+        revokedAt: null,
+      },
+      data: { revokedAt: new Date() },
+    });
+    const publicTgConn = await transaction.telegramConnection.findUnique({
+      where: { projectId_clientUserId: { projectId: access.projectId, clientUserId: access.ownerUserId } },
+    });
+    if (publicTgConn) {
+      const existingClientTgConn = await transaction.telegramConnection.findUnique({
+        where: { projectId_clientUserId: { projectId: access.projectId, clientUserId: input.userId } },
+      });
+      if (!existingClientTgConn) {
+        await transaction.telegramConnection.update({
+          where: { id: publicTgConn.id },
+          data: { clientUserId: input.userId },
+        });
+      } else {
+        await transaction.telegramConnection.update({
+          where: { id: publicTgConn.id },
+          data: { status: "REVOKED", revokedAt: new Date() },
+        });
+      }
+    }
+
+    await transaction.auditEvent.create({
+      data: {
+        projectId: access.projectId,
+        actorId: input.userId,
+        action: "INTAKE_SESSION_CLAIMED",
+        metadata: { intakeSessionId: access.id, interviewSessionId: access.interviewSessionId },
+      },
+    });
+
+    return {
+      claimed: true as const,
+      projectId: access.projectId,
+      interviewSessionId: access.interviewSessionId,
+    };
+  });
+}
+
+export async function createPublicIntakeTelegramLinkFromToken(
+  prisma: PrismaClient,
+  input: { token: string; projectName?: string; idempotencyKey: string },
+) {
+  const link = await findValidLink(prisma, input.token);
+  const requestHash = createHash("sha256")
+    .update(JSON.stringify({ mode: "telegram-start", projectName: input.projectName ?? null }))
+    .digest("hex");
+
+  const existing = await prisma.intakeSession.findUnique({
+    where: { intakeLinkId_idempotencyKey: { intakeLinkId: link.id, idempotencyKey: input.idempotencyKey } },
+  });
+  if (existing) {
+    throw new AppError(
+      "INTAKE_ALREADY_STARTED",
+      "This intake request already created a session. Continue with that session.",
+      409,
+    );
+  }
+
+  const rawSessionToken = randomBytes(32).toString("base64url");
+  let created: { projectId: string; projectName: string; interviewSessionId: string; intakeSessionId: string };
+  try {
+    created = await prisma.$transaction(async (transaction) => {
+      const project = link.projectId
+        ? await transaction.project.findUnique({ where: { id: link.projectId } })
+        : await transaction.project.create({
+            data: { name: input.projectName?.trim() || "Telegram Discovery Project" },
+          });
+      if (!project) throw new AppError("PROJECT_NOT_FOUND", "The linked project no longer exists.", 404);
+      if (!link.projectId) {
+        await transaction.projectMember.create({
+          data: { projectId: project.id, userId: link.ownerUserId, role: "OWNER" },
+        });
+      }
+      const interview = await transaction.interviewSession.create({ data: { projectId: project.id } });
+      const intakeSession = await transaction.intakeSession.create({
+        data: {
+          intakeLinkId: link.id,
+          projectId: project.id,
+          interviewSessionId: interview.id,
+          sessionTokenHash: hashToken(rawSessionToken),
+          idempotencyKey: input.idempotencyKey,
+          requestHash,
+        },
+      });
+      await transaction.auditEvent.create({
+        data: {
+          projectId: project.id,
+          actorId: link.ownerUserId,
+          action: "PUBLIC_INTAKE_STARTED",
+          metadata: { intakeSessionId: intakeSession.id, channel: "telegram" },
+        },
+      });
+      return {
+        projectId: project.id,
+        projectName: project.name,
+        interviewSessionId: interview.id,
+        intakeSessionId: intakeSession.id,
+      };
+    });
+  } catch (error) {
+    if (isUniqueConstraint(error))
+      throw new AppError(
+        "INTAKE_ALREADY_STARTED",
+        "This intake request already created a session. Continue with that session.",
+        409,
+      );
+    throw error;
+  }
+
+  await ensureNextQuestion(prisma, created.interviewSessionId);
+  const telegram = await createIntakeTelegramLinkToken(prisma, {
+    projectId: created.projectId,
+    ownerUserId: link.ownerUserId,
+    intakeSessionId: created.intakeSessionId,
+  });
+  const session = await getInterviewView(prisma, created.interviewSessionId);
+  return {
+    sessionToken: rawSessionToken,
+    project: { id: created.projectId, name: created.projectName },
+    session,
+    telegram,
+  };
+}
+
+export async function createPublicIntakeTelegramLinkFromSession(
+  prisma: PrismaClient,
+  input: { sessionId: string; sessionToken: string },
+) {
+  const access = await findSession(prisma, input.sessionId, input.sessionToken);
+  const interviewSession = await prisma.interviewSession.findUnique({
+    where: { id: access.interviewSessionId },
+    select: { clientUserId: true },
+  });
+  if (!interviewSession)
+    throw new AppError("INTERVIEW_NOT_FOUND", "The requested interview session no longer exists.", 404);
+  if (interviewSession.clientUserId) {
+    throw new AppError(
+      "INTAKE_ALREADY_CLAIMED",
+      "This project session is already linked to a registered client account. Please sign in to continue on Telegram.",
+      409,
+    );
+  }
+  const telegram = await createIntakeTelegramLinkToken(prisma, {
+    projectId: access.projectId,
+    ownerUserId: access.ownerUserId,
+    intakeSessionId: access.id,
+  });
+  return {
+    project: { id: access.projectId },
+    session: await getInterviewView(prisma, access.interviewSessionId),
+    telegram,
+  };
 }
 
 async function findValidLink(prisma: PrismaClient, token: string) {

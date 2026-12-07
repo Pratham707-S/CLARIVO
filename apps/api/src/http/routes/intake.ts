@@ -1,5 +1,6 @@
 import { Router } from "express";
 import type { PrismaClient } from "@prisma/client";
+import { z } from "zod";
 import {
   CompleteInterviewSchema,
   CreateIntakeLinkSchema,
@@ -8,21 +9,33 @@ import {
   SkipInterviewQuestionSchema,
 } from "@clarivo/contracts";
 import {
+  answerPublicIntakeClarification,
+  claimPublicIntakeSession,
   createIntakeLink,
+  createPublicIntakeTelegramLinkFromSession,
+  createPublicIntakeTelegramLinkFromToken,
   completePublicIntake,
+  getPublicIntakeClientView,
   getPublicIntakeSession,
   revokeIntakeLink,
   startPublicIntake,
   skipPublicIntakeQuestion,
   submitPublicIntakeMessage,
 } from "../../application/intake.js";
+import type { Env } from "../../config/env.js";
+import { getTelegramBotStatus } from "../../integrations/telegram.js";
 import { projectMembership, requireRole } from "../../application/projects.js";
 import { requireAuth, requireCsrf } from "../auth.js";
 import { AppError } from "../errors.js";
 import { parseBody } from "../validation.js";
 import type { AIProvider } from "../../integrations/ai/provider.js";
 
-export function intakeRouter(dependencies: { prisma: PrismaClient; provider: AIProvider; model: string }): Router {
+export function intakeRouter(dependencies: {
+  prisma: PrismaClient;
+  provider: AIProvider;
+  model: string;
+  env?: Pick<Env, "TELEGRAM_BOT_TOKEN" | "TELEGRAM_MODE" | "TELEGRAM_WEBHOOK_URL" | "TELEGRAM_API_TIMEOUT_MS">;
+}): Router {
   const router = Router();
 
   router.post(
@@ -109,16 +122,50 @@ export function intakeRouter(dependencies: { prisma: PrismaClient; provider: AIP
 
   router.get("/api/v1/public/intake/sessions/:sessionId", async (request, response, next) => {
     try {
-      response.json({
-        session: await getPublicIntakeSession(dependencies.prisma, {
+      response.json(
+        await getPublicIntakeSession(dependencies.prisma, {
           sessionId: param(request.params.sessionId),
           sessionToken: sessionToken(request),
         }),
-      });
+      );
     } catch (error) {
       next(error);
     }
   });
+
+  router.get("/api/v1/public/intake/sessions/:sessionId/client-view", async (request, response, next) => {
+    try {
+      response.json(
+        await getPublicIntakeClientView(dependencies.prisma, {
+          sessionId: param(request.params.sessionId),
+          sessionToken: sessionToken(request),
+        }),
+      );
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post(
+    "/api/v1/public/intake/sessions/:sessionId/clarifications/:clarificationId",
+    async (request, response, next) => {
+      try {
+        const body = parseBody(z.object({ answer: z.string().min(1).max(2000) }), request.body);
+        response.json(
+          await answerPublicIntakeClarification(dependencies.prisma, {
+            sessionId: param(request.params.sessionId),
+            sessionToken: sessionToken(request),
+            clarificationId: param(request.params.clarificationId),
+            answer: body.answer,
+            provider: dependencies.provider,
+            model: dependencies.model,
+          }),
+        );
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
 
   router.post("/api/v1/public/intake/sessions/:sessionId/messages", async (request, response, next) => {
     try {
@@ -171,6 +218,77 @@ export function intakeRouter(dependencies: { prisma: PrismaClient; provider: AIP
     }
   });
 
+  router.post(
+    "/api/v1/public/intake/:token/telegram-link",
+    async (request, response, next) => {
+      try {
+        const key = requiredKey(request.header("idempotency-key"));
+        const body = parseBody(
+          z.object({ projectName: z.string().min(1).max(120).optional() }).default({}),
+          request.body ?? {},
+        );
+        const result = await createPublicIntakeTelegramLinkFromToken(dependencies.prisma, {
+          token: param(request.params.token),
+          ...(body.projectName ? { projectName: body.projectName } : {}),
+          idempotencyKey: key,
+        });
+        const botUsername = await resolveTelegramUsername(dependencies.env);
+        response.status(201).json({
+          ...result,
+          telegram: {
+            ...result.telegram,
+            botUsername,
+            deepLink: `https://t.me/${encodeURIComponent(botUsername)}?start=${encodeURIComponent(result.telegram.token)}`,
+          },
+        });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.post(
+    "/api/v1/public/intake/sessions/:sessionId/telegram-link",
+    async (request, response, next) => {
+      try {
+        const result = await createPublicIntakeTelegramLinkFromSession(dependencies.prisma, {
+          sessionId: param(request.params.sessionId),
+          sessionToken: sessionToken(request),
+        });
+        const botUsername = await resolveTelegramUsername(dependencies.env);
+        response.status(201).json({
+          ...result,
+          telegram: {
+            ...result.telegram,
+            botUsername,
+            deepLink: `https://t.me/${encodeURIComponent(botUsername)}?start=${encodeURIComponent(result.telegram.token)}`,
+          },
+        });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.post(
+    "/api/v1/public/intake/sessions/:sessionId/claim",
+    requireAuth(),
+    requireCsrf,
+    async (request, response, next) => {
+      try {
+        response.json(
+          await claimPublicIntakeSession(dependencies.prisma, {
+            sessionId: param(request.params.sessionId),
+            sessionToken: sessionToken(request),
+            userId: request.user!.id,
+          }),
+        );
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
   return router;
 }
 
@@ -190,4 +308,16 @@ function sessionToken(request: { header(name: string): string | undefined }): st
   const token = request.header("x-clarivo-intake-session");
   if (!token) throw new AppError("INTAKE_SESSION_TOKEN_REQUIRED", "An intake session token is required.", 401);
   return token;
+}
+
+async function resolveTelegramUsername(
+  env?: Pick<Env, "TELEGRAM_BOT_TOKEN" | "TELEGRAM_MODE" | "TELEGRAM_WEBHOOK_URL" | "TELEGRAM_API_TIMEOUT_MS">,
+): Promise<string> {
+  if (!env?.TELEGRAM_BOT_TOKEN) return "GetClarivoBot";
+  try {
+    const status = await getTelegramBotStatus(env);
+    return status.bot?.username ?? "GetClarivoBot";
+  } catch {
+    return "GetClarivoBot";
+  }
 }

@@ -3,10 +3,12 @@ import type { Prisma, PrismaClient, ProjectRole } from "@prisma/client";
 import { InterviewInterpretationSchema, type InterviewInterpretation } from "@clarivo/contracts";
 import { AppError } from "../http/errors.js";
 import { detectConflicts, recomputeBlockers, reviseRequirement } from "./egrr.js";
+import { isSemanticallySimilarQuestion } from "./clarification-reconciliation.js";
 import { projectMembership } from "./projects.js";
 import type { AIProvider, AIProviderInvocationTelemetry } from "../integrations/ai/provider.js";
 import { AIProviderError } from "../integrations/ai/provider.js";
 import { enqueueReportRefresh } from "./report.js";
+import { runProjectAnalysis } from "./analysis.js";
 
 type InterviewDependencies = { prisma: PrismaClient; provider: AIProvider; model: string };
 
@@ -139,7 +141,7 @@ export async function submitInterviewResponse(
     const conversational = withAssistantMessage(parsed.data);
     await applyInterpretation(dependencies.prisma, input, response.id, response.sourceMessageId, conversational);
     const providerTelemetry = dependencies.provider.getLastInvocationTelemetry?.();
-    return finalizeResponse(dependencies.prisma, { ...input, scope, requestHash }, conversational, response.id, {
+    return finalizeResponse(dependencies, { ...input, scope, requestHash }, conversational, response.id, {
       providerMs,
       contextMessages: recentSourceMessages.length,
       ...(providerTelemetry ? { providerTelemetry } : {}),
@@ -230,9 +232,51 @@ export async function skipInterviewQuestion(
       orderBy: { sequence: "asc" },
     });
     if (!question) throw new AppError("INTERVIEW_QUESTION_NOT_FOUND", "There is no open interview question.", 409);
+    let clarificationId = question.clarificationId;
+    if (!clarificationId) {
+      const openClarifications = await transaction.clarification.findMany({
+        where: { projectId: session.projectId, status: "OPEN" },
+        select: { id: true, question: true },
+      });
+      const existingClarification = openClarifications.find((c) =>
+        isSemanticallySimilarQuestion(c.question, question.question),
+      );
+      if (existingClarification) {
+        clarificationId = existingClarification.id;
+      } else {
+        let analysisRun = await transaction.analysisRun.findFirst({
+          where: { projectId: session.projectId },
+          orderBy: { createdAt: "desc" },
+          select: { id: true },
+        });
+        if (!analysisRun) {
+          analysisRun = await transaction.analysisRun.create({
+            data: {
+              projectId: session.projectId,
+              status: "SUCCEEDED",
+              model: "clarification-skip",
+              requestHash: `skip-${question.id}`,
+              idempotencyKey: `skip-${question.id}`,
+              completedAt: new Date(),
+            },
+            select: { id: true },
+          });
+        }
+        const createdClarification = await transaction.clarification.create({
+          data: {
+            projectId: session.projectId,
+            analysisRunId: analysisRun.id,
+            question: question.question,
+            priority: question.priority,
+            status: "OPEN",
+          },
+        });
+        clarificationId = createdClarification.id;
+      }
+    }
     await transaction.interviewQuestion.update({
       where: { id: question.id },
-      data: { status: "SKIPPED", skipReason: input.reason },
+      data: { status: "SKIPPED", skipReason: input.reason, clarificationId },
     });
     await transaction.interviewSession.update({
       where: { id: input.sessionId },
@@ -388,20 +432,46 @@ async function applyInterpretation(
 }
 
 async function finalizeResponse(
-  prisma: PrismaClient,
+  dependencies: InterviewDependencies,
   input: { sessionId: string; userId: string; idempotencyKey: string; scope: string; requestHash: string },
   interpretation: InterviewInterpretation,
   responseId: string,
   telemetry: { providerMs: number; contextMessages: number; providerTelemetry?: AIProviderInvocationTelemetry },
 ) {
+  const { prisma } = dependencies;
   const result = await prisma.$transaction(async (transaction) => {
     const response = await transaction.interviewResponse.findUniqueOrThrow({ where: { id: responseId } });
     const session = await transaction.interviewSession.findUniqueOrThrow({ where: { id: input.sessionId } });
-    if (response.questionId && interpretation.answersCurrentQuestion)
-      await transaction.interviewQuestion.update({
+    if (response.questionId && interpretation.answersCurrentQuestion) {
+      const answeredQuestion = await transaction.interviewQuestion.update({
         where: { id: response.questionId },
         data: { status: "ANSWERED", answeredAt: new Date() },
       });
+      if (answeredQuestion.clarificationId) {
+        const linked = await transaction.clarification.findFirst({
+          where: { id: answeredQuestion.clarificationId, projectId: session.projectId, status: "OPEN" },
+        });
+        if (linked) {
+          await transaction.clarification.update({
+            where: { id: linked.id },
+            data: { status: "RESOLVED" },
+          });
+          await transaction.auditEvent.create({
+            data: {
+              projectId: session.projectId,
+              actorId: input.userId,
+              action: "CLARIFICATION_RESOLVED",
+              metadata: {
+                clarificationId: linked.id,
+                sourceMessageId: response.sourceMessageId,
+                answer: response.content,
+                reconciledFromInterviewQuestionId: answeredQuestion.id,
+              },
+            },
+          });
+        }
+      }
+    }
     const status: "ACTIVE" | "PAUSED" | "NEEDS_HUMAN_REVIEW" =
       interpretation.conversationAction === "PAUSE"
         ? "PAUSED"
@@ -478,14 +548,27 @@ async function finalizeResponse(
     !interpretation.requiresHumanReview
   )
     await ensureNextQuestion(prisma, input.sessionId);
-  const session = await getInterviewView(prisma, input.sessionId);
+  let session = await getInterviewView(prisma, input.sessionId);
+  let analysisStatus: "SUCCEEDED" | "FAILED" | "IN_PROGRESS" = "SUCCEEDED";
+  try {
+    await runProjectAnalysis(
+      dependencies,
+      { projectId: result.projectId, idempotencyKey: `interview-analysis-${input.sessionId}-${session.stateVersion}` },
+    );
+  } catch (error) {
+    analysisStatus = error instanceof AppError && error.code === "ANALYSIS_IN_PROGRESS" ? "IN_PROGRESS" : "FAILED";
+  }
+  if (interpretation.intent !== "CONTRADICTORY" && !interpretation.requiresHumanReview) {
+    await ensureNextQuestion(prisma, input.sessionId);
+    session = await getInterviewView(prisma, input.sessionId);
+  }
   const report = await enqueueReportRefresh(prisma, result.projectId, session.stateVersion);
   const requirements = await prisma.requirement.findMany({
     where: { projectId: result.projectId },
     orderBy: { createdAt: "asc" },
     include: { evidence: true },
   });
-  return { session, response: { id: responseId, status: "PROCESSED", interpretation }, requirements, report };
+  return { session, response: { id: responseId, status: "PROCESSED", interpretation }, requirements, report, analysisStatus };
 }
 
 export function withAssistantMessage(interpretation: InterviewInterpretation): InterviewInterpretation {

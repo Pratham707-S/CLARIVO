@@ -7,6 +7,7 @@ import { ClientShell } from "@/components/client/ClientShell";
 import { GlassCard, GradientButton } from "@/components/dashboard/glass-primitives";
 import { useClientPortalData } from "@/hooks/use-client-portal";
 import { clientAuthenticatedApi } from "@/lib/api/client-portal";
+import { publicIntakeApi } from "@/lib/api/intake-endpoints";
 import { ClarivoApiError } from "@/lib/api/errors";
 import { createIdempotencyKey } from "@/lib/client/intake-session-store";
 
@@ -54,10 +55,19 @@ export default function ClientActionsPage() {
     setSubmittingId(clarificationId);
     setError(null);
     try {
-      await clientAuthenticatedApi.answerClarification(selectedProjectId, clarificationId, {
-        status: "RESOLVED",
-        answer,
-      });
+      if (intakeSession?.mode === "public" && intakeSession.sessionToken) {
+        await publicIntakeApi.answerClarification(
+          intakeSession.sessionId,
+          intakeSession.sessionToken,
+          clarificationId,
+          answer,
+        );
+      } else {
+        await clientAuthenticatedApi.answerClarification(selectedProjectId, clarificationId, {
+          status: "RESOLVED",
+          answer,
+        });
+      }
       setAnswers((prev) => ({ ...prev, [clarificationId]: "" }));
       await refresh();
     } catch (err) {
@@ -74,16 +84,29 @@ export default function ClientActionsPage() {
     setSubmittingId(action.id);
     setError(null);
     try {
-      await clientAuthenticatedApi.submitInterviewResponse(
-        selectedProjectId,
-        action.sessionId,
-        {
-          content: answer,
-          expectedStateVersion: action.expectedStateVersion,
-          questionId: action.questionId,
-        },
-        createIdempotencyKey("revisit-question"),
-      );
+      if (intakeSession?.mode === "public" && intakeSession.sessionToken) {
+        await publicIntakeApi.message(
+          intakeSession.sessionId,
+          intakeSession.sessionToken,
+          {
+            content: answer,
+            expectedStateVersion: action.expectedStateVersion,
+            questionId: action.questionId,
+          },
+          createIdempotencyKey("revisit-public-question"),
+        );
+      } else {
+        await clientAuthenticatedApi.submitInterviewResponse(
+          selectedProjectId,
+          action.sessionId,
+          {
+            content: answer,
+            expectedStateVersion: action.expectedStateVersion,
+            questionId: action.questionId,
+          },
+          createIdempotencyKey("revisit-question"),
+        );
+      }
       setAnswers((prev) => ({ ...prev, [action.id]: "" }));
       await refresh();
     } catch (err) {
@@ -179,60 +202,60 @@ export default function ClientActionsPage() {
             ))}
 
             {nonClarificationActions.map((action) => (
-                <GlassCard
-                  key={action.id}
-                  className="flex flex-col justify-between gap-3 p-5 sm:flex-row sm:items-center"
-                >
-                  <div className="flex items-start gap-3">
-                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#f5f3ff] text-[#5b3fd6]">
-                      <BellDot className="h-4.5 w-4.5" />
-                    </div>
-                    <div>
-                      <span className="text-[11px] font-bold tracking-wide text-[#5b3fd6] uppercase">
-                        {actionLabel(action.type)}
-                      </span>
-                      <p className="mt-0.5 text-[14px] font-semibold text-[#0f172a]">{action.description}</p>
-                    </div>
+              <GlassCard
+                key={action.id}
+                className="flex flex-col justify-between gap-3 p-5 sm:flex-row sm:items-center"
+              >
+                <div className="flex items-start gap-3">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#f5f3ff] text-[#5b3fd6]">
+                    <BellDot className="h-4.5 w-4.5" />
                   </div>
-                  {action.type === "REVISIT_SKIPPED_QUESTION" ? (
-                    <div className="flex w-full flex-col gap-2 sm:w-auto sm:min-w-[300px]">
-                      <input
-                        type="text"
-                        value={answers[action.id] ?? ""}
-                        onChange={(e) => setAnswers((prev) => ({ ...prev, [action.id]: e.target.value }))}
-                        placeholder="Answer this open question..."
-                        className="rounded-[10px] border border-white/90 bg-white/90 px-3.5 py-2 text-[13px] text-[#0f172a] focus:border-[#7047EB] focus:outline-none"
-                      />
-                      <GradientButton
-                        size="sm"
-                        disabled={submittingId === action.id || !(answers[action.id] ?? "").trim()}
-                        onClick={() => void handleAnswerSkippedQuestion(action)}
-                      >
-                        {submittingId === action.id ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <Send className="h-3.5 w-3.5" />
-                        )}
-                        <span>Save my answer</span>
-                      </GradientButton>
-                    </div>
-                  ) : (
-                    <Link
-                      href={
-                        action.type === "REVIEW_AGREEMENT"
-                          ? `/client/agreement?projectId=${encodeURIComponent(selectedProjectId ?? "")}`
-                          : `/client/interview?projectId=${encodeURIComponent(selectedProjectId ?? "")}`
-                      }
-                      className="shrink-0"
+                  <div>
+                    <span className="text-[11px] font-bold tracking-wide text-[#5b3fd6] uppercase">
+                      {actionLabel(action.type)}
+                    </span>
+                    <p className="mt-0.5 text-[14px] font-semibold text-[#0f172a]">{action.description}</p>
+                  </div>
+                </div>
+                {action.type === "REVISIT_SKIPPED_QUESTION" ? (
+                  <div className="flex w-full flex-col gap-2 sm:w-auto sm:min-w-[300px]">
+                    <input
+                      type="text"
+                      value={answers[action.id] ?? ""}
+                      onChange={(e) => setAnswers((prev) => ({ ...prev, [action.id]: e.target.value }))}
+                      placeholder="Answer this open question..."
+                      className="rounded-[10px] border border-white/90 bg-white/90 px-3.5 py-2 text-[13px] text-[#0f172a] focus:border-[#7047EB] focus:outline-none"
+                    />
+                    <GradientButton
+                      size="sm"
+                      disabled={submittingId === action.id || !(answers[action.id] ?? "").trim()}
+                      onClick={() => void handleAnswerSkippedQuestion(action)}
                     >
-                      <GradientButton size="sm">
-                        <span>Take Action</span>
-                        <ArrowRight className="h-3.5 w-3.5" />
-                      </GradientButton>
-                    </Link>
-                  )}
-                </GlassCard>
-              ))}
+                      {submittingId === action.id ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Send className="h-3.5 w-3.5" />
+                      )}
+                      <span>Save my answer</span>
+                    </GradientButton>
+                  </div>
+                ) : (
+                  <Link
+                    href={
+                      action.type === "REVIEW_AGREEMENT"
+                        ? `/client/agreement?projectId=${encodeURIComponent(selectedProjectId ?? "")}`
+                        : `/client/interview?projectId=${encodeURIComponent(selectedProjectId ?? "")}`
+                    }
+                    className="shrink-0"
+                  >
+                    <GradientButton size="sm">
+                      <span>Take Action</span>
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </GradientButton>
+                  </Link>
+                )}
+              </GlassCard>
+            ))}
           </>
         )}
       </div>

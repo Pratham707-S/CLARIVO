@@ -10,6 +10,12 @@ import {
   type TelegramPollingClient,
   type TelegramBotClient,
 } from "../src/integrations/telegram.js";
+import {
+  claimPublicIntakeSession,
+  createIntakeLink,
+  createPublicIntakeTelegramLinkFromSession,
+  createPublicIntakeTelegramLinkFromToken,
+} from "../src/application/intake.js";
 import { MockAIProvider } from "../src/integrations/ai/mock.js";
 
 const prisma = createPrismaClient();
@@ -216,5 +222,237 @@ describe("Telegram interview integration", () => {
       "REVOKED",
     );
     expect(session.stateVersion).toBeGreaterThan(0);
+  });
+
+  it("handles invalid/reused links, /start, /status, /skip, /complete, and multi-project continuity", async () => {
+    const suffix = Date.now().toString();
+    const owner = await prisma.user.create({
+      data: { email: `tg-flow-owner-${suffix}@example.com`, passwordHash: "test" },
+    });
+    const client = await prisma.user.create({
+      data: { email: `tg-flow-client-${suffix}@example.com`, passwordHash: "test" },
+    });
+    const projectA = await prisma.project.create({
+      data: {
+        name: "Project Alpha",
+        members: {
+          create: [
+            { userId: owner.id, role: "OWNER" },
+            { userId: client.id, role: "CLIENT" },
+          ],
+        },
+      },
+    });
+    const projectB = await prisma.project.create({
+      data: {
+        name: "Project Beta",
+        members: {
+          create: [
+            { userId: owner.id, role: "OWNER" },
+            { userId: client.id, role: "CLIENT" },
+          ],
+        },
+      },
+    });
+
+    const bot = new FakeTelegramBot();
+    const provider = new MockAIProvider({
+      projectObjective: "Booking portal",
+      requirements: [],
+      clarificationQuestions: [],
+      clientResponsibilities: [],
+      scopeAmbiguities: [],
+      briefDraft: {
+        objective: "Booking portal",
+        scope: [],
+        deliverables: [],
+        nonFunctionalRequirements: [],
+        clientResponsibilities: [],
+        unresolvedDecisions: [],
+      },
+    });
+
+    // Invalid token -> friendly message, does not link
+    await processTelegramUpdate(prisma, bot, provider, {
+      update_id: 8001,
+      message: { message_id: 1, text: "/start invalid-token-xyz", chat: { id: 77001 }, from: { id: 55 } },
+    });
+    expect(bot.messages.at(-1)?.text).toContain("invalid, already used, or expired");
+
+    // Valid token for Project A
+    const linkA = await createTelegramLinkToken(prisma, {
+      projectId: projectA.id,
+      actorId: owner.id,
+      clientUserId: client.id,
+    });
+    await processTelegramUpdate(prisma, bot, provider, {
+      update_id: 8002,
+      message: { message_id: 2, text: `/start ${linkA.token}`, chat: { id: 77001 }, from: { id: 55 } },
+    });
+    expect(bot.messages.at(-1)?.text).toContain("Project Alpha");
+
+    // Reused token -> rejected with friendly message
+    await processTelegramUpdate(prisma, bot, provider, {
+      update_id: 8003,
+      message: { message_id: 3, text: `/start ${linkA.token}`, chat: { id: 77001 }, from: { id: 55 } },
+    });
+    expect(bot.messages.at(-1)?.text).toContain("invalid, already used, or expired");
+
+    // Bare /start does not submit as a SourceMessage
+    await processTelegramUpdate(prisma, bot, provider, {
+      update_id: 8004,
+      message: { message_id: 4, text: "/start", chat: { id: 77001 }, from: { id: 55 } },
+    });
+    expect(
+      await prisma.sourceMessage.count({ where: { projectId: projectA.id, content: "/start" } }),
+    ).toBe(0);
+
+    // /status reports active project
+    await processTelegramUpdate(prisma, bot, provider, {
+      update_id: 8005,
+      message: { message_id: 5, text: "/status", chat: { id: 77001 }, from: { id: 55 } },
+    });
+    expect(bot.messages.at(-1)?.text).toContain("Project: Project Alpha");
+
+    // /skip skips open question without treating "/skip" as an answer
+    const sessionA = await prisma.interviewSession.findFirstOrThrow({ where: { projectId: projectA.id } });
+    if (!(await prisma.interviewQuestion.findFirst({ where: { sessionId: sessionA.id, status: "OPEN" } }))) {
+      await prisma.interviewQuestion.create({
+        data: { sessionId: sessionA.id, sequence: 1, question: "Which payment provider?", priority: "HIGH" },
+      });
+    }
+    await processTelegramUpdate(prisma, bot, provider, {
+      update_id: 8006,
+      message: { message_id: 6, text: "/skip", chat: { id: 77001 }, from: { id: 55 } },
+    });
+    expect(bot.messages.at(-1)?.text).toContain("pending clarification");
+    expect(await prisma.sourceMessage.count({ where: { projectId: projectA.id, content: "/skip" } })).toBe(0);
+
+    // /complete marks session COMPLETED
+    await processTelegramUpdate(prisma, bot, provider, {
+      update_id: 8007,
+      message: { message_id: 7, text: "/complete", chat: { id: 77001 }, from: { id: 55 } },
+    });
+    expect(bot.messages.at(-1)?.text).toContain("now complete");
+    expect((await prisma.interviewSession.findUniqueOrThrow({ where: { id: sessionA.id } })).status).toBe("COMPLETED");
+
+    // Link Project B from the same chatId -> switches active project to Project Beta
+    const linkB = await createTelegramLinkToken(prisma, {
+      projectId: projectB.id,
+      actorId: owner.id,
+      clientUserId: client.id,
+    });
+    await processTelegramUpdate(prisma, bot, provider, {
+      update_id: 8008,
+      message: { message_id: 8, text: `/start ${linkB.token}`, chat: { id: 77001 }, from: { id: 55 } },
+    });
+    expect(bot.messages.at(-1)?.text).toContain("Project Beta");
+
+    await processTelegramUpdate(prisma, bot, provider, {
+      update_id: 8009,
+      message: { message_id: 9, text: "Project Beta needs staff scheduling.", chat: { id: 77001 }, from: { id: 55 } },
+    });
+    expect(
+      await prisma.sourceMessage.findFirst({
+        where: { projectId: projectB.id, channel: "telegram", content: "Project Beta needs staff scheduling." },
+      }),
+    ).not.toBeNull();
+    expect(
+      await prisma.sourceMessage.findFirst({
+        where: { projectId: projectA.id, content: "Project Beta needs staff scheduling." },
+      }),
+    ).toBeNull();
+  });
+
+  it("supports public intake-to-Telegram linking without granting CLIENT membership or allowing post-claim hijacking", async () => {
+    const suffix = Date.now().toString();
+    const owner = await prisma.user.create({
+      data: { email: `tg-pub-owner-${suffix}@example.com`, passwordHash: "test" },
+    });
+    const registeredClient = await prisma.user.create({
+      data: { email: `tg-pub-client-${suffix}@example.com`, passwordHash: "test" },
+    });
+
+    const intakeLink = await createIntakeLink(prisma, {
+      ownerUserId: owner.id,
+      expiresInHours: 24,
+    });
+
+    // 1. Generate Telegram link directly from fresh public intake token
+    const started = await createPublicIntakeTelegramLinkFromToken(prisma, {
+      token: intakeLink.token,
+      projectName: "Public Intake Telegram Project",
+      idempotencyKey: `pub-tg-start-${suffix}`,
+    });
+    expect(started.sessionToken).toBeTruthy();
+    expect(started.telegram.token).toBeTruthy();
+
+    // Public Telegram flow MUST NOT grant CLIENT membership
+    expect(
+      await prisma.projectMember.count({ where: { projectId: started.project.id, role: "CLIENT" } }),
+    ).toBe(0);
+
+    // 2. Connect Telegram chat using the public intake Telegram token
+    const bot = new FakeTelegramBot();
+    const provider = new MockAIProvider({
+      projectObjective: "Public intake Telegram project",
+      requirements: [],
+      clarificationQuestions: [],
+      clientResponsibilities: [],
+      scopeAmbiguities: [],
+      briefDraft: {
+        objective: "Public intake Telegram project",
+        scope: [],
+        deliverables: [],
+        nonFunctionalRequirements: [],
+        clientResponsibilities: [],
+        unresolvedDecisions: [],
+      },
+    });
+    await processTelegramUpdate(prisma, bot, provider, {
+      update_id: 9101,
+      message: { message_id: 1, text: `/start ${started.telegram.token}`, chat: { id: 99101 }, from: { id: 881 } },
+    });
+    expect(bot.messages.at(-1)?.text).toContain("Public Intake Telegram Project");
+
+    // 3. Send a discovery message on Telegram -> persisted to the same IntakeSession's project
+    await processTelegramUpdate(prisma, bot, provider, {
+      update_id: 9102,
+      message: {
+        message_id: 2,
+        text: "Clients should book appointments and pay a deposit.",
+        chat: { id: 99101 },
+        from: { id: 881 },
+      },
+    });
+    expect(
+      await prisma.sourceMessage.findFirst({
+        where: {
+          projectId: started.project.id,
+          channel: "telegram",
+          content: "Clients should book appointments and pay a deposit.",
+        },
+      }),
+    ).not.toBeNull();
+
+    // 4. Generate another Telegram link from the active public session
+    const refreshedLink = await createPublicIntakeTelegramLinkFromSession(prisma, {
+      sessionId: started.session.id,
+      sessionToken: started.sessionToken,
+    });
+    expect(refreshedLink.telegram.token).toBeTruthy();
+
+    // 5. Once a registered client claims the public session, public session cannot generate new Telegram links
+    await claimPublicIntakeSession(prisma, {
+      sessionId: started.session.id,
+      sessionToken: started.sessionToken,
+      userId: registeredClient.id,
+    });
+    await expect(
+      createPublicIntakeTelegramLinkFromSession(prisma, {
+        sessionId: started.session.id,
+        sessionToken: started.sessionToken,
+      }),
+    ).rejects.toThrow(/already linked to a registered client/i);
   });
 });

@@ -84,6 +84,14 @@ export async function apiRequest<TResponse>(path: string, options: ApiRequestOpt
 
   if (!response.ok) {
     if (isBackendErrorPayload(payload)) {
+      if (response.status === 403 && typeof window !== "undefined") {
+        const pathname = window.location.pathname;
+        if (payload.error.code === "DEVELOPER_PORTAL_ROLE_REQUIRED" && pathname.startsWith("/dashboard")) {
+          window.location.replace("/client/entry");
+        } else if (payload.error.code === "CLIENT_PORTAL_ROLE_REQUIRED" && pathname.startsWith("/client")) {
+          window.location.replace("/dashboard");
+        }
+      }
       throw new ClarivoApiError({
         status: response.status,
         code: payload.error.code,

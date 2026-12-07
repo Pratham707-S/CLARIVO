@@ -9,6 +9,21 @@ export type EvidenceValidation = {
   reason?: string;
 };
 
+/** Resolve only a unique exact quotation; ambiguous or missing quotes stay invalid. */
+export function resolveEvidenceOffsets(candidate: EvidenceCandidate, message: AnalysisSourceMessage | undefined) {
+  if (!message) return candidate;
+  const characters = Array.from(message.content);
+  const quotationCharacters = Array.from(candidate.quotation);
+  const matches: number[] = [];
+  for (let index = 0; index <= characters.length - quotationCharacters.length; index += 1)
+    if (quotationCharacters.every((character, offset) => characters[index + offset] === character)) matches.push(index);
+  if (matches.length !== 1) return candidate;
+  const startOffset = matches[0]!;
+  const endOffset = startOffset + quotationCharacters.length;
+  const current = characters.slice(candidate.startOffset, candidate.endOffset).join("");
+  return current === candidate.quotation ? candidate : { ...candidate, startOffset, endOffset };
+}
+
 export function validateEvidence(
   candidate: EvidenceCandidate,
   message: AnalysisSourceMessage | undefined,

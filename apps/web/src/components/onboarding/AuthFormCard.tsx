@@ -9,6 +9,8 @@ import { CenterLightBeam } from "@/components/backgrounds/CenterLightBeam";
 import { ExperimentABackground } from "@/components/backgrounds/ExperimentABackground";
 import { ClarivoLogo } from "@/components/shared/ClarivoLogo";
 import { ClarivoApiError, clarivoApi } from "@/lib/api";
+import { publicIntakeApi } from "@/lib/api/intake-endpoints";
+import { loadStoredIntakeSession, saveStoredIntakeSession } from "@/lib/client/intake-session-store";
 
 interface AuthFormCardProps {
   mode: "login" | "signup";
@@ -28,7 +30,12 @@ export function AuthFormCard({ mode }: AuthFormCardProps) {
 
   const isLogin = mode === "login";
   const safeNext = getSafeRedirectTarget(searchParams.get("next"));
-  const nextQuery = searchParams.get("next") ? `?next=${encodeURIComponent(safeNext)}` : "";
+  const claimIntake = searchParams.get("claimIntake") === "1";
+  const nextQuery = searchParams.get("next")
+    ? `?next=${encodeURIComponent(safeNext)}${claimIntake ? "&claimIntake=1" : ""}`
+    : claimIntake
+      ? "?claimIntake=1"
+      : "";
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -99,8 +106,42 @@ export function AuthFormCard({ mode }: AuthFormCardProps) {
 
     clearTimeout(coldStartTimer);
     setColdStartNotice(false);
+
+    let redirectTarget = safeNext;
+    if (redirectTarget === "/client/dashboard" || redirectTarget === "/client") {
+      redirectTarget = "/client/entry";
+    }
+    const storedIntake = loadStoredIntakeSession();
+    if (
+      storedIntake?.mode === "public" &&
+      storedIntake.sessionToken &&
+      (claimIntake || safeNext.startsWith("/client"))
+    ) {
+      try {
+        const claimed = await publicIntakeApi.claim(storedIntake.sessionId, storedIntake.sessionToken);
+        const rest = { ...storedIntake };
+        delete rest.sessionToken;
+        saveStoredIntakeSession({
+          ...rest,
+          mode: "authenticated",
+          projectId: claimed.projectId,
+          updatedAt: new Date().toISOString(),
+        });
+        if (!redirectTarget.includes("projectId=")) {
+          const sep = redirectTarget.includes("?") ? "&" : "?";
+          redirectTarget = `${redirectTarget}${sep}projectId=${encodeURIComponent(claimed.projectId)}`;
+        }
+      } catch (claimErr) {
+        if (claimErr instanceof ClarivoApiError && claimErr.status === 409) {
+          setSubmitting(false);
+          setError(claimErr.message);
+          return;
+        }
+      }
+    }
+
     setSubmitting(false);
-    router.push(safeNext);
+    router.push(redirectTarget);
     router.refresh();
   }
 
@@ -138,6 +179,11 @@ export function AuthFormCard({ mode }: AuthFormCardProps) {
               ? "Access your AI Business Analyst workspace, client interviews, and requirement briefs."
               : "Start turning messy client conversations into evidence-backed project blueprints."}
           </p>
+          {claimIntake || safeNext.startsWith("/client") ? (
+            <p className="mt-2.5 rounded-xl border border-indigo-200/80 bg-indigo-50/80 px-3 py-2 text-[12px] font-medium text-[#3730a3]">
+              Sign in or create a client account to connect your discovery project and review agreements.
+            </p>
+          ) : null}
 
           <form onSubmit={handleSubmit} noValidate className="mt-6 space-y-4">
             <div>

@@ -414,9 +414,10 @@ export function ProblemStorySection({ inspectProgress = null }: ProblemStorySect
 
   return (
     <section
+      id="how-it-works"
       ref={sectionRef}
       aria-labelledby="problem-heading"
-      className="relative z-10 mx-auto flex w-full max-w-[1200px] flex-col items-center px-4 py-8 sm:px-6 md:py-10"
+      className="relative z-10 mx-auto flex w-full max-w-[1200px] scroll-mt-24 flex-col items-center px-4 py-8 sm:px-6 md:py-10"
     >
       <div ref={sceneRef} className="relative flex w-full flex-col items-center">
         {/* Chapter 01 Problem Header */}

@@ -22,7 +22,8 @@ export function technicalPlanningRouter(dependencies: {
   router.get("/api/v1/projects/:projectId/technical-plan", async (request, response, next) => {
     try {
       const projectId = param(request.params.projectId);
-      await projectMembership(dependencies.prisma, projectId, request.user!.id);
+      const membership = await projectMembership(dependencies.prisma, projectId, request.user!.id);
+      requireRole(membership.role, ["OWNER", "COLLABORATOR"]);
       response.json({ plan: await latestTechnicalPlan(dependencies.prisma, projectId) });
     } catch (error) {
       next(error);

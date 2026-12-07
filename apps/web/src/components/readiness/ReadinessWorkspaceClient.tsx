@@ -160,7 +160,7 @@ export function ReadinessWorkspaceClient() {
       onSelectNav={navigate}
       searchQuery=""
       onSearchChange={() => undefined}
-      onNewProject={() => router.push("/dashboard")}
+      onNewProject={() => router.push("/dashboard?newProject=1")}
       user={user}
       isDemoWorkspace={isDemoWorkspace}
       showAnalystPanel={false}

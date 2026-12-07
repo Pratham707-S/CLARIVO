@@ -173,6 +173,45 @@ export interface ClientAuditEvent {
   createdAt: string;
 }
 
+export interface ClientTechnicalPlanView {
+  id: string;
+  projectId: string;
+  status: "APPROVED";
+  model: string;
+  recommendations: Record<string, unknown>;
+  createdAt?: string;
+  updatedAt: string;
+}
+
+export interface ClientDependencyView {
+  id: string;
+  fromRequirementId: string;
+  toRequirementId: string | null;
+  description: string;
+  status: string;
+  source: string;
+}
+
+export interface ClientRequirementChangeView {
+  id: string;
+  requirementId: string;
+  version: number;
+  description: string;
+  category: RequirementCategory;
+  classification: RequirementClassification;
+  changeReason: string | null;
+  createdAt: string;
+  previousDescription?: string | null;
+  requirement?: {
+    id: string;
+    description: string;
+    category: RequirementCategory;
+    classification: RequirementClassification;
+    approvalStatus: string;
+    version: number;
+  };
+}
+
 export interface ClientViewResponse {
   project: {
     id: string;
@@ -188,9 +227,18 @@ export interface ClientViewResponse {
   } | null;
   requirements: ClientRequirement[];
   clarifications: ClientClarification[];
-  brief: BriefDraftView | null;
+  brief: (BriefDraftView & { version?: number }) | null;
   latestSharedSnapshot: BriefSnapshotView | null;
   agreement: ProjectAgreementView | null;
+  report?: ReportStatusView | null;
+  approvedTechnicalPlan?: ClientTechnicalPlanView | null;
+  dependencies?: ClientDependencyView[];
+  requirementChanges?: ClientRequirementChangeView[];
+  readinessSummary?: {
+    status: "READY" | "BLOCKED" | "NEEDS_REVIEW";
+    blockingCount: number;
+    pendingApprovalCount: number;
+  } | null;
   activity: ClientAuditEvent[];
 }
 
@@ -280,12 +328,18 @@ export const clientAuthenticatedApi = {
     projectId: string,
     snapshotId: string,
     input: { snapshotVersion: number; decision: "APPROVED" | "REJECTED"; reason?: string },
+    idempotencyKey?: string,
   ) =>
     apiRequest<{ agreement: ProjectAgreementView }>(
       `/api/v1/projects/${encodeURIComponent(projectId)}/brief-snapshots/${encodeURIComponent(snapshotId)}/approval/client`,
       {
         method: "POST",
         body: input,
+        idempotencyKey:
+          idempotencyKey ??
+          (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+            ? `client-approval-${crypto.randomUUID()}`
+            : `client-approval-${Date.now()}`),
       },
     ),
   reviseRequirement: (

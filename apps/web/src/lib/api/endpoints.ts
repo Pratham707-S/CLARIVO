@@ -7,6 +7,7 @@ import type {
   ReadinessResponseSchema,
 } from "@clarivo/contracts";
 import { apiRequest } from "./client";
+import { clearStoredIntakeSession } from "@/lib/client/intake-session-store";
 
 export type CredentialsInput = (typeof CredentialsSchema)["_output"];
 export type DemoDeveloperSessionResult = (typeof DemoDeveloperSessionResponseSchema)["_output"];
@@ -34,6 +35,8 @@ export interface ProjectSummary {
 export interface ProjectListResponse {
   projects: ProjectSummary[];
 }
+
+export type ProjectPortal = "developer" | "client";
 
 export interface ProjectInvitation {
   email: string;
@@ -279,11 +282,13 @@ export const clarivoApi = {
     ready: (signal?: AbortSignal) => apiRequest<ReadinessStatus>("/health/ready", signal ? { signal } : {}),
   },
   demo: {
-    createDeveloperSession: () =>
-      apiRequest<DemoDeveloperSessionResult>("/api/v1/demo/developer-session", {
+    createDeveloperSession: async () => {
+      clearStoredIntakeSession();
+      return apiRequest<DemoDeveloperSessionResult>("/api/v1/demo/developer-session", {
         method: "POST",
         includeCsrf: false,
-      }),
+      });
+    },
   },
   guest: {
     analyze: (input: GuestAnalysisInput, signal?: AbortSignal) =>
@@ -295,22 +300,31 @@ export const clarivoApi = {
       }),
   },
   auth: {
-    register: (input: CredentialsInput) =>
-      apiRequest<AuthResponse>("/api/v1/auth/register", {
+    register: async (input: CredentialsInput) => {
+      clearStoredIntakeSession();
+      return apiRequest<AuthResponse>("/api/v1/auth/register", {
         method: "POST",
         body: input,
         includeCsrf: false,
-      }),
-    login: (input: CredentialsInput) =>
-      apiRequest<AuthResponse>("/api/v1/auth/login", {
+      });
+    },
+    login: async (input: CredentialsInput) => {
+      clearStoredIntakeSession();
+      return apiRequest<AuthResponse>("/api/v1/auth/login", {
         method: "POST",
         body: input,
         includeCsrf: false,
-      }),
-    logout: () =>
-      apiRequest<void>("/api/v1/auth/logout", {
-        method: "POST",
-      }),
+      });
+    },
+    logout: async () => {
+      try {
+        await apiRequest<void>("/api/v1/auth/logout", {
+          method: "POST",
+        });
+      } finally {
+        clearStoredIntakeSession();
+      }
+    },
     me: (signal?: AbortSignal) => apiRequest<AuthResponse>("/api/v1/auth/me", signal ? { signal } : {}),
   },
   invitations: {
@@ -319,15 +333,17 @@ export const clarivoApi = {
         `/api/v1/invitations/${encodeURIComponent(token)}`,
         signal ? { signal } : {},
       ),
-    accept: (token: string, password: string) =>
-      apiRequest<{
+    accept: async (token: string, password: string) => {
+      clearStoredIntakeSession();
+      return apiRequest<{
         user: AuthUser;
         project: { id: string; name: string };
       }>(`/api/v1/invitations/${encodeURIComponent(token)}/accept`, {
         method: "POST",
         body: { password },
         includeCsrf: false,
-      }),
+      });
+    },
     create: (projectId: string, email: string, expiresInHours = 72) =>
       apiRequest<{
         member: { user: AuthUser; role: string } | null;
@@ -338,10 +354,8 @@ export const clarivoApi = {
       }),
   },
   connections: {
-    createDeveloperLink: () =>
-      apiRequest<{ url: string }>("/api/v1/developer/connections/link", { method: "POST" }),
-    revokeDeveloperLink: () =>
-      apiRequest<void>("/api/v1/developer/connections/link/revoke", { method: "POST" }),
+    createDeveloperLink: () => apiRequest<{ url: string }>("/api/v1/developer/connections/link", { method: "POST" }),
+    revokeDeveloperLink: () => apiRequest<void>("/api/v1/developer/connections/link/revoke", { method: "POST" }),
     inspectDeveloperLink: (token: string) =>
       apiRequest<{ connection: { developerId: string; status: string } }>(
         `/api/v1/developer/connections/${encodeURIComponent(token)}`,
@@ -354,7 +368,8 @@ export const clarivoApi = {
       ),
   },
   projects: {
-    list: (signal?: AbortSignal) => apiRequest<ProjectListResponse>("/api/v1/projects", signal ? { signal } : {}),
+    list: (signal?: AbortSignal, portal: ProjectPortal = "developer") =>
+      apiRequest<ProjectListResponse>(`/api/v1/projects?portal=${portal}`, signal ? { signal } : {}),
     create: (name: string, idempotencyKey: string) =>
       apiRequest<{ project: ProjectSummary }>("/api/v1/projects", {
         method: "POST",
@@ -385,6 +400,53 @@ export const clarivoApi = {
       apiRequest<{ snapshots: BriefSnapshotView[] }>(
         `/api/v1/projects/${encodeURIComponent(projectId)}/brief-snapshots`,
         signal ? { signal } : {},
+      ),
+    createSnapshot: (projectId: string, idempotencyKey: string) =>
+      apiRequest<{ snapshot: BriefSnapshotView }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/brief-snapshots`,
+        {
+          method: "POST",
+          body: {},
+          idempotencyKey,
+        },
+      ),
+    developerApproval: (
+      projectId: string,
+      snapshotId: string,
+      input: { snapshotVersion: number; decision: "APPROVED" | "REJECTED"; reason?: string },
+      idempotencyKey: string,
+    ) =>
+      apiRequest<{
+        agreement: {
+          id: string;
+          status: string;
+          snapshotId: string;
+          decisions: Array<{
+            id: string;
+            party: string;
+            decision: string;
+            snapshotVersion: number;
+            reason: string | null;
+            createdAt: string;
+          }>;
+        };
+      }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/brief-snapshots/${encodeURIComponent(snapshotId)}/approval/developer`,
+        {
+          method: "POST",
+          body: input,
+          idempotencyKey,
+        },
+      ),
+    demoClientSession: (projectId: string) =>
+      apiRequest<{ ok: boolean; user: AuthUser; projectId: string }>(
+        `/api/v1/demo/projects/${encodeURIComponent(projectId)}/client-session`,
+        { method: "POST", body: {} },
+      ),
+    demoDeveloperSession: (projectId: string) =>
+      apiRequest<{ ok: boolean; user: AuthUser; projectId: string }>(
+        `/api/v1/demo/projects/${encodeURIComponent(projectId)}/developer-session`,
+        { method: "POST", body: {} },
       ),
     agreement: (projectId: string, signal?: AbortSignal) =>
       apiRequest<{
@@ -442,6 +504,14 @@ export const clarivoApi = {
       apiRequest<{ dependencies: ProjectDependencyItem[] }>(
         `/api/v1/projects/${encodeURIComponent(projectId)}/dependencies`,
         signal ? { signal } : {},
+      ),
+    reviewDependency: (projectId: string, dependencyId: string, status: "VALIDATED" | "REJECTED") =>
+      apiRequest<{ dependency: ProjectDependencyItem }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/dependencies/${encodeURIComponent(dependencyId)}`,
+        {
+          method: "PATCH",
+          body: { status },
+        },
       ),
     readiness: (projectId: string, signal?: AbortSignal) =>
       apiRequest<{ readiness: ProjectReadiness }>(

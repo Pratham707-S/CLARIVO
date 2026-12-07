@@ -1,7 +1,8 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   Activity,
   BellDot,
@@ -11,10 +12,12 @@ import {
   HelpCircle,
   Layers,
   LayoutDashboard,
+  LogOut,
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
 import { ClarivoLogo } from "@/components/shared/ClarivoLogo";
+import { clarivoApi } from "@/lib/api/endpoints";
 import { cn } from "@/lib/utils/cn";
 import type { InterviewStatus } from "@/lib/api/client-portal";
 
@@ -62,6 +65,18 @@ export function ClientSidebar({
   compact = false,
 }: ClientSidebarProps) {
   const pathname = usePathname();
+  const router = useRouter();
+  const [signingOut, setSigningOut] = useState(false);
+
+  async function handleSignOut() {
+    if (signingOut) return;
+    setSigningOut(true);
+    try {
+      await clarivoApi.auth.logout();
+    } finally {
+      router.push("/login");
+    }
+  }
   const status = statusLabel(interviewStatus);
 
   return (
@@ -152,6 +167,15 @@ export function ClientSidebar({
         >
           <HelpCircle className="h-3.5 w-3.5" />
           <span>Contact Developer</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => void handleSignOut()}
+          disabled={signingOut}
+          className="mt-2 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-[10px] border border-[#e2e8f0] bg-white/70 px-3 py-2 text-[12px] font-semibold text-[#475569] transition hover:border-rose-200 hover:bg-rose-50/70 hover:text-rose-700 disabled:opacity-60"
+        >
+          <LogOut className="h-3.5 w-3.5" />
+          <span>{signingOut ? "Signing out..." : "Sign Out"}</span>
         </button>
       </div>
     </aside>

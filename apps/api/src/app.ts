@@ -58,11 +58,11 @@ export function createApp(
   app.use(analysisRouter({ prisma, provider, model: env.GEMINI_MODEL }));
   app.use(technicalPlanningRouter({ prisma, provider, model: env.GEMINI_MODEL }));
   app.use(analystRouter({ prisma, provider, model: env.GEMINI_MODEL }));
-  app.use(egrrRouter({ prisma }));
+  app.use(egrrRouter({ prisma, provider, model: env.GEMINI_MODEL }));
   app.use(interviewRouter({ prisma, provider, model: env.GEMINI_MODEL }));
   app.use(agreementRouter({ prisma }));
   app.use(telegramRouter({ prisma, env, provider }));
-  app.use(intakeRouter({ prisma, provider, model: env.GEMINI_MODEL }));
+  app.use(intakeRouter({ prisma, provider, model: env.GEMINI_MODEL, env }));
   app.use(reportsRouter({ prisma }));
   app.use((_request, response) =>
     response.status(404).json({

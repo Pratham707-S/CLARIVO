@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { motion, useReducedMotion } from "framer-motion";
 import {
   AlertTriangle,
@@ -22,6 +24,7 @@ import { ClientShell } from "@/components/client/ClientShell";
 import { GlassCard, GradientButton } from "@/components/dashboard/glass-primitives";
 import { useClientPortalData } from "@/hooks/use-client-portal";
 import { clientAuthenticatedApi } from "@/lib/api/client-portal";
+import { clarivoApi } from "@/lib/api/endpoints";
 import { ClarivoApiError } from "@/lib/api/errors";
 import { cn } from "@/lib/utils/cn";
 
@@ -39,13 +42,16 @@ function agreementStatusLabel(status?: string | null): string {
 }
 
 export default function ClientAgreementPage() {
+  const router = useRouter();
   const prefersReducedMotion = useReducedMotion();
-  const { loading, projects, selectedProjectId, setSelectedProjectId, clientView, actions, intakeSession, refresh } =
+  const { loading, user, projects, selectedProjectId, setSelectedProjectId, clientView, actions, intakeSession, refresh } =
     useClientPortalData();
 
   const [reason, setReason] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [switchingDeveloper, setSwitchingDeveloper] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const isDemoClient = Boolean(user?.email.startsWith("judge-client-") && user?.email.endsWith("@demo.clarivo.invalid"));
 
   const activeProjectName = clientView?.project?.name ?? intakeSession?.projectName ?? "Your Project";
   const activeStatus = clientView?.session?.status ?? intakeSession?.session?.status ?? null;
@@ -117,6 +123,19 @@ export default function ClientAgreementPage() {
       setError(err instanceof ClarivoApiError ? err.message : "Could not record your agreement decision.");
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function handleReturnToDemoDeveloper() {
+    if (!selectedProjectId) return;
+    setSwitchingDeveloper(true);
+    setError(null);
+    try {
+      await clarivoApi.projects.demoDeveloperSession(selectedProjectId);
+      router.push(`/dashboard/brief?projectId=${encodeURIComponent(selectedProjectId)}`);
+    } catch (err) {
+      setError(err instanceof ClarivoApiError ? err.message : "Could not switch back to demo developer.");
+      setSwitchingDeveloper(false);
     }
   }
 
@@ -398,21 +417,54 @@ export default function ClientAgreementPage() {
                 </div>
 
                 <div className="flex flex-wrap gap-2.5">
+                  {isDemoClient && selectedProjectId ? (
+                    <button
+                      type="button"
+                      disabled={switchingDeveloper}
+                      onClick={() => void handleReturnToDemoDeveloper()}
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-[10px] border border-indigo-200 bg-white px-3.5 py-2 text-[12.5px] font-semibold text-[#5b21b6] hover:bg-indigo-50 disabled:opacity-50"
+                    >
+                      {switchingDeveloper ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                      <span>Switch to Demo Developer</span>
+                    </button>
+                  ) : null}
                   <button
                     type="button"
-                    disabled={submitting}
+                    disabled={submitting || !user}
                     onClick={() => void handleDecision("REJECTED")}
                     className="inline-flex cursor-pointer items-center gap-1.5 rounded-[10px] border border-rose-200 bg-white px-4 py-2 text-[13px] font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
                   >
                     <XCircle className="h-4 w-4" />
                     <span>Request Changes</span>
                   </button>
-                  <GradientButton disabled={submitting} onClick={() => void handleDecision("APPROVED")}>
+                  <GradientButton disabled={submitting || !user} onClick={() => void handleDecision("APPROVED")}>
                     {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
                     <span>Approve Agreement</span>
                   </GradientButton>
                 </div>
               </div>
+
+              {!user ? (
+                <div className="mt-3 flex flex-col justify-between gap-3 rounded-[10px] border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-[12.5px] text-amber-900 sm:flex-row sm:items-center">
+                  <span>
+                    Official agreement sign-off requires a registered client account linked to this project.
+                  </span>
+                  <div className="flex shrink-0 gap-2">
+                    <Link
+                      href={`/login?next=${encodeURIComponent(`/client/agreement${selectedProjectId ? `?projectId=${selectedProjectId}` : ""}`)}&claimIntake=1`}
+                      className="rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-[12px] font-semibold text-[#0f172a] hover:bg-amber-100/50"
+                    >
+                      Sign In
+                    </Link>
+                    <Link
+                      href={`/signup?next=${encodeURIComponent(`/client/agreement${selectedProjectId ? `?projectId=${selectedProjectId}` : ""}`)}&claimIntake=1`}
+                      className="rounded-lg bg-[#7C3AED] px-3 py-1.5 text-[12px] font-semibold text-white hover:brightness-105"
+                    >
+                      Create Account
+                    </Link>
+                  </div>
+                </div>
+              ) : null}
 
               {error ? (
                 <div className="mt-3 rounded-[10px] border border-rose-200 bg-rose-50 px-3.5 py-2 text-[12.5px] text-rose-900">

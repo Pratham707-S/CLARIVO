@@ -130,7 +130,7 @@ export function DeveloperProjectShell({
       onSelectNav={data.navigate}
       searchQuery=""
       onSearchChange={() => undefined}
-      onNewProject={() => data.router.push("/dashboard")}
+      onNewProject={() => data.router.push("/dashboard?newProject=1")}
       user={data.user}
       isDemoWorkspace={isDemoWorkspace}
       showAnalystPanel={false}

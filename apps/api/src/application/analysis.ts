@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import { AnalysisOutputSchema, type AnalysisOutput } from "@clarivo/contracts";
 import { AppError } from "../http/errors.js";
-import { validateEvidence } from "./evidence.js";
+import { filterNewClarifications, reconcileProjectClarifications } from "./clarification-reconciliation.js";
+import { resolveEvidenceOffsets, validateEvidence } from "./evidence.js";
 import { AIProviderError, type AIProvider } from "../integrations/ai/provider.js";
 import { writeVersion } from "./egrr.js";
 
@@ -26,9 +27,10 @@ export async function analyzeGuestRequest(
     const output = parsedOutput.data;
     const requirements = output.requirements.map((candidate) => {
       const evidence = candidate.evidence.map((item) => {
-        const validation = validateEvidence(item, sourceMessage, candidate.description);
+        const normalized = resolveEvidenceOffsets(item, sourceMessage);
+        const validation = validateEvidence(normalized, sourceMessage, candidate.description);
         return {
-          ...item,
+          ...normalized,
           validationStatus: validation.status,
           semanticSupport: validation.semanticSupport,
           sourceContentHash: validation.sourceContentHash,
@@ -104,7 +106,7 @@ function formatGuestBrief(
 
 export async function runProjectAnalysis(
   dependencies: Dependencies,
-  input: { projectId: string; idempotencyKey: string },
+  input: { projectId: string; idempotencyKey: string; force?: boolean },
 ) {
   const messages = await dependencies.prisma.sourceMessage.findMany({
     where: { projectId: input.projectId },
@@ -118,6 +120,22 @@ export async function runProjectAnalysis(
     )
     .digest("hex");
   const scope = `analysis:start:${input.projectId}`;
+  const completedForSameSource = input.force
+    ? null
+    : await dependencies.prisma.analysisRun.findFirst({
+        where: { projectId: input.projectId, requestHash, status: "SUCCEEDED" },
+        orderBy: { completedAt: "desc" },
+      });
+  if (completedForSameSource) {
+    const [requirementCount, invalidEvidenceCount] = await Promise.all([
+      dependencies.prisma.requirement.count({ where: { projectId: input.projectId } }),
+      dependencies.prisma.requirementEvidence.count({
+        where: { requirement: { projectId: input.projectId }, validationStatus: "INVALID" },
+      }),
+    ]);
+    if (requirementCount > 0 && invalidEvidenceCount === 0)
+      return { analysisRunId: completedForSameSource.id, status: "SUCCEEDED", requirementCount };
+  }
   const existing = await dependencies.prisma.idempotencyRecord.findUnique({
     where: { scope_key: { scope, key: input.idempotencyKey } },
   });
@@ -169,7 +187,7 @@ export async function runProjectAnalysis(
     const parsed = AnalysisOutputSchema.safeParse(providerOutput);
     if (!parsed.success)
       throw new AIProviderError("INVALID_AI_OUTPUT", "The AI response did not match the required structure.");
-    return await persistAnalysis(
+    const result = await persistAnalysis(
       dependencies.prisma,
       input.projectId,
       runId,
@@ -178,6 +196,12 @@ export async function runProjectAnalysis(
       parsed.data,
       messages,
     );
+    await reconcileProjectClarifications(dependencies.prisma, {
+      projectId: input.projectId,
+      messages,
+      openQuestionsFromAnalysis: parsed.data.clarificationQuestions,
+    });
+    return result;
   } catch (error) {
     await dependencies.prisma
       .$transaction([
@@ -220,7 +244,10 @@ async function persistAnalysis(
   return prisma.$transaction(async (transaction) => {
     const createdRequirements = [];
     for (const candidate of output.requirements) {
-      const validations = candidate.evidence.map((evidence) =>
+      const normalizedEvidence = candidate.evidence.map((evidence) =>
+        resolveEvidenceOffsets(evidence, messages.find((message) => message.id === evidence.sourceMessageId)),
+      );
+      const validations = normalizedEvidence.map((evidence) =>
         validateEvidence(
           evidence,
           messages.find((message) => message.id === evidence.sourceMessageId),
@@ -230,6 +257,171 @@ async function persistAnalysis(
       const validEvidence = validations.filter((item) => item.status === "VALID");
       const classification =
         candidate.classification === "CONFIRMED" && validEvidence.length === 0 ? "UNCLEAR" : candidate.classification;
+      let existingRequirement = await transaction.requirement.findFirst({
+        where: {
+          projectId,
+          description: candidate.description,
+        },
+        include: { evidence: true },
+      });
+      if (!existingRequirement) {
+        const projectRequirements = await transaction.requirement.findMany({
+          where: { projectId, category: candidate.category },
+          include: { evidence: true },
+        });
+        existingRequirement =
+          projectRequirements.find((item) => isSemanticallySimilar(item.description, candidate.description)) ?? null;
+      }
+      if (existingRequirement) {
+        const existingTokens = tokenizeDescription(existingRequirement.description);
+        const candidateTokens = tokenizeDescription(candidate.description);
+        let addedTokens = 0;
+        for (const token of candidateTokens) {
+          if (!existingTokens.has(token)) addedTokens += 1;
+        }
+        const materiallyExtends =
+          candidate.description.trim() !== existingRequirement.description.trim() &&
+          addedTokens >= 2 &&
+          validations.some((v) => v.status === "VALID");
+
+        const targetVersion = materiallyExtends ? existingRequirement.version + 1 : existingRequirement.version;
+        const newEvidence: Array<{
+          requirementId: string;
+          sourceMessageId: string;
+          quotation: string;
+          startOffset: number;
+          endOffset: number;
+          version: number;
+          validationStatus: "VALID" | "INVALID";
+          semanticSupport: boolean;
+          sourceContentHash: string;
+          validationReason?: string;
+        }> = [];
+        for (const [index, evidence] of normalizedEvidence.entries()) {
+          const validation = validations[index]!;
+          const current = existingRequirement.evidence.find(
+            (item) =>
+              item.version === existingRequirement.version &&
+              item.sourceMessageId === evidence.sourceMessageId &&
+              item.quotation === evidence.quotation,
+          );
+          if (!materiallyExtends && current && current.validationStatus === "INVALID" && validation.status === "VALID")
+            await transaction.requirementEvidence.update({
+              where: { id: current.id },
+              data: {
+                startOffset: evidence.startOffset,
+                endOffset: evidence.endOffset,
+                validationStatus: validation.status,
+                semanticSupport: validation.semanticSupport,
+                sourceContentHash: validation.sourceContentHash,
+                validationReason: null,
+              },
+            });
+          else if (!current || materiallyExtends)
+            newEvidence.push({
+              requirementId: existingRequirement.id,
+              ...evidence,
+              version: targetVersion,
+              validationStatus: validation.status,
+              semanticSupport: validation.semanticSupport,
+              sourceContentHash: validation.sourceContentHash,
+              ...(validation.reason ? { validationReason: validation.reason } : {}),
+            });
+        }
+
+        if (materiallyExtends) {
+          // Preserve prior-version evidence on the new version and record a full RequirementVersion
+          const priorValidEvidence = existingRequirement.evidence.filter(
+            (ev) =>
+              ev.version === existingRequirement.version &&
+              !newEvidence.some(
+                (ne) => ne.sourceMessageId === ev.sourceMessageId && ne.quotation === ev.quotation,
+              ),
+          );
+          const nextValidationStatus =
+            validations.length === 0
+              ? "UNVALIDATED"
+              : validEvidence.length === validations.length
+                ? "VALID"
+                : "INVALID";
+          await transaction.requirement.update({
+            where: { id: existingRequirement.id },
+            data: {
+              description: candidate.description,
+              version: targetVersion,
+              approvalStatus: "PENDING",
+              classification,
+              validationStatus: nextValidationStatus,
+              unresolvedDecisions: candidate.unresolvedDecisions,
+              dependencyCandidates: candidate.dependencyCandidates,
+              contradictionCandidates: candidate.contradictionCandidates,
+              clarificationStatus: candidate.unresolvedDecisions.length > 0 ? "OPEN" : "DISMISSED",
+            },
+          });
+          await transaction.requirementVersion.create({
+            data: {
+              requirementId: existingRequirement.id,
+              version: targetVersion,
+              description: candidate.description,
+              classification,
+              validationStatus: nextValidationStatus,
+              approvalStatus: "PENDING",
+              snapshot: {
+                description: candidate.description,
+                classification,
+                changeReason: "Materially extended from new client evidence.",
+              },
+            },
+          });
+          if (existingRequirement.approvalStatus === "APPROVED") {
+            await transaction.projectAgreement.updateMany({
+              where: { projectId, status: { in: ["APPROVED", "PARTIALLY_APPROVED"] } },
+              data: { status: "INVALIDATED" },
+            });
+          }
+          const carryOver = priorValidEvidence.map((ev) => ({
+            requirementId: existingRequirement.id,
+            sourceMessageId: ev.sourceMessageId,
+            quotation: ev.quotation,
+            startOffset: ev.startOffset,
+            endOffset: ev.endOffset,
+            version: targetVersion,
+            validationStatus: ev.validationStatus,
+            semanticSupport: ev.semanticSupport,
+            sourceContentHash: ev.sourceContentHash,
+          }));
+          if (carryOver.length + newEvidence.length > 0) {
+            await transaction.requirementEvidence.createMany({ data: [...carryOver, ...newEvidence] });
+          }
+        } else {
+          if (existingRequirement.approvalStatus === "PENDING")
+            await transaction.requirement.update({
+              where: { id: existingRequirement.id },
+              data: {
+                classification,
+                validationStatus:
+                  validations.length === 0
+                    ? "UNVALIDATED"
+                    : validEvidence.length === validations.length
+                      ? "VALID"
+                      : "INVALID",
+                unresolvedDecisions: candidate.unresolvedDecisions,
+                dependencyCandidates: candidate.dependencyCandidates,
+                contradictionCandidates: candidate.contradictionCandidates,
+                clarificationStatus: candidate.unresolvedDecisions.length > 0 ? "OPEN" : "DISMISSED",
+              },
+            });
+          if (newEvidence.length > 0) await transaction.requirementEvidence.createMany({ data: newEvidence });
+        }
+        continue;
+      }
+      const existingCategoryReqs = await transaction.requirement.findMany({
+        where: { projectId, category: candidate.category },
+        select: { id: true, description: true, evidence: { select: { sourceMessageId: true } } },
+      });
+      if (isCompoundRedundantCandidate(candidate.description, normalizedEvidence, existingCategoryReqs)) {
+        continue;
+      }
       const requirement = await transaction.requirement.create({
         data: {
           projectId,
@@ -249,7 +441,7 @@ async function persistAnalysis(
         },
       });
       await transaction.requirementEvidence.createMany({
-        data: candidate.evidence.map((evidence, index) => ({
+        data: normalizedEvidence.map((evidence, index) => ({
           requirementId: requirement.id,
           ...evidence,
           validationStatus: validations[index]!.status,
@@ -264,14 +456,90 @@ async function persistAnalysis(
       await writeVersion(transaction, requirement, currentEvidence, null, "PENDING", "Initial AI analysis");
       createdRequirements.push(requirement);
     }
-    await transaction.clarification.createMany({
-      data: output.clarificationQuestions.map((question) => ({
-        projectId,
-        analysisRunId: runId,
-        question: question.question,
-        priority: question.priority,
-      })),
-    });
+    const [allProjectRequirements, existingDependencies] = await Promise.all([
+      transaction.requirement.findMany({
+        where: { projectId },
+        select: { id: true, description: true },
+      }),
+      transaction.requirementDependency.findMany({
+        where: { projectId },
+        select: { fromRequirementId: true, toRequirementId: true, description: true },
+      }),
+    ]);
+    const dependencyRows: Array<{
+      projectId: string;
+      fromRequirementId: string;
+      toRequirementId?: string;
+      description: string;
+      status: "PROPOSED";
+      source: "AI";
+    }> = [];
+    for (const candidate of output.requirements) {
+      if (candidate.dependencyCandidates.length === 0) continue;
+      const fromReq = allProjectRequirements.find(
+        (item) => item.description === candidate.description || isSemanticallySimilar(item.description, candidate.description),
+      );
+      if (!fromReq) continue;
+      for (const dep of candidate.dependencyCandidates) {
+        const targetText = dep.relatedRequirementDescription ?? dep.description;
+        const toReq = allProjectRequirements.find(
+          (item) =>
+            item.id !== fromReq.id &&
+            (item.description === targetText || isSemanticallySimilar(item.description, targetText)),
+        );
+        const alreadyExists =
+          existingDependencies.some(
+            (e) =>
+              (e.fromRequirementId === fromReq.id && e.toRequirementId === (toReq?.id ?? null)) ||
+              (toReq && e.fromRequirementId === toReq.id && e.toRequirementId === fromReq.id) ||
+              e.description === dep.description,
+          ) ||
+          dependencyRows.some(
+            (e) =>
+              (e.fromRequirementId === fromReq.id && e.toRequirementId === toReq?.id) ||
+              (toReq && e.fromRequirementId === toReq.id && e.toRequirementId === fromReq.id) ||
+              e.description === dep.description,
+          );
+        if (alreadyExists) continue;
+        dependencyRows.push({
+          projectId,
+          fromRequirementId: fromReq.id,
+          ...(toReq ? { toRequirementId: toReq.id } : {}),
+          description: dep.description,
+          status: "PROPOSED",
+          source: "AI",
+        });
+      }
+    }
+    if (dependencyRows.length > 0) {
+      await transaction.requirementDependency.createMany({ data: dependencyRows });
+    }
+
+    const [existingClarifications, openConflicts] = await Promise.all([
+      transaction.clarification.findMany({
+        where: { projectId },
+        select: { id: true, question: true, status: true },
+      }),
+      transaction.requirementConflict.findMany({
+        where: { projectId, status: "OPEN" },
+        select: { description: true },
+      }),
+    ]);
+    const filteredClarifications = filterNewClarifications(
+      output.clarificationQuestions,
+      existingClarifications,
+      openConflicts,
+    );
+    if (filteredClarifications.length > 0) {
+      await transaction.clarification.createMany({
+        data: filteredClarifications.map((question) => ({
+          projectId,
+          analysisRunId: runId,
+          question: question.question,
+          priority: question.priority,
+        })),
+      });
+    }
     const existingDraft = await transaction.briefDraft.findUnique({ where: { projectId } });
     const briefContent = {
       ...output.briefDraft,
@@ -285,7 +553,8 @@ async function persistAnalysis(
         where: { projectId },
         data: { analysisRunId: runId, content: briefContent, version: { increment: 1 } },
       });
-    const result = { analysisRunId: runId, status: "SUCCEEDED", requirementCount: createdRequirements.length };
+    const requirementCount = await transaction.requirement.count({ where: { projectId } });
+    const result = { analysisRunId: runId, status: "SUCCEEDED", requirementCount };
     await transaction.analysisRun.update({
       where: { id: runId },
       data: { status: "SUCCEEDED", completedAt: new Date(), activeProjectId: null },
@@ -296,6 +565,86 @@ async function persistAnalysis(
     });
     return result;
   });
+}
+
+function tokenizeDescription(value: string): Set<string> {
+  const stopWords = new Set([
+    "the",
+    "and",
+    "for",
+    "with",
+    "that",
+    "this",
+    "from",
+    "must",
+    "should",
+    "will",
+    "able",
+    "have",
+    "into",
+    "are",
+    "was",
+  ]);
+  return new Set(
+    (value.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
+      .map((token) => (token.length > 4 && token.endsWith("s") ? token.slice(0, -1) : token))
+      .filter((token) => token.length > 2 && !stopWords.has(token)),
+  );
+}
+
+function isCompoundRedundantCandidate(
+  candidateDescription: string,
+  candidateEvidence: Array<{ sourceMessageId: string }>,
+  existingRequirements: Array<{ id: string; description: string; evidence: Array<{ sourceMessageId: string }> }>,
+): boolean {
+  if (existingRequirements.length < 2) return false;
+  const synonyms: Record<string, string> = {
+    reserve: "book",
+    reservation: "book",
+    check: "view",
+    slot: "avail",
+    slots: "avail",
+    available: "avail",
+    availability: "avail",
+    online: "web",
+    website: "web",
+  };
+  const rootOf = (t: string) => (synonyms[t] ?? t).slice(0, 5);
+  const candidateRoots = Array.from(tokenizeDescription(candidateDescription)).map(rootOf);
+  if (candidateRoots.length < 4) return false;
+
+  const sourceIds = new Set(candidateEvidence.map((e) => e.sourceMessageId));
+  const coveredRoots = new Set<string>();
+  let matchedReqCount = 0;
+
+  for (const req of existingRequirements) {
+    const reqRoots = new Set(Array.from(tokenizeDescription(req.description)).map(rootOf));
+    const sharesSource =
+      sourceIds.size === 0 || req.evidence.some((e) => sourceIds.has(e.sourceMessageId));
+    if (!sharesSource) continue;
+    let hits = 0;
+    for (const root of candidateRoots) {
+      if (reqRoots.has(root)) {
+        coveredRoots.add(root);
+        hits += 1;
+      }
+    }
+    if (hits >= 2) matchedReqCount += 1;
+  }
+
+  return matchedReqCount >= 2 && coveredRoots.size / candidateRoots.length >= 0.85;
+}
+
+function isSemanticallySimilar(first: string, second: string): boolean {
+  const a = tokenizeDescription(first);
+  const b = tokenizeDescription(second);
+  if (a.size === 0 || b.size === 0) return first.trim().toLowerCase() === second.trim().toLowerCase();
+  let overlap = 0;
+  for (const token of a) if (b.has(token)) overlap += 1;
+  const minSize = Math.min(a.size, b.size);
+  const maxSize = Math.max(a.size, b.size);
+  const unionSize = a.size + b.size - overlap;
+  return (minSize >= 2 && overlap === minSize && maxSize - minSize <= 2) || overlap / unionSize >= 0.67;
 }
 
 function isUniqueConstraint(error: unknown): boolean {

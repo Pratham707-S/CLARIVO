@@ -31,6 +31,7 @@ import { ClarivoApiError } from "@/lib/api/errors";
 import { clientAuthenticatedApi } from "@/lib/api/client-portal";
 import {
   createIdempotencyKey,
+  loadStoredIntakeSession,
   saveStoredIntakeSession,
   type StoredIntakeMessage,
 } from "@/lib/client/intake-session-store";
@@ -91,6 +92,7 @@ export default function ClientHomePage() {
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [existingProjects, setExistingProjects] = useState<ProjectSummary[]>([]);
+  const [portalAccessDenied, setPortalAccessDenied] = useState(false);
   const [prompt, setPrompt] = useState("");
   const [attachments, setAttachments] = useState<Array<{ name: string; contentSnippet?: string }>>([]);
   const [showExamples, setShowExamples] = useState(false);
@@ -114,15 +116,25 @@ export default function ClientHomePage() {
         if (!active) return;
         setUser(res.user);
         try {
-          const list = await clarivoApi.projects.list();
-          if (active) setExistingProjects(list.projects ?? []);
-        } catch {
-          // ignore project list error
+          const list = await clarivoApi.projects.list(undefined, "client");
+          if (active) {
+            setExistingProjects(list.projects ?? []);
+            setPortalAccessDenied(false);
+          }
+        } catch (cause) {
+          if (active && cause instanceof ClarivoApiError && cause.status === 403) {
+            setPortalAccessDenied(true);
+          }
         }
         if (active) setCheckingAuth(false);
       })
       .catch(() => {
         if (!active) return;
+        const stored = loadStoredIntakeSession();
+        if (stored?.mode === "public" && stored.sessionToken) {
+          router.replace("/client/dashboard");
+          return;
+        }
         router.replace("/login?next=/client");
       });
     return () => {
@@ -235,7 +247,12 @@ export default function ClientHomePage() {
       const pending = pendingStartRef.current;
       const project = pending
         ? { id: pending.projectId, name: deriveProjectName(trimmed || attachments[0]?.name || "New Project") }
-        : (await clarivoApi.projects.create(deriveProjectName(trimmed || attachments[0]?.name || "New Project"), createIdempotencyKey("proj"))).project;
+        : (
+            await clarivoApi.projects.create(
+              deriveProjectName(trimmed || attachments[0]?.name || "New Project"),
+              createIdempotencyKey("proj"),
+            )
+          ).project;
       const session = pending
         ? { id: pending.sessionId, stateVersion: pending.expectedStateVersion }
         : (await clientAuthenticatedApi.createInterview(project.id, createIdempotencyKey("int"))).session;
@@ -306,7 +323,9 @@ export default function ClientHomePage() {
       if (err instanceof ClarivoApiError) {
         if (["AI_UNAVAILABLE", "AI_TIMEOUT", "AI_QUOTA_EXCEEDED"].includes(err.code)) {
           setHasPendingStart(true);
-          setError("The AI provider was temporarily unavailable. Your request is saved; click Retry Conversation to continue without creating another project.");
+          setError(
+            "The AI provider was temporarily unavailable. Your request is saved; click Retry Conversation to continue without creating another project.",
+          );
         } else {
           setError(err.message);
         }
@@ -325,6 +344,26 @@ export default function ClientHomePage() {
         <div className="flex items-center gap-2.5 rounded-2xl border border-white/85 bg-white/80 px-6 py-4 shadow-lg backdrop-blur-xl">
           <Loader2 className="h-5 w-5 animate-spin text-[#7047EB]" />
           <span className="text-[13.5px] font-semibold text-[#0f172a]">Loading your workspace...</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (portalAccessDenied) {
+    return (
+      <div className="relative flex min-h-dvh items-center justify-center p-4">
+        <DashboardBackground />
+        <div className="relative z-10 w-full max-w-md rounded-3xl border border-white/85 bg-white/85 p-7 text-center shadow-xl backdrop-blur-xl">
+          <h1 className="text-xl font-bold text-[#10152E]">Client Portal access required</h1>
+          <p className="mt-2 text-[13.5px] leading-relaxed text-[#526080]">
+            This account is not authorized for a client project. Ask the project owner to connect your account.
+          </p>
+          <Link
+            href="/dashboard"
+            className="mt-6 inline-flex rounded-xl bg-[linear-gradient(135deg,#2563EB_0%,#7047EB_100%)] px-5 py-2.5 text-[13.5px] font-semibold text-white"
+          >
+            Open Developer Portal
+          </Link>
         </div>
       </div>
     );

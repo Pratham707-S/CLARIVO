@@ -44,7 +44,7 @@ export function AcceptInviteClient() {
     setError(null);
     try {
       const result = await clarivoApi.invitations.accept(token, password);
-      router.replace(`/client/dashboard?projectId=${encodeURIComponent(result.project.id)}`);
+      router.replace(`/client/entry?projectId=${encodeURIComponent(result.project.id)}`);
       router.refresh();
     } catch (cause) {
       setError(
@@ -65,7 +65,7 @@ export function AcceptInviteClient() {
       <CenterLightBeam refined className="top-[180px] z-0" />
       <header className="relative z-10 mx-auto flex max-w-[1120px] items-center justify-between px-5 pt-6 sm:px-8">
         <ClarivoLogo href="/" />
-        <Link href="/login?next=/client/dashboard" className="text-sm font-semibold text-[#2563EB] hover:underline">
+        <Link href="/login?next=/client/entry" className="text-sm font-semibold text-[#2563EB] hover:underline">
           Sign in
         </Link>
       </header>

@@ -106,6 +106,8 @@ function IntakeContent() {
   const [submitting, setSubmitting] = useState(false);
   const [selectedChannel, setSelectedChannel] = useState<"website" | "telegram" | null>(null);
   const [telegramPlaneActive, setTelegramPlaneActive] = useState(false);
+  const [telegramLoading, setTelegramLoading] = useState(false);
+  const [telegramDeepLinkUrl, setTelegramDeepLinkUrl] = useState<string | null>(null);
   const [error, setError] = useState<{ code?: string; message: string } | null>(null);
   const [telegramNotice, setTelegramNotice] = useState<string | null>(null);
   const [existingStatus, setExistingStatus] = useState<"NONE" | "ACTIVE" | "COMPLETED">("NONE");
@@ -360,21 +362,80 @@ function IntakeContent() {
     }
   }
 
-  function handleTelegramCardClick() {
+  async function handleTelegramCardClick() {
     setSelectedChannel("telegram");
     setError(null);
+    setTelegramNotice(null);
     setTelegramPlaneActive(true);
     window.setTimeout(() => setTelegramPlaneActive(false), 600);
 
     // Open only a project-specific @GetClarivoBot deep link when provided; never use an unlinked generic bot URL.
     if (telegramDeepLink && /^https:\/\/t\.me\/GetClarivoBot\?start=/i.test(telegramDeepLink)) {
+      setTelegramDeepLinkUrl(telegramDeepLink);
       window.open(telegramDeepLink, "_blank", "noopener,noreferrer");
       return;
     }
 
-    setTelegramNotice(
-      "A project-specific @GetClarivoBot deep link is required to continue on Telegram. Public intake Telegram link generation is not yet exposed by the backend (POST /api/v1/projects/:projectId/telegram/link-tokens currently requires OWNER/COLLABORATOR auth). Please use the Telegram invite link from your developer or Continue on Website above.",
-    );
+    const stored = loadStoredIntakeSession();
+    setTelegramLoading(true);
+    try {
+      if (stored?.mode === "public" && stored.sessionToken) {
+        const res = await publicIntakeApi.telegramLinkFromSession(stored.sessionId, stored.sessionToken);
+        setTelegramDeepLinkUrl(res.telegram.deepLink);
+        window.open(res.telegram.deepLink, "_blank", "noopener,noreferrer");
+        return;
+      }
+
+      const activeToken = linkToken.trim();
+      if (!activeToken) {
+        setShowTokenRecovery(true);
+        setTelegramNotice(
+          "To connect this project on Telegram, please open your invite link or paste your project intake token above first.",
+        );
+        return;
+      }
+
+      const resolvedProjectName =
+        projectName.trim() || deriveProjectName(description.trim() || "Telegram Discovery Project");
+      const res = await publicIntakeApi.telegramLinkFromToken(
+        activeToken,
+        createIdempotencyKey("tg-intake"),
+        resolvedProjectName,
+      );
+      saveStoredIntakeSession({
+        mode: "public",
+        linkToken: activeToken,
+        sessionToken: res.sessionToken,
+        sessionId: res.session.id,
+        projectId: res.project.id,
+        projectName: res.project.name ?? resolvedProjectName,
+        session: res.session,
+        requirements: [],
+        report: null,
+        lastInterpretation: null,
+        messages: res.session.currentQuestion
+          ? [
+              {
+                id: `q-${res.session.currentQuestion.id}`,
+                role: "ASSISTANT",
+                content: res.session.currentQuestion.question,
+                createdAt: new Date().toISOString(),
+              },
+            ]
+          : [],
+        updatedAt: new Date().toISOString(),
+      });
+      setTelegramDeepLinkUrl(res.telegram.deepLink);
+      window.open(res.telegram.deepLink, "_blank", "noopener,noreferrer");
+    } catch (err) {
+      setTelegramNotice(
+        err instanceof ClarivoApiError
+          ? err.message
+          : "We couldn’t generate your Telegram link right now. Please try again or continue on the website above.",
+      );
+    } finally {
+      setTelegramLoading(false);
+    }
   }
 
   return (
@@ -439,14 +500,14 @@ function IntakeContent() {
             aria-label="Primary"
             className="hidden items-center gap-7 text-[13.5px] font-medium text-[#334155] md:flex"
           >
-            <Link href="/#for-clients" className="transition hover:text-[#0B1026]">
-              For Clients
+            <Link href="/#features" className="transition hover:text-[#0B1026]">
+              Features
             </Link>
-            <Link href="/#for-developers" className="transition hover:text-[#0B1026]">
-              For Developers
+            <Link href="/#use-cases" className="transition hover:text-[#0B1026]">
+              Use Cases
             </Link>
-            <Link href="/#about" className="transition hover:text-[#0B1026]">
-              About
+            <Link href="/#how-it-works" className="transition hover:text-[#0B1026]">
+              How it Works
             </Link>
           </nav>
 
@@ -970,9 +1031,38 @@ function IntakeContent() {
                 </motion.button>
               </motion.div>
 
+              {telegramDeepLinkUrl ? (
+                <div className="mt-3 rounded-[10px] border border-sky-200 bg-sky-50/90 px-3.5 py-2.5 text-[12px] leading-relaxed text-sky-900">
+                  <p className="font-semibold">Your secure Telegram connection link is ready (valid for 15 minutes):</p>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-3">
+                    <a
+                      href={telegramDeepLinkUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 font-semibold text-[#0284c7] underline hover:text-[#0369a1]"
+                    >
+                      <span>Open @GetClarivoBot in Telegram</span>
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </a>
+                    <Link
+                      href="/client/interview"
+                      className="font-semibold text-[#5b3fd6] hover:underline"
+                    >
+                      Or open Website Workspace →
+                    </Link>
+                  </div>
+                </div>
+              ) : null}
+
               {telegramNotice ? (
                 <div className="mt-3 rounded-[10px] border border-sky-200 bg-sky-50/90 px-3.5 py-2.5 text-[12px] leading-relaxed text-sky-900">
                   {telegramNotice}
+                </div>
+              ) : null}
+              {telegramLoading ? (
+                <div className="mt-3 flex items-center gap-2 text-[12px] font-medium text-[#0284c7]">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <span>Generating your secure @GetClarivoBot connection link...</span>
                 </div>
               ) : null}
             </form>

@@ -251,7 +251,12 @@ export function RecentActivityCard({ activity }: { activity: ClientAuditEvent[] 
               key={ev.id}
               className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/90 bg-white/80 px-3.5 py-2.5 text-[12.5px]"
             >
-              <span className="font-semibold text-[#0f172a]">{ev.action.replace(/_/g, " ")}</span>
+              <span className="font-semibold text-[#0f172a]">
+                {ev.action
+                  .replace(/_/g, " ")
+                  .toLowerCase()
+                  .replace(/(^|\s)\S/g, (c) => c.toUpperCase())}
+              </span>
               <span className="inline-flex items-center gap-1 text-[11.5px] text-[#64748b]">
                 <Clock className="h-3 w-3" />
                 {new Date(ev.createdAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}

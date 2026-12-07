@@ -1,40 +1,63 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import Link from "next/link";
-import { motion, useReducedMotion } from "framer-motion";
 import {
   Activity,
-  ArrowRight,
-  CheckCircle2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Clock,
-  FileText,
-  Layers,
+  GitCommitHorizontal,
+  GitCompare,
   RefreshCw,
-  ShieldCheck,
-  Sparkles,
 } from "lucide-react";
 import { ClientShell } from "@/components/client/ClientShell";
-import { GlassCard, GradientButton } from "@/components/dashboard/glass-primitives";
+import { GlassCard } from "@/components/dashboard/glass-primitives";
 import { useClientPortalData } from "@/hooks/use-client-portal";
 import { cn } from "@/lib/utils/cn";
 
-type UpdateFilter = "ALL" | "DISCOVERY" | "REQUIREMENTS" | "APPROVALS";
+type UpdatesTab = "changes" | "audit";
+type AuditFilter = "ALL" | "DISCOVERY" | "REQUIREMENTS" | "APPROVALS";
 
-interface MilestoneItem {
-  id: string;
-  title: string;
-  description: string;
-  status: "Completed" | "In Progress" | "Upcoming";
-  date?: string | null | undefined;
+function prettyAction(action: string): string {
+  return action
+    .replaceAll("_", " ")
+    .toLowerCase()
+    .replace(/(^|\s)\S/g, (c) => c.toUpperCase());
+}
+
+function WordDiff({ text, otherText, mode }: { text: string; otherText: string; mode: "removed" | "added" }) {
+  const otherWords = new Set(otherText.toLowerCase().split(/\s+/).filter(Boolean));
+  const tokens = text.split(/(\s+)/);
+  return (
+    <>
+      {tokens.map((token, idx) => {
+        if (!token.trim()) return <span key={idx}>{token}</span>;
+        if (otherWords.has(token.toLowerCase())) return <span key={idx}>{token}</span>;
+        return (
+          <mark
+            key={idx}
+            className={`rounded px-0.5 ${
+              mode === "removed" ? "bg-rose-200/80 text-rose-950 line-through" : "bg-emerald-200/80 text-emerald-950"
+            }`}
+          >
+            {token}
+          </mark>
+        );
+      })}
+    </>
+  );
 }
 
 export default function ClientUpdatesPage() {
-  const prefersReducedMotion = useReducedMotion();
   const { loading, projects, selectedProjectId, setSelectedProjectId, clientView, actions, intakeSession, refresh } =
     useClientPortalData();
 
-  const [filter, setFilter] = useState<UpdateFilter>("ALL");
+  const [activeTab, setActiveTab] = useState<UpdatesTab>("changes");
+  const [auditFilter, setAuditFilter] = useState<AuditFilter>("ALL");
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
+  const pageSize = 8;
 
   const activeProjectName = clientView?.project?.name ?? intakeSession?.projectName ?? "Your Project";
   const activeStatus = clientView?.session?.status ?? intakeSession?.session?.status ?? null;
@@ -47,104 +70,66 @@ export default function ClientUpdatesPage() {
     [clientView?.requirementChanges],
   );
 
-  const milestones: MilestoneItem[] = useMemo(() => {
+  // Lifecycle stages — NEVER labeled as a % of development readiness
+  const stages = useMemo(() => {
     const projectCreated = Boolean(clientView?.project || intakeSession?.projectId);
     const discoveryDone = activeStatus === "COMPLETED";
-    const discoveryActive = Boolean(activeStatus && activeStatus !== "COMPLETED");
     const briefReady = Boolean(brief);
     const snapshotShared = Boolean(snapshot);
     const agreementDone = agreement?.status === "APPROVED";
-
     return [
-      {
-        id: "m-init",
-        title: "Project Initialized",
-        description: "Client project workspace and discovery session created.",
-        status: projectCreated ? "Completed" : "Upcoming",
-        date: clientView?.project?.createdAt ?? null,
-      },
-      {
-        id: "m-discovery",
-        title: "AI Discovery & Requirements",
-        description: "Autonomous AI Business Analyst interview and requirement capture.",
-        status: discoveryDone ? "Completed" : discoveryActive ? "In Progress" : "Upcoming",
-        date: clientView?.session?.updatedAt ?? intakeSession?.updatedAt ?? null,
-      },
-      {
-        id: "m-brief",
-        title: "Project Brief Draft",
-        description: "Draft project report and structured brief prepared for developer review.",
-        status: briefReady ? "Completed" : discoveryDone ? "In Progress" : "Upcoming",
-        date: brief?.updatedAt ?? null,
-      },
-      {
-        id: "m-snapshot",
-        title: "Shared Scope Snapshot",
-        description: "Developer shares an immutable brief snapshot for client review.",
-        status: snapshotShared ? "Completed" : briefReady ? "In Progress" : "Upcoming",
-        date: snapshot?.createdAt ?? null,
-      },
-      {
-        id: "m-agreement",
-        title: "Two-Party Agreement",
-        description: "Final client and developer sign-off before implementation begins.",
-        status: agreementDone ? "Completed" : snapshotShared ? "In Progress" : "Upcoming",
-        date: null,
-      },
+      { label: "Project Created", done: projectCreated },
+      { label: "AI Discovery", done: discoveryDone },
+      { label: "Draft Brief", done: briefReady },
+      { label: "Snapshot Shared", done: snapshotShared },
+      { label: "Agreement Signed", done: agreementDone },
     ];
-  }, [clientView, intakeSession, activeStatus, brief, snapshot, agreement]);
+  }, [activeStatus, agreement?.status, brief, clientView?.project, intakeSession?.projectId, snapshot]);
 
-  const completedCount = milestones.filter((m) => m.status === "Completed").length;
-  const inProgressCount = milestones.filter((m) => m.status === "In Progress").length;
-  const upcomingCount = milestones.filter((m) => m.status === "Upcoming").length;
-  const progressPct = Math.round((completedCount / milestones.length) * 100);
-  const currentMilestone = milestones.find((m) => m.status === "In Progress") ?? milestones[completedCount - 1] ?? null;
+  const completedStages = stages.filter((s) => s.done).length;
+  const waitingLabel =
+    agreement?.status === "APPROVED"
+      ? "Agreement finalized"
+      : snapshot
+        ? "Waiting for two-party approval"
+        : brief
+          ? "Waiting for developer review & snapshot sharing"
+          : activeStatus === "COMPLETED"
+            ? "Preparing project brief"
+            : "AI Discovery in progress";
 
-  const combinedEvents = useMemo(() => {
-    const auditItems = activity.map((ev) => ({
-      id: ev.id,
-      action: ev.action,
-      createdAt: ev.createdAt,
-      title: ev.action.replace(/_/g, " "),
-      detail: null as string | null,
-    }));
-    const revisionItems = requirementChanges.map((rev) => ({
-      id: `rev-${rev.id}`,
-      action: "REQUIREMENT_REVISED",
-      createdAt: rev.createdAt,
-      title: `Requirement revised to v${rev.version} (${rev.requirement?.approvalStatus ?? "PENDING"})`,
-      detail: `${rev.previousDescription ? `Previous: "${rev.previousDescription}" → Current: ` : ""}"${rev.description}"${rev.changeReason ? ` · Reason: ${rev.changeReason}` : ""}`,
-    }));
-    const seenIds = new Set(auditItems.map((i) => i.id));
-    return [...auditItems, ...revisionItems.filter((r) => !seenIds.has(r.id))].sort(
-      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
-    );
-  }, [activity, requirementChanges]);
+  // Business / Requirement changes
+  const businessChanges = useMemo(
+    () =>
+      [...requirementChanges].sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+      ),
+    [requirementChanges],
+  );
 
-  const filteredActivity = useMemo(() => {
-    if (filter === "ALL") return combinedEvents;
-    return combinedEvents.filter((ev) => {
-      if (filter === "DISCOVERY") return ev.action.includes("INTERVIEW") || ev.action.includes("SOURCE_MESSAGE");
-      if (filter === "REQUIREMENTS") return ev.action.includes("REQUIREMENT");
-      if (filter === "APPROVALS") return ev.action.includes("BRIEF") || ev.action.includes("AGREEMENT") || ev.action.includes("TECHNICAL_PLAN");
-      return true;
-    });
-  }, [combinedEvents, filter]);
+  // Technical audit events (filtered)
+  const filteredAudit = useMemo(() => {
+    return activity
+      .filter((ev) => {
+        if (auditFilter === "ALL") return true;
+        if (auditFilter === "DISCOVERY") return /INTERVIEW|ANALYSIS|SESSION|MESSAGE/i.test(ev.action);
+        if (auditFilter === "REQUIREMENTS") return /REQUIREMENT|CLARIFICATION|CONFLICT/i.test(ev.action);
+        if (auditFilter === "APPROVALS") return /BRIEF|SNAPSHOT|APPROVAL|AGREEMENT/i.test(ev.action);
+        return true;
+      })
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  }, [activity, auditFilter]);
 
-  function categorizeEvent(action: string): { label: string; className: string } {
-    if (action.includes("REQUIREMENT")) {
-      return { label: "Requirements", className: "bg-blue-50 text-blue-700 border-blue-200" };
-    }
-    if (action.includes("BRIEF") || action.includes("AGREEMENT")) {
-      return { label: "Approval", className: "bg-emerald-50 text-emerald-700 border-emerald-200" };
-    }
-    return { label: "Discovery", className: "bg-[#f3efff] text-[#5b21b6] border-[#ddd6fe]" };
-  }
+  const activeItemsCount = activeTab === "changes" ? businessChanges.length : filteredAudit.length;
+  const totalPages = Math.max(1, Math.ceil(activeItemsCount / pageSize));
+  const currentPage = Math.min(page, totalPages);
+  const paginatedChanges = businessChanges.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+  const paginatedAudit = filteredAudit.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
   return (
     <ClientShell
-      title="Project Updates"
-      subtitle="Stay informed at every stage of your project."
+      title="What Changed"
+      subtitle="Transparent revision history separated from system audit events"
       projectName={activeProjectName}
       interviewStatus={activeStatus}
       actionCount={actions.length}
@@ -155,254 +140,231 @@ export default function ClientUpdatesPage() {
         <button
           type="button"
           onClick={() => void refresh()}
-          className="inline-flex cursor-pointer items-center gap-1.5 rounded-[10px] border border-white/90 bg-white/85 px-3 py-1.5 text-[12.5px] font-semibold text-[#334155] shadow-xs transition hover:bg-white"
+          className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-[10px] border border-white/90 bg-white/85 px-3 text-[12px] font-semibold text-[#334155] shadow-2xs hover:bg-white"
         >
           <RefreshCw className="h-3.5 w-3.5" />
           <span className="hidden sm:inline">Refresh</span>
         </button>
       }
     >
-      <div className="mx-auto max-w-6xl space-y-6">
-        {loading ? (
-          <GlassCard className="h-64 animate-pulse p-6">
-            <div className="h-5 w-44 rounded bg-slate-200/75" />
-            <div className="mt-4 h-28 w-full rounded-xl bg-slate-200/60" />
-          </GlassCard>
-        ) : (
-          <>
-            {/* Progress Hero Card */}
-            <motion.section
-              initial={prefersReducedMotion ? false : { opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.35 }}
-              className="flex flex-col justify-between gap-5 rounded-[22px] border border-white/95 bg-[linear-gradient(135deg,rgba(245,243,255,0.94)_0%,rgba(238,242,255,0.88)_55%,rgba(221,214,254,0.72)_100%)] p-6 shadow-[0_20px_50px_-20px_rgba(91,33,182,0.22),inset_0_1px_0_rgba(255,255,255,0.95)] lg:flex-row lg:items-center"
-            >
-              <div className="flex flex-1 items-start gap-4">
-                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[linear-gradient(135deg,#2563EB_0%,#7C3AED_100%)] text-white shadow-[0_10px_24px_-8px_rgba(124,58,237,0.5)]">
-                  <Activity className="h-6 w-6" />
-                </div>
-                <div className="min-w-0 flex-1 space-y-2">
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <span className="text-[12.5px] font-bold text-[#475569]">Lifecycle Progress</span>
-                    <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
-                      {activeStatus === "COMPLETED" ? "Discovery Complete" : activeStatus ? "Active" : "Initialized"}
-                    </span>
-                  </div>
-                  <div className="flex items-baseline gap-3">
-                    <span className="text-[30px] font-extrabold text-[#5b21b6]">{progressPct}%</span>
-                    <span className="text-[12.5px] font-medium text-[#475569]">
-                      {completedCount} of {milestones.length} stages completed
-                    </span>
-                  </div>
-                  <div className="h-2.5 w-full max-w-md overflow-hidden rounded-full bg-white/80">
-                    <motion.div
-                      initial={{ width: 0 }}
-                      animate={{ width: `${progressPct}%` }}
-                      transition={{ duration: prefersReducedMotion ? 0 : 0.6, ease: "easeOut" }}
-                      className="h-full rounded-full bg-[linear-gradient(90deg,#2563EB_0%,#7C3AED_100%)]"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap gap-3">
-                <div className="rounded-2xl border border-white/90 bg-white/80 px-4 py-3">
-                  <p className="text-[11px] font-semibold text-[#64748b] uppercase">Current Stage</p>
-                  <p className="mt-0.5 text-[13.5px] font-bold text-[#0f172a]">
-                    {currentMilestone?.title ?? "Project Setup"}
-                  </p>
-                </div>
-                <div className="rounded-2xl border border-white/90 bg-white/80 px-4 py-3">
-                  <p className="text-[11px] font-semibold text-[#64748b] uppercase">Events Logged</p>
-                  <p className="mt-0.5 text-[13.5px] font-bold text-[#0f172a]">{activity.length}</p>
-                </div>
-              </div>
-            </motion.section>
-
-            {/* 4 Milestone Stat Cards */}
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              <GlassCard className="p-4.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-[12.5px] font-semibold text-[#64748b]">Completed</span>
-                  <CheckCircle2 className="h-4.5 w-4.5 text-[#16A34A]" />
-                </div>
-                <p className="mt-2 text-[26px] font-extrabold text-[#0f172a]">{completedCount}</p>
-              </GlassCard>
-
-              <GlassCard className="p-4.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-[12.5px] font-semibold text-[#64748b]">In Progress</span>
-                  <Sparkles className="h-4.5 w-4.5 text-[#7C3AED]" />
-                </div>
-                <p className="mt-2 text-[26px] font-extrabold text-[#7C3AED]">{inProgressCount}</p>
-              </GlassCard>
-
-              <GlassCard className="p-4.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-[12.5px] font-semibold text-[#64748b]">Upcoming</span>
-                  <Clock className="h-4.5 w-4.5 text-[#D97706]" />
-                </div>
-                <p className="mt-2 text-[26px] font-extrabold text-[#D97706]">{upcomingCount}</p>
-              </GlassCard>
-
-              <GlassCard className="p-4.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-[12.5px] font-semibold text-[#64748b]">Total Stages</span>
-                  <Layers className="h-4.5 w-4.5 text-[#2563EB]" />
-                </div>
-                <p className="mt-2 text-[26px] font-extrabold text-[#0f172a]">{milestones.length}</p>
-              </GlassCard>
+      <div className="space-y-4">
+        {/* Compact Lifecycle Journey Card */}
+        <GlassCard strong className="p-4 sm:p-5">
+          <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+            <div>
+              <p className="text-[11px] font-bold tracking-wider text-[#4F46E5] uppercase">
+                Project Lifecycle Stage ({completedStages} of {stages.length} steps reached)
+              </p>
+              <h2 className="mt-0.5 text-[17px] font-bold text-[#0F172A]">{waitingLabel}</h2>
             </div>
+            <div className="flex flex-wrap gap-1.5">
+              {stages.map((s) => (
+                <span
+                  key={s.label}
+                  className={cn(
+                    "rounded-full border px-2.5 py-0.5 text-[11px] font-semibold",
+                    s.done
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                      : "border-slate-200 bg-white/80 text-[#64748B]",
+                  )}
+                >
+                  {s.done ? "✓ " : ""}
+                  {s.label}
+                </span>
+              ))}
+            </div>
+          </div>
+        </GlassCard>
 
-            {/* Two-Column Lower Section: Milestones + Activity Timeline */}
-            <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-              {/* Project Milestones */}
-              <GlassCard className="p-6">
-                <div className="flex items-center justify-between">
-                  <h2 className="flex items-center gap-2 text-[15.5px] font-bold text-[#0f172a]">
-                    <Layers className="h-4.5 w-4.5 text-[#7C3AED]" />
-                    <span>Project Milestones</span>
-                  </h2>
-                  <Link href="/client/dashboard" className="text-[12px] font-semibold text-[#2563EB] hover:underline">
-                    View Overview →
-                  </Link>
-                </div>
+        {/* Tabs separating Business Changes vs Technical Audit Events */}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/95 bg-white/75 p-2 shadow-2xs">
+          <div className="flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab("changes");
+                setPage(1);
+              }}
+              className={cn(
+                "inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-[12px] font-semibold transition",
+                activeTab === "changes"
+                  ? "bg-[linear-gradient(135deg,#2563EB_0%,#7047EB_100%)] text-white shadow-2xs"
+                  : "text-[#64748B] hover:bg-white hover:text-[#0F172A]",
+              )}
+            >
+              <GitCompare className="h-3.5 w-3.5" />
+              <span>Scope &amp; Requirement Revisions ({businessChanges.length})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab("audit");
+                setPage(1);
+              }}
+              className={cn(
+                "inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-[12px] font-semibold transition",
+                activeTab === "audit"
+                  ? "bg-[linear-gradient(135deg,#2563EB_0%,#7047EB_100%)] text-white shadow-2xs"
+                  : "text-[#64748B] hover:bg-white hover:text-[#0F172A]",
+              )}
+            >
+              <Activity className="h-3.5 w-3.5" />
+              <span>Activity Timeline ({activity.length})</span>
+            </button>
+          </div>
 
-                <ol className="mt-5 space-y-3 border-l-2 border-[#ddd6fe] pl-5">
-                  {milestones.map((m) => (
-                    <li
-                      key={m.id}
-                      className={cn(
-                        "relative rounded-2xl border p-3.5 transition",
-                        m.status === "In Progress"
-                          ? "border-[#7C3AED]/35 bg-[#f5f3ff]/80"
-                          : "border-white/90 bg-white/80",
-                      )}
+          {activeTab === "audit" ? (
+            <select
+              aria-label="Filter timeline events"
+              value={auditFilter}
+              onChange={(e) => {
+                setAuditFilter(e.target.value as AuditFilter);
+                setPage(1);
+              }}
+              className="h-8 rounded-xl border border-slate-200 bg-white px-2.5 text-[12px] font-semibold text-[#0F172A] outline-none"
+            >
+              <option value="ALL">All events ({activity.length})</option>
+              <option value="DISCOVERY">Discovery</option>
+              <option value="REQUIREMENTS">Requirements</option>
+              <option value="APPROVALS">Brief &amp; Approvals</option>
+            </select>
+          ) : null}
+        </div>
+
+        {loading ? (
+          <GlassCard className="h-48 animate-pulse p-6">
+            <div />
+          </GlassCard>
+        ) : activeTab === "changes" ? (
+          businessChanges.length === 0 ? (
+            <GlassCard className="p-8 text-center">
+              <GitCommitHorizontal className="mx-auto h-7 w-7 text-[#4F46E5]" />
+              <p className="mt-2.5 text-[14px] font-bold text-[#0F172A]">No requirement revisions yet</p>
+              <p className="mt-1 text-[12.5px] text-[#64748B]">
+                When a requirement&apos;s wording is revised after initial discovery, word-level changes appear here.
+              </p>
+            </GlassCard>
+          ) : (
+            <div className="space-y-2.5">
+              {paginatedChanges.map((rev) => {
+                const isExpanded = expandedId === rev.id;
+                const hasWordChange = Boolean(rev.previousDescription && rev.previousDescription !== rev.description);
+                return (
+                  <GlassCard key={rev.id} className="p-4">
+                    <button
+                      type="button"
+                      onClick={() => setExpandedId(isExpanded ? null : rev.id)}
+                      className="flex w-full cursor-pointer items-start justify-between gap-3 text-left"
                     >
-                      <span
-                        className={cn(
-                          "absolute top-4 -left-[27px] h-3.5 w-3.5 rounded-full border-2 border-white",
-                          m.status === "Completed"
-                            ? "bg-[#16A34A]"
-                            : m.status === "In Progress"
-                              ? "bg-[#7C3AED] ring-4 ring-[#7C3AED]/20"
-                              : "bg-slate-300",
-                        )}
-                      />
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <p className="text-[13.5px] font-bold text-[#0f172a]">{m.title}</p>
-                        <div className="flex items-center gap-2">
-                          <span
-                            className={cn(
-                              "rounded-full px-2.5 py-0.5 text-[10.5px] font-bold",
-                              m.status === "Completed"
-                                ? "bg-emerald-50 text-emerald-700"
-                                : m.status === "In Progress"
-                                  ? "bg-[#f3efff] text-[#5b21b6]"
-                                  : "bg-slate-100 text-slate-600",
-                            )}
-                          >
-                            {m.status}
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                          <span className="rounded-md bg-indigo-50 px-2 py-0.5 font-bold text-[#4F46E5]">
+                            v{rev.version}
                           </span>
-                          {m.date ? (
-                            <span className="text-[11px] text-[#64748b]">{new Date(m.date).toLocaleDateString()}</span>
-                          ) : null}
+                          <span className="font-semibold text-[#64748B]">
+                            {rev.version === 1
+                              ? "Initial capture"
+                              : hasWordChange
+                                ? "Wording revised"
+                                : "Review status updated"}
+                          </span>
+                          <span className="text-[#94a3b8]">·</span>
+                          <span className="text-[#64748B]">
+                            {new Date(rev.createdAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}
+                          </span>
+                        </div>
+                        <p className="text-[13.5px] font-semibold text-[#0F172A]">{rev.description}</p>
+                        {rev.changeReason ? (
+                          <p className="text-[12px] text-[#64748B]">Reason: {rev.changeReason}</p>
+                        ) : null}
+                      </div>
+                      <ChevronDown
+                        className={cn("mt-1 h-4 w-4 shrink-0 text-[#64748B] transition", isExpanded ? "rotate-180" : "")}
+                      />
+                    </button>
+
+                    {isExpanded ? (
+                      <div className="mt-3 grid gap-3 border-t border-slate-100 pt-3 md:grid-cols-2">
+                        <div className="rounded-xl border border-rose-200/80 bg-rose-50/55 p-3">
+                          <p className="text-[10.5px] font-bold tracking-wider text-rose-700 uppercase">
+                            Previous Wording
+                          </p>
+                          <p className="mt-1.5 text-[12.5px] leading-relaxed text-[#334155]">
+                            {rev.previousDescription ? (
+                              <WordDiff text={rev.previousDescription} otherText={rev.description} mode="removed" />
+                            ) : (
+                              "Initial recorded version."
+                            )}
+                          </p>
+                        </div>
+                        <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/55 p-3">
+                          <p className="text-[10.5px] font-bold tracking-wider text-emerald-700 uppercase">
+                            Current Wording (v{rev.version})
+                          </p>
+                          <p className="mt-1.5 text-[12.5px] font-medium leading-relaxed text-[#0F172A]">
+                            {rev.previousDescription ? (
+                              <WordDiff text={rev.description} otherText={rev.previousDescription} mode="added" />
+                            ) : (
+                              rev.description
+                            )}
+                          </p>
                         </div>
                       </div>
-                      <p className="mt-1 text-[12.5px] text-[#475569]">{m.description}</p>
-                    </li>
-                  ))}
-                </ol>
-              </GlassCard>
-
-              {/* Activity Timeline */}
-              <GlassCard className="p-6">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="flex items-center gap-2 text-[15.5px] font-bold text-[#0f172a]">
-                    <Clock className="h-4.5 w-4.5 text-[#2563EB]" />
-                    <span>Activity Timeline</span>
-                  </h2>
-                </div>
-
-                <div className="mt-3.5 flex flex-wrap gap-1.5">
-                  {(
-                    [
-                      { key: "ALL", label: "All" },
-                      { key: "DISCOVERY", label: "Discovery" },
-                      { key: "REQUIREMENTS", label: "Requirements" },
-                      { key: "APPROVALS", label: "Brief & Approvals" },
-                    ] as const
-                  ).map((item) => (
-                    <button
-                      key={item.key}
-                      type="button"
-                      onClick={() => setFilter(item.key)}
-                      className={cn(
-                        "cursor-pointer rounded-full border px-3 py-1 text-[11.5px] font-semibold transition",
-                        filter === item.key
-                          ? "border-transparent bg-[#7C3AED] text-white"
-                          : "border-white/90 bg-white/80 text-[#475569] hover:bg-white",
-                      )}
-                    >
-                      {item.label}
-                    </button>
-                  ))}
-                </div>
-
-                {filteredActivity.length === 0 ? (
-                  <div className="mt-6 rounded-2xl border border-white/90 bg-white/75 p-6 text-center">
-                    <FileText className="mx-auto h-7 w-7 text-[#7C3AED]" />
-                    <p className="mt-2 text-[14px] font-bold text-[#0f172a]">No Activity Recorded Yet</p>
-                    <p className="mt-1 text-[12.5px] text-[#64748b]">
-                      {activity.length === 0
-                        ? "As you converse with CLARIVO AI and review your brief, real-time events will appear here."
-                        : "No events match this category filter."}
-                    </p>
-                    {activity.length === 0 ? (
-                      <Link href="/client/interview" className="mt-4 inline-block">
-                        <GradientButton size="sm">
-                          <span>Open AI Discovery</span>
-                          <ArrowRight className="h-3.5 w-3.5" />
-                        </GradientButton>
-                      </Link>
                     ) : null}
-                  </div>
-                ) : (
-                  <ol className="mt-5 space-y-3 border-l-2 border-[#ddd6fe] pl-5">
-                    {filteredActivity.map((event) => {
-                      const cat = categorizeEvent(event.action);
-                      return (
-                        <li
-                          key={event.id}
-                          className="relative rounded-2xl border border-white/90 bg-white/85 p-3.5 transition hover:border-[#7C3AED]/30"
-                        >
-                          <span className="absolute top-4 -left-[27px] h-3 w-3 rounded-full border-2 border-white bg-[#7C3AED]" />
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="text-[13px] font-bold text-[#0f172a]">
-                              {event.action.replace(/_/g, " ")}
-                            </span>
-                            <span
-                              className={cn(
-                                "rounded-full border px-2 py-0.5 text-[10.5px] font-semibold",
-                                cat.className,
-                              )}
-                            >
-                              {cat.label}
-                            </span>
-                          </div>
-                          <p className="mt-1 inline-flex items-center gap-1 text-[11.5px] text-[#64748b]">
-                            <ShieldCheck className="h-3 w-3" />
-                            <span>{new Date(event.createdAt).toLocaleString()}</span>
-                          </p>
-                        </li>
-                      );
-                    })}
-                  </ol>
-                )}
-              </GlassCard>
+                  </GlassCard>
+                );
+              })}
             </div>
-          </>
+          )
+        ) : filteredAudit.length === 0 ? (
+          <GlassCard className="p-8 text-center">
+            <Clock className="mx-auto h-7 w-7 text-[#4F46E5]" />
+            <p className="mt-2.5 text-[14px] font-bold text-[#0F172A]">No matching activity events</p>
+          </GlassCard>
+        ) : (
+          <GlassCard className="divide-y divide-slate-100 p-2">
+            {paginatedAudit.map((ev) => (
+              <div key={ev.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-[13px]">
+                <span className="font-semibold text-[#0F172A]">{prettyAction(ev.action)}</span>
+                <span className="text-[11.5px] text-[#64748B]">
+                  {new Date(ev.createdAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}
+                </span>
+              </div>
+            ))}
+          </GlassCard>
         )}
+
+        {activeItemsCount > pageSize ? (
+          <div className="flex items-center justify-between rounded-2xl border border-white/90 bg-white/75 px-4 py-2.5 text-[12px] text-[#64748B]">
+            <span>
+              Showing {(currentPage - 1) * pageSize + 1}–{Math.min(currentPage * pageSize, activeItemsCount)} of{" "}
+              {activeItemsCount}
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={currentPage <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                aria-label="Previous page"
+                className="rounded-lg border border-slate-200 bg-white p-1.5 disabled:opacity-40"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <span className="px-1.5 font-semibold text-[#0F172A]">
+                Page {currentPage} / {totalPages}
+              </span>
+              <button
+                type="button"
+                disabled={currentPage >= totalPages}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                aria-label="Next page"
+                className="rounded-lg border border-slate-200 bg-white p-1.5 disabled:opacity-40"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        ) : null}
       </div>
     </ClientShell>
   );

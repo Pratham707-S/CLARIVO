@@ -8,16 +8,14 @@ import { GlassCard, GradientButton } from "@/components/dashboard/glass-primitiv
 import { ProjectJourneyStepper, PROJECT_STAGES } from "@/components/client/overview/ProjectJourneyStepper";
 import { ProjectOverviewSkeleton } from "@/components/client/overview/ProjectOverviewSkeleton";
 import {
-  BusinessGoalsCard,
   CoreFeaturesCard,
-  ProjectDetailsCard,
   ProjectNextActionCard,
-  ProjectSummarySection,
   RecentActivityCard,
 } from "@/components/client/overview/ProjectSections";
 import { ProjectStatsGrid } from "@/components/client/overview/ProjectStatsGrid";
 import { ProjectSummaryHero } from "@/components/client/overview/ProjectSummaryHero";
 import { useClientPortalData } from "@/hooks/use-client-portal";
+import { extractRecordedProjectFacts } from "@/lib/client/extract-project-facts";
 
 export default function ClientDashboardPage() {
   const prefersReducedMotion = useReducedMotion();
@@ -46,6 +44,10 @@ export default function ClientDashboardPage() {
   const activity = clientView?.activity ?? [];
   const aiSummary = intakeSession?.lastInterpretation?.summary ?? brief?.objective ?? null;
   const reportStatus = clientView?.report?.status ?? intakeSession?.report?.status ?? null;
+  const facts = extractRecordedProjectFacts({
+    briefContent: brief ? (brief as unknown as Record<string, unknown>) : null,
+    requirements,
+  });
 
   const totalRequirements = requirements.length;
   const confirmedRequirements = requirements.filter((r) => r.classification === "CONFIRMED").length;
@@ -286,16 +288,38 @@ export default function ClientDashboardPage() {
         </div>
       }
     >
-      <div className="mx-auto max-w-6xl space-y-6">
+      <div className="space-y-4">
         <ProjectSummaryHero
           projectName={activeProjectName}
-          description={brief?.objective ?? aiSummary}
+          description={facts.objective ?? aiSummary}
           categoryLabel={categoryLabel}
           interviewStatus={activeStatus}
           stageLabel={stageLabel}
           createdAt={createdAt}
           updatedAt={updatedAt}
         />
+
+        {/* Structured Recorded Facts (Budget, Timeline, Platform, Target Users) */}
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div className="rounded-[14px] border border-white/95 bg-white/80 p-3.5 shadow-2xs">
+            <p className="text-[11px] font-bold tracking-wider text-[#64748b] uppercase">Budget</p>
+            <p className="mt-1 truncate text-[14px] font-bold text-[#0f172a]">{facts.budget ?? "Not recorded yet"}</p>
+          </div>
+          <div className="rounded-[14px] border border-white/95 bg-white/80 p-3.5 shadow-2xs">
+            <p className="text-[11px] font-bold tracking-wider text-[#64748b] uppercase">Timeline</p>
+            <p className="mt-1 truncate text-[14px] font-bold text-[#0f172a]">{facts.timeline ?? "Not recorded yet"}</p>
+          </div>
+          <div className="rounded-[14px] border border-white/95 bg-white/80 p-3.5 shadow-2xs">
+            <p className="text-[11px] font-bold tracking-wider text-[#64748b] uppercase">Target Platform</p>
+            <p className="mt-1 truncate text-[14px] font-bold text-[#0f172a]">{facts.platform ?? "Web Application"}</p>
+          </div>
+          <div className="rounded-[14px] border border-white/95 bg-white/80 p-3.5 shadow-2xs">
+            <p className="text-[11px] font-bold tracking-wider text-[#64748b] uppercase">Target Users</p>
+            <p className="mt-1 truncate text-[14px] font-bold text-[#0f172a]">
+              {facts.targetAudience.length > 0 ? facts.targetAudience.slice(0, 3).join(", ") : "Not specified yet"}
+            </p>
+          </div>
+        </div>
 
         <ProjectStatsGrid
           totalRequirements={totalRequirements}
@@ -304,25 +328,20 @@ export default function ClientDashboardPage() {
           aiSuggestions={aiSuggestions}
         />
 
-        <ProjectSummarySection brief={brief} aiSummary={aiSummary} />
-
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-          <BusinessGoalsCard brief={brief} aiSummary={aiSummary} />
-          <CoreFeaturesCard requirements={requirements} />
+        <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1.25fr)_minmax(300px,0.75fr)]">
+          <ProjectJourneyStepper activeStageIndex={activeStageIndex} />
+          <ProjectNextActionCard
+            interviewStatus={activeStatus}
+            agreementStatus={agreement?.status ?? null}
+            hasSharedSnapshot={Boolean(latestSharedSnapshot)}
+            projectId={selectedProjectId ?? intakeSession?.projectId ?? null}
+          />
         </div>
 
-        <ProjectDetailsCard brief={brief} requirements={requirements} />
-
-        <ProjectJourneyStepper activeStageIndex={activeStageIndex} />
-
-        <RecentActivityCard activity={activity} />
-
-        <ProjectNextActionCard
-          interviewStatus={activeStatus}
-          agreementStatus={agreement?.status ?? null}
-          hasSharedSnapshot={Boolean(latestSharedSnapshot)}
-          projectId={selectedProjectId ?? intakeSession?.projectId ?? null}
-        />
+        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
+          <CoreFeaturesCard requirements={requirements} />
+          <RecentActivityCard activity={activity} />
+        </div>
       </div>
     </ClientShell>
   );

@@ -7,6 +7,7 @@ import {
   ArrowRight,
   CheckCircle2,
   FileCheck2,
+  FolderKanban,
   HelpCircle,
   Loader2,
   Sparkles,
@@ -14,12 +15,20 @@ import {
 import { ClientShell } from "@/components/client/ClientShell";
 import { GlassCard, GradientButton } from "@/components/dashboard/glass-primitives";
 import { useClientPortalData } from "@/hooks/use-client-portal";
+import { extractRecordedProjectFacts } from "@/lib/client/extract-project-facts";
 
 function reportStatusLabel(status: string): string {
   if (status === "SUCCEEDED") return "Report ready";
   if (status === "PENDING" || status === "RUNNING") return "Preparing your report";
   if (status === "FAILED" || status === "RETRYABLE_FAILED") return "Needs developer attention";
   return "Not started";
+}
+
+function prettyCategory(category: string): string {
+  return category
+    .replaceAll("_", " ")
+    .toLowerCase()
+    .replace(/(^|\s)\S/g, (c) => c.toUpperCase());
 }
 
 export default function ClientSummaryPage() {
@@ -29,17 +38,19 @@ export default function ClientSummaryPage() {
   if (loading) {
     return (
       <div className="flex min-h-dvh items-center justify-center bg-[#EEF2FF]">
-        <Loader2 className="h-7 w-7 animate-spin text-[#7047EB]" />
+        <Loader2 className="h-7 w-7 animate-spin text-[#4F46E5]" />
       </div>
     );
   }
 
   const activeProjectId = clientView?.project?.id ?? intakeSession?.projectId ?? null;
+  const qs = activeProjectId ? `?projectId=${encodeURIComponent(activeProjectId)}` : "";
+
   if (!activeProjectId) {
     return (
       <ClientShell title="Discovery Summary" subtitle="Review your completed AI discovery">
         <GlassCard strong className="mx-auto max-w-xl p-8 text-center">
-          <Sparkles className="mx-auto h-8 w-8 text-[#7047EB]" />
+          <Sparkles className="mx-auto h-8 w-8 text-[#4F46E5]" />
           <h2 className="mt-3 text-[19px] font-bold text-[#0f172a]">No Discovery Summary Yet</h2>
           <p className="mt-2 text-[13.5px] text-[#475569]">
             Start or complete an AI project discovery session to see your project summary and report status here.
@@ -68,19 +79,38 @@ export default function ClientSummaryPage() {
   const requirements = clientView?.requirements ?? intakeSession?.requirements ?? [];
   const confirmed = requirements.filter((r) => r.classification === "CONFIRMED");
   const suggested = requirements.filter((r) => r.classification === "SUGGESTED");
+  const excludedOrFuture = requirements.filter(
+    (r) =>
+      r.description.toLowerCase().includes("exclude") ||
+      r.description.toLowerCase().includes("out of scope") ||
+      r.description.toLowerCase().includes("future phase"),
+  );
   const unclear = requirements.filter((r) => r.classification === "UNCLEAR" || r.classification === "MISSING");
   const unresolvedDecisions = Array.from(new Set(requirements.flatMap((r) => r.unresolvedDecisions ?? [])));
 
   const reportStatus = clientView?.report?.status ?? intakeSession?.report?.status ?? "NOT_STARTED";
+  const facts = extractRecordedProjectFacts({
+    briefContent: clientView?.brief ? (clientView.brief as unknown as Record<string, unknown>) : null,
+    requirements,
+  });
   const summaryText =
-    clientView?.brief?.objective ||
+    facts.objective ||
     intakeSession?.lastInterpretation?.summary ||
     "CLARIVO has organized your conversation into confirmed requirements, AI suggestions, and open decisions for your developer.";
+
+  // Group confirmed requirements by category/module for a compact preview (max 6 total)
+  const groupedConfirmed = new Map<string, typeof confirmed>();
+  for (const req of confirmed) {
+    const bucket = groupedConfirmed.get(req.category) ?? [];
+    bucket.push(req);
+    groupedConfirmed.set(req.category, bucket);
+  }
+  const previewGroups = Array.from(groupedConfirmed.entries()).slice(0, 3);
 
   return (
     <ClientShell
       title="Discovery Summary"
-      subtitle="Collected requirements, unresolved decisions, and developer report status"
+      subtitle="Compact completion overview, recorded facts, and developer report status"
       projectName={activeProjectName}
       interviewStatus={activeStatus}
       actionCount={actions.length}
@@ -88,111 +118,187 @@ export default function ClientSummaryPage() {
       selectedProjectId={selectedProjectId}
       onSelectProject={setSelectedProjectId}
     >
-      <div className="mx-auto max-w-5xl space-y-6">
-        {/* Top Banner */}
-        <GlassCard strong className="p-6">
-          <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
-            <div className="space-y-1.5">
-              <div className="inline-flex items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50/90 px-3 py-1 text-[12px] font-semibold text-emerald-800">
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                <span>{activeStatus === "COMPLETED" ? "Discovery Completed" : `Session: ${activeStatus}`}</span>
+      <div className="space-y-4">
+        {/* Compact Completion Banner */}
+        <GlassCard strong className="p-5">
+          <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
+            <div className="min-w-0 space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50/90 px-2.5 py-0.5 text-[11.5px] font-semibold text-emerald-800">
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  <span>{activeStatus === "COMPLETED" ? "Discovery Completed" : `Session: ${activeStatus}`}</span>
+                </span>
+                <span className="rounded-full border border-[#7047EB]/20 bg-[#f5f3ff] px-2.5 py-0.5 text-[11.5px] font-semibold text-[#5b3fd6]">
+                  {reportStatusLabel(reportStatus)}
+                </span>
               </div>
-              <h2 className="text-[22px] font-extrabold text-[#0f172a]">{activeProjectName}</h2>
-              <p className="max-w-2xl text-[13.5px] leading-relaxed text-[#475569]">{summaryText}</p>
+              <h2 className="text-[20px] font-extrabold text-[#0f172a]">{activeProjectName}</h2>
+              <p className="max-w-3xl text-[13px] leading-relaxed text-[#475569]">{summaryText}</p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
               <Link
-                href="/client/interview"
-                className="inline-flex items-center gap-1.5 rounded-[10px] border border-white/90 bg-white/85 px-4 py-2.5 text-[13px] font-semibold text-[#334155] shadow-xs hover:bg-white"
+                href={`/client/interview${qs}`}
+                className="inline-flex items-center gap-1.5 rounded-[10px] border border-white/90 bg-white/85 px-3.5 py-2 text-[12.5px] font-semibold text-[#334155] shadow-2xs hover:bg-white"
               >
-                <ArrowLeft className="h-4 w-4" />
+                <ArrowLeft className="h-3.5 w-3.5" />
                 <span>Continue Conversation</span>
               </Link>
-              <Link href="/client/dashboard">
-                <GradientButton>
-                  <span>Open Project Dashboard</span>
-                  <ArrowRight className="h-4 w-4" />
+              <Link href={`/client/dashboard${qs}`}>
+                <GradientButton className="px-4 py-2 text-[12.5px]">
+                  <span>Open Project Overview</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
                 </GradientButton>
               </Link>
             </div>
           </div>
+
+          {/* Recorded Project Facts */}
+          {facts.budget || facts.timeline || facts.scale || facts.targetAudience.length > 0 || facts.platform ? (
+            <div className="mt-4 grid grid-cols-2 gap-2.5 border-t border-white/80 pt-3.5 sm:grid-cols-3 lg:grid-cols-5">
+              {facts.budget ? (
+                <FactChip label="Budget" value={facts.budget} />
+              ) : null}
+              {facts.timeline ? (
+                <FactChip label="Timeline" value={facts.timeline} />
+              ) : null}
+              {facts.scale ? (
+                <FactChip label="Scale" value={facts.scale} />
+              ) : null}
+              {facts.platform ? (
+                <FactChip label="Platform" value={facts.platform} />
+              ) : null}
+              {facts.targetAudience.length > 0 ? (
+                <FactChip label="Target Users" value={facts.targetAudience.slice(0, 3).join(", ")} />
+              ) : null}
+            </div>
+          ) : null}
         </GlassCard>
 
-        {/* Report Processing Status */}
-        <GlassCard className="p-5">
+        {/* Compact KPI Strip */}
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <SummaryMetric label="Confirmed Features" value={confirmed.length} tone="emerald" />
+          <SummaryMetric
+            label="Unresolved Questions"
+            value={unclear.length + unresolvedDecisions.length}
+            tone="amber"
+          />
+          <SummaryMetric label="AI Suggestions" value={suggested.length} tone="violet" />
+          <SummaryMetric label="Excluded / Future" value={excludedOrFuture.length} tone="slate" />
+        </div>
+
+        {/* Report Status Strip */}
+        <GlassCard className="p-4">
           <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
             <div className="flex items-start gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#2563EB]/15 to-[#7047EB]/20 text-[#5b3fd6]">
-                <FileCheck2 className="h-5 w-5" />
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-[#4F46E5]">
+                <FileCheck2 className="h-4.5 w-4.5" />
               </div>
               <div>
-                <h3 className="text-[15px] font-bold text-[#0f172a]">Your project report</h3>
-                <p className="text-[13px] text-[#475569]">
+                <h3 className="text-[14px] font-bold text-[#0f172a]">Developer Draft Report Status</h3>
+                <p className="text-[12.5px] text-[#475569]">
                   {reportStatus === "SUCCEEDED"
-                    ? "Your draft project report has been automatically prepared and is now available in the Developer Portal."
+                    ? "Your draft project report is ready in the Developer Portal."
                     : reportStatus === "PENDING" || reportStatus === "RUNNING"
-                      ? "CLARIVO is automatically processing your draft project report. It will appear in the Developer Portal as soon as processing completes."
+                      ? "CLARIVO is preparing your draft project report in the background."
                       : reportStatus === "FAILED" || reportStatus === "RETRYABLE_FAILED"
-                        ? "Report processing encountered an issue. Your developer can retry the report job from their portal."
-                        : "Report processing has not started yet."}
+                        ? "Report generation encountered an issue. Your developer can retry it."
+                        : "Report generation has not started yet."}
                 </p>
               </div>
             </div>
-            <span className="shrink-0 rounded-full border border-[#7047EB]/25 bg-[#f5f3ff] px-3 py-1 font-mono text-[12px] font-bold text-[#5b3fd6]">
-              {reportStatusLabel(reportStatus)}
-            </span>
+            <Link
+              href={`/client/brief${qs}`}
+              className="inline-flex shrink-0 items-center gap-1 rounded-[10px] border border-indigo-200 bg-white px-3 py-1.5 text-[12px] font-semibold text-[#4F46E5] hover:bg-indigo-50"
+            >
+              <span>View Project Brief</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
           </div>
         </GlassCard>
 
-        {/* Grid: Confirmed vs Unresolved & Suggested */}
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        {/* Compact Preview Grid (items-start so neither column stretches awkwardly) */}
+        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
           <GlassCard className="p-5">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <h3 className="flex items-center gap-2 text-[15px] font-bold text-[#0f172a]">
-                <CheckCircle2 className="h-4.5 w-4.5 text-emerald-600" />
-                <span>Confirmed Information ({confirmed.length})</span>
+                <FolderKanban className="h-4.5 w-4.5 text-emerald-600" />
+                <span>Confirmed Scope Preview ({confirmed.length})</span>
               </h3>
+              <Link
+                href={`/client/requirements${qs}`}
+                className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#4F46E5] hover:underline"
+              >
+                <span>View All Requirements</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
             </div>
             {confirmed.length === 0 ? (
               <p className="mt-3 text-[13px] text-[#64748b]">No confirmed requirements recorded yet.</p>
             ) : (
-              <ul className="mt-3 space-y-2.5">
-                {confirmed.map((req) => (
-                  <li key={req.id} className="rounded-[12px] border border-emerald-100 bg-white/85 p-3 text-[13px]">
-                    <p className="font-semibold text-[#0f172a]">{req.description}</p>
-                    <p className="mt-1 text-[11px] font-medium text-[#64748b]">Category: {req.category}</p>
-                  </li>
+              <div className="mt-3 space-y-3">
+                {previewGroups.map(([category, items]) => (
+                  <div key={category} className="rounded-[12px] border border-emerald-100 bg-white/85 p-3">
+                    <div className="flex items-center justify-between text-[11.5px] font-bold text-emerald-800">
+                      <span>{prettyCategory(category)}</span>
+                      <span>{items.length}</span>
+                    </div>
+                    <ul className="mt-1.5 space-y-1">
+                      {items.slice(0, 2).map((req) => (
+                        <li key={req.id} className="line-clamp-2 text-[12.5px] text-[#0f172a]">
+                          • {req.description}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
                 ))}
-              </ul>
+                {confirmed.length > 6 ? (
+                  <Link
+                    href={`/client/requirements${qs}`}
+                    className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#2563EB] hover:underline"
+                  >
+                    <span>See all {confirmed.length} confirmed requirements</span>
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </Link>
+                ) : null}
+              </div>
             )}
           </GlassCard>
 
-          <div className="space-y-6">
+          <div className="space-y-4">
             <GlassCard className="p-5">
-              <h3 className="flex items-center gap-2 text-[15px] font-bold text-[#0f172a]">
-                <AlertTriangle className="h-4.5 w-4.5 text-amber-600" />
-                <span>Unresolved Decisions & Open Questions ({unclear.length + unresolvedDecisions.length})</span>
-              </h3>
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="flex items-center gap-2 text-[15px] font-bold text-[#0f172a]">
+                  <AlertTriangle className="h-4.5 w-4.5 text-amber-600" />
+                  <span>Unresolved Questions ({unclear.length + unresolvedDecisions.length})</span>
+                </h3>
+                <Link
+                  href={`/client/actions${qs}`}
+                  className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#4F46E5] hover:underline"
+                >
+                  <span>Answer in Next Steps</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </Link>
+              </div>
               {unclear.length === 0 && unresolvedDecisions.length === 0 ? (
                 <p className="mt-3 text-[13px] text-[#64748b]">No unresolved decisions remaining.</p>
               ) : (
                 <ul className="mt-3 space-y-2">
-                  {unclear.map((req) => (
-                    <li key={req.id} className="rounded-[12px] border border-amber-100 bg-white/85 p-3 text-[13px]">
+                  {unclear.slice(0, 3).map((req) => (
+                    <li key={req.id} className="rounded-[12px] border border-amber-100 bg-white/85 p-2.5 text-[12.5px]">
                       <span className="mr-2 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
                         {req.classification}
                       </span>
-                      <span className="text-[#0f172a]">{req.description}</span>
+                      <span className="line-clamp-2 text-[#0f172a]">{req.description}</span>
                     </li>
                   ))}
-                  {unresolvedDecisions.map((d) => (
+                  {unresolvedDecisions.slice(0, 3).map((d) => (
                     <li
                       key={d}
-                      className="flex items-start gap-2 rounded-[12px] border border-amber-100 bg-white/85 p-3 text-[13px] text-[#334155]"
+                      className="flex items-start gap-2 rounded-[12px] border border-amber-100 bg-white/85 p-2.5 text-[12.5px] text-[#334155]"
                     >
-                      <HelpCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
-                      <span>{d}</span>
+                      <HelpCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+                      <span className="line-clamp-2">{d}</span>
                     </li>
                   ))}
                 </ul>
@@ -201,20 +307,20 @@ export default function ClientSummaryPage() {
 
             <GlassCard className="p-5">
               <h3 className="flex items-center gap-2 text-[15px] font-bold text-[#0f172a]">
-                <Sparkles className="h-4.5 w-4.5 text-[#7047EB]" />
+                <Sparkles className="h-4.5 w-4.5 text-[#4F46E5]" />
                 <span>AI Suggestions ({suggested.length})</span>
               </h3>
               <p className="mt-1 text-[12px] text-[#64748b]">
-                Suggested features are shared with your developer for review and are not marked as confirmed.
+                Optional ideas shared with your developer; not marked as confirmed scope.
               </p>
               {suggested.length === 0 ? (
-                <p className="mt-3 text-[13px] text-[#64748b]">No unconfirmed AI suggestions.</p>
+                <p className="mt-2.5 text-[12.5px] text-[#64748b]">No unconfirmed AI suggestions.</p>
               ) : (
-                <ul className="mt-3 space-y-2">
-                  {suggested.map((req) => (
+                <ul className="mt-2.5 space-y-1.5">
+                  {suggested.slice(0, 4).map((req) => (
                     <li
                       key={req.id}
-                      className="rounded-[12px] border border-[#7047EB]/15 bg-white/85 p-3 text-[13px] text-[#1e293b]"
+                      className="line-clamp-2 rounded-[10px] border border-[#4F46E5]/15 bg-white/85 p-2.5 text-[12.5px] text-[#1e293b]"
                     >
                       {req.description}
                     </li>
@@ -226,5 +332,39 @@ export default function ClientSummaryPage() {
         </div>
       </div>
     </ClientShell>
+  );
+}
+
+function FactChip({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-[10px] border border-white/90 bg-white/80 px-3 py-2">
+      <p className="text-[10.5px] font-bold tracking-wider text-[#64748b] uppercase">{label}</p>
+      <p className="mt-0.5 truncate text-[12.5px] font-semibold text-[#0f172a]" title={value}>
+        {value}
+      </p>
+    </div>
+  );
+}
+
+function SummaryMetric({
+  label,
+  value,
+  tone,
+}: {
+  label: string;
+  value: number;
+  tone: "emerald" | "amber" | "violet" | "slate";
+}) {
+  const styles = {
+    emerald: "text-emerald-700 bg-emerald-50/75 border-emerald-200/80",
+    amber: "text-amber-700 bg-amber-50/75 border-amber-200/80",
+    violet: "text-indigo-700 bg-indigo-50/75 border-indigo-200/80",
+    slate: "text-slate-700 bg-white/75 border-white/90",
+  }[tone];
+  return (
+    <div className={`rounded-[14px] border p-3.5 ${styles}`}>
+      <p className="text-[11.5px] font-semibold opacity-85">{label}</p>
+      <p className="mt-1 text-2xl font-extrabold text-[#0f172a]">{value}</p>
+    </div>
   );
 }

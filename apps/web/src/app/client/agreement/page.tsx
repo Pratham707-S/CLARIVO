@@ -178,13 +178,62 @@ export default function ClientAgreementPage() {
             <div className="mt-4 h-24 w-full rounded-xl bg-slate-200/60" />
           </GlassCard>
         ) : !snapshot ? (
-          <GlassCard strong className="p-8 text-center">
-            <ShieldCheck className="mx-auto h-9 w-9 text-[#7C3AED]" />
-            <h2 className="mt-3 text-[19px] font-bold text-[#0f172a]">No Shared Snapshot Yet</h2>
-            <p className="mx-auto mt-2 max-w-md text-[13.5px] leading-relaxed text-[#475569]">
-              Once your developer reviews the AI-generated report and shares an immutable brief snapshot, you can review
-              and approve or request changes here.
-            </p>
+          <GlassCard strong className="space-y-5 p-6 sm:p-8">
+            <div className="text-center">
+              <ShieldCheck className="mx-auto h-9 w-9 text-[#4F46E5]" />
+              <h2 className="mt-3 text-[19px] font-bold text-[#0f172a]">No Shared Snapshot Yet</h2>
+              <p className="mx-auto mt-1.5 max-w-lg text-[13.5px] leading-relaxed text-[#475569]">
+                Your project is currently waiting for your developer to review requirements and share an immutable
+                scope snapshot for two-party approval.
+              </p>
+            </div>
+
+            <div className="grid gap-2.5 sm:grid-cols-5">
+              {(() => {
+                const discoveryDone = activeStatus === "COMPLETED" || Boolean(brief);
+                const devReviewDone = Boolean(brief);
+                const steps = [
+                  { label: "1. Discovery complete", done: discoveryDone, current: !discoveryDone },
+                  { label: "2. Developer review", done: devReviewDone, current: discoveryDone && !devReviewDone },
+                  { label: "3. Developer shares snapshot", done: false, current: devReviewDone },
+                  { label: "4. Two-party approval", done: false, current: false },
+                  { label: "5. Finalized agreement", done: false, current: false },
+                ];
+                return steps.map((step) => (
+                  <div
+                    key={step.label}
+                    className={cn(
+                      "rounded-xl border p-3 text-left text-[12px]",
+                      step.done
+                        ? "border-emerald-200 bg-emerald-50/75 text-emerald-900"
+                        : step.current
+                          ? "border-indigo-200 bg-indigo-50/80 font-semibold text-[#4F46E5]"
+                          : "border-white/90 bg-white/70 text-[#64748B]",
+                    )}
+                  >
+                    <p className="font-bold">{step.label}</p>
+                    <p className="mt-0.5 text-[11px]">
+                      {step.done ? "Completed" : step.current ? "Current stage" : "Upcoming"}
+                    </p>
+                  </div>
+                ));
+              })()}
+            </div>
+
+            <div className="flex flex-wrap justify-center gap-2.5 pt-1">
+              <Link
+                href={selectedProjectId ? `/client/brief?projectId=${encodeURIComponent(selectedProjectId)}` : "/client/brief"}
+                className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-[12.5px] font-semibold text-[#0F172A] hover:bg-slate-50"
+              >
+                Review Draft Brief
+              </Link>
+              <Link
+                href={selectedProjectId ? `/client/actions?projectId=${encodeURIComponent(selectedProjectId)}` : "/client/actions"}
+                className="rounded-xl bg-[linear-gradient(135deg,#2563EB_0%,#7C3AED_100%)] px-4 py-2 text-[12.5px] font-semibold text-white"
+              >
+                Check Your Next Steps
+              </Link>
+            </div>
           </GlassCard>
         ) : (
           <>

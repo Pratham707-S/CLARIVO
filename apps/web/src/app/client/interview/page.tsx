@@ -143,6 +143,8 @@ export default function ClientInterviewPage() {
   const [telegramOpening, setTelegramOpening] = useState(false);
   const [telegramLinkUrl, setTelegramLinkUrl] = useState<string | null>(null);
   const [quickOpen, setQuickOpen] = useState(false);
+  const [showJumpToLatest, setShowJumpToLatest] = useState(false);
+  const [messageStatusMap, setMessageStatusMap] = useState<Record<string, "sending" | "delivered" | "failed">>({});
   const [error, setError] = useState<{
     code?: string;
     message: string;
@@ -558,6 +560,11 @@ export default function ClientInterviewPage() {
         createdAt: now,
       };
 
+      // Clear composer immediately while preserving recoverable content via lastFailedSubmission
+      setDraft("");
+      setAttachments([]);
+      setMessageStatusMap((prev) => ({ ...prev, [optimisticId]: "sending" }));
+
       const nextMessages = [...messages, optimisticMsg];
       setMessages(nextMessages);
 
@@ -581,9 +588,7 @@ export default function ClientInterviewPage() {
           )) as PublicIntakeResponsePayload & { analysisStatus?: "SUCCEEDED" | "FAILED" | "IN_PROGRESS" };
         }
 
-        // Clear the composer only after the backend confirms persistence.
-        setDraft("");
-        setAttachments([]);
+        setMessageStatusMap((prev) => ({ ...prev, [optimisticId]: "delivered" }));
 
         const interpretation = payload.response?.interpretation ?? null;
         const assistantContent =
@@ -620,7 +625,7 @@ export default function ClientInterviewPage() {
           messages: finalMessages,
         });
       } catch (err) {
-        setMessages(messages);
+        setMessageStatusMap((prev) => ({ ...prev, [optimisticId]: "failed" }));
         setDraft(trimmed);
         setLastFailedSubmission({ content: trimmed, idempotencyKey });
 
@@ -848,6 +853,7 @@ export default function ClientInterviewPage() {
           compact
           projectName={stored?.projectName ?? "New Project"}
           interviewStatus={locallyPaused ? "PAUSED" : (session?.status ?? null)}
+          selectedProjectId={authenticatedProject?.id ?? session?.projectId ?? stored?.projectId ?? null}
         />
       </div>
 
@@ -860,6 +866,8 @@ export default function ClientInterviewPage() {
               compact
               projectName={stored?.projectName ?? "New Project"}
               interviewStatus={locallyPaused ? "PAUSED" : (session?.status ?? null)}
+              selectedProjectId={authenticatedProject?.id ?? session?.projectId ?? stored?.projectId ?? null}
+              onNavigate={() => setMobileNavOpen(false)}
             />
             <button
               type="button"
@@ -876,8 +884,8 @@ export default function ClientInterviewPage() {
       {/* Main Content Area */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         {/* Top Header */}
-        <header className="flex shrink-0 items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-3">
+        <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-4 py-2.5 sm:px-6">
+          <div className="flex min-w-0 items-center gap-2.5">
             <button
               type="button"
               aria-label="Open navigation"
@@ -886,21 +894,21 @@ export default function ClientInterviewPage() {
             >
               <Menu className="h-4 w-4" />
             </button>
-            <div className="flex items-center gap-2.5">
-              <div className="hidden h-9 w-9 items-center justify-center rounded-[11px] border border-white/90 bg-white/85 text-[#5b3fd6] shadow-xs sm:flex">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <div className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-[11px] border border-white/90 bg-white/85 text-[#5b3fd6] shadow-xs sm:flex">
                 <FolderKanban className="h-4.5 w-4.5" />
               </div>
-              <div>
-                <h1 className="max-w-[180px] truncate text-[15px] font-bold text-[#0f172a] sm:max-w-[240px]">
+              <div className="min-w-0">
+                <h1 className="max-w-[160px] truncate text-[14.5px] font-bold text-[#0f172a] sm:max-w-[240px]">
                   {stored?.projectName ?? "AI Discovery"}
                 </h1>
-                <p className="text-[11.5px] font-medium text-[#64748b]">AI Project Discovery</p>
+                <p className="hidden text-[11.5px] font-medium text-[#64748b] sm:block">AI Project Discovery</p>
               </div>
             </div>
           </div>
 
           {/* 5-Stage Progress Stepper */}
-          <nav aria-label="Discovery progress" className="hidden items-start md:flex">
+          <nav aria-label="Discovery progress" className="hidden items-start xl:flex">
             {PIPELINE_STEPS.map((label, idx) => {
               const done = idx < activeStepIndex;
               const current = idx === activeStepIndex;
@@ -946,7 +954,7 @@ export default function ClientInterviewPage() {
           </nav>
 
           {/* Right Controls */}
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
             {!isCompleted &&
             ((isAuthenticated && (authenticatedProject?.id || session?.projectId || stored?.projectId)) ||
               (stored?.mode === "public" && Boolean(stored.sessionToken))) ? (
@@ -955,14 +963,14 @@ export default function ClientInterviewPage() {
                 disabled={telegramOpening}
                 onClick={() => void handleContinueOnTelegram()}
                 aria-label="Continue on Telegram"
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#bfdbfe] bg-[#eff6ff] px-3 py-1.5 text-[12px] font-semibold text-[#1d4ed8] shadow-xs transition hover:bg-[#dbeafe] disabled:opacity-60"
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#bfdbfe] bg-[#eff6ff] px-2.5 py-1.5 text-[12px] font-semibold text-[#1d4ed8] shadow-xs transition hover:bg-[#dbeafe] disabled:opacity-60 sm:px-3"
               >
                 {telegramOpening ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 ) : (
                   <MessageCircle className="h-3.5 w-3.5" />
                 )}
-                <span className="hidden sm:inline">Continue on Telegram</span>
+                <span className="hidden md:inline">Continue on Telegram</span>
                 <span className="sm:hidden">Telegram</span>
               </button>
             ) : null}
@@ -1274,11 +1282,20 @@ export default function ClientInterviewPage() {
                 ) : null}
 
                 {/* Spacious Scrollable Conversation Stream */}
-                <div ref={messagesScrollRef} className="flex-1 overflow-y-auto px-4 py-6 sm:px-6">
+                <div
+                  ref={messagesScrollRef}
+                  onScroll={(e) => {
+                    const el = e.currentTarget;
+                    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+                    setShowJumpToLatest(!nearBottom);
+                  }}
+                  className="relative flex-1 overflow-y-auto px-4 py-6 sm:px-6"
+                >
                   <div className="mx-auto max-w-[760px] space-y-6">
                     <AnimatePresence initial={false}>
                       {messages.map((msg) => {
                         const isClient = msg.role === "CLIENT";
+                        const delivery = messageStatusMap[msg.id];
                         if (isClient) {
                           return (
                             <motion.div
@@ -1288,11 +1305,20 @@ export default function ClientInterviewPage() {
                               transition={{ duration: 0.2 }}
                               className="flex flex-col items-end"
                             >
-                              <div className="max-w-[82%] rounded-[20px] rounded-br-[6px] bg-[linear-gradient(135deg,#4F46E5_0%,#7C3AED_100%)] px-4 py-3 text-[14.5px] leading-relaxed text-white shadow-[0_8px_20px_-8px_rgba(79,70,229,0.45)] sm:max-w-[74%]">
-                                <p className="whitespace-pre-wrap">{msg.content}</p>
+                              <div className="max-w-[82%] break-words rounded-[20px] rounded-br-[6px] bg-[linear-gradient(135deg,#4F46E5_0%,#7C3AED_100%)] px-4 py-3 text-[14.5px] leading-relaxed text-white shadow-[0_8px_20px_-8px_rgba(79,70,229,0.45)] sm:max-w-[74%]">
+                                <p className="whitespace-pre-wrap break-words">{msg.content}</p>
                               </div>
-                              <span className="mt-1 pr-1 text-[10.5px] text-[#94a3b8]">
-                                {new Date(msg.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                              <span className="mt-1 flex items-center gap-2 pr-1 text-[10.5px] text-[#94a3b8]">
+                                {delivery === "sending" ? (
+                                  <span className="text-[#4F46E5]">Sending...</span>
+                                ) : delivery === "failed" ? (
+                                  <span className="font-semibold text-rose-600">Failed to send</span>
+                                ) : delivery === "delivered" ? (
+                                  <span className="text-emerald-600">Delivered</span>
+                                ) : null}
+                                <span>
+                                  {new Date(msg.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                                </span>
                               </span>
                             </motion.div>
                           );
@@ -1362,7 +1388,8 @@ export default function ClientInterviewPage() {
                                   /^(can|could|would|will)\s+you\s+(tell|share|describe|explain|specify|list|clarify|provide|walk|let)\b/i.test(
                                     q,
                                   );
-                                return startsBooleanVerb && !isOpenEndedRequest;
+                                const isEitherOr = /\bor\b/i.test(q);
+                                return startsBooleanVerb && !isOpenEndedRequest && !isEitherOr;
                               })() ? (
                                 <>
                                   <button
@@ -1444,6 +1471,23 @@ export default function ClientInterviewPage() {
                         <span>Retry</span>
                       </button>
                     ) : null}
+                  </div>
+                ) : null}
+
+                {/* Floating Jump to Latest button when user scrolls up */}
+                {showJumpToLatest ? (
+                  <div className="flex justify-center pb-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+                        setShowJumpToLatest(false);
+                      }}
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#ddd6fe] bg-white/95 px-3.5 py-1 text-[11.5px] font-semibold text-[#4F46E5] shadow-md hover:bg-indigo-50"
+                    >
+                      <ChevronDown className="h-3.5 w-3.5" />
+                      <span>Jump to Latest</span>
+                    </button>
                   </div>
                 ) : null}
 

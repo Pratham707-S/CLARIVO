@@ -1,12 +1,15 @@
-/* Scoped CLARIVO Dashboard Tokens (Isolated from Landing Page) */
+/* Scoped CLARIVO Portal Design Tokens (Isolated from Landing & Auth Pages) */
 .clarivo-dashboard-scope {
+  --dash-canvas: #f8fafc;
   --dash-bg: #eef2ff;
-  --dash-surface: #f5f7ff;
-  --dash-text-primary: #10152e;
-  --dash-text-secondary: #526080;
+  --dash-surface: rgba(255, 255, 255, 0.72);
+  --dash-surface-strong: rgba(255, 255, 255, 0.86);
+  --dash-text-primary: #0f172a;
+  --dash-text-secondary: #64748b;
   --dash-brand-blue: #2563eb;
-  --dash-brand-violet: #7047eb;
-  --dash-cyan: #0ea5e9;
-  --dash-lavender: #ddd6fe;
+  --dash-brand-violet: #7c3aed;
+  --dash-ice-blue: #dbeafe;
+  --dash-lavender: #ede9fe;
+  --dash-border: #e2e8f0;
   --dash-glass-border: rgba(255, 255, 255, 0.85);
 }

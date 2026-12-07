@@ -70,52 +70,94 @@ export function RecentProjectsCard({
           ) : null}
         </div>
       ) : (
-        <ul className="mt-3.5 space-y-2.5">
-          {projects.slice(0, 4).map((project) => (
-            <li
-              key={project.id}
-              className="flex flex-col justify-between gap-2.5 rounded-2xl border border-white/85 bg-white/60 p-3.5 transition-colors hover:bg-white/85 sm:flex-row sm:items-center"
-            >
-              <div className="flex min-w-0 items-start gap-3">
-                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/95 bg-gradient-to-br from-blue-50 to-indigo-50 text-[#2563EB] shadow-2xs">
-                  <FolderKanban className="h-4.5 w-4.5" />
-                </span>
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="truncate text-[13.5px] font-semibold text-[#10152E]">{project.name}</p>
-                    {project.isDemoProject ? (
-                      <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-[#2563EB]">
-                        Demo Project
+        <>
+          {/* Desktop / Tablet Frosted Active Projects Table */}
+          <div className="mt-3.5 hidden overflow-x-auto rounded-[12px] border border-white/85 bg-white/55 sm:block">
+            <table className="w-full border-collapse text-left text-[12.5px]">
+              <thead>
+                <tr className="border-b border-[#E2E8F0]/75 text-[11px] font-bold tracking-wider text-[#64748B] uppercase">
+                  <th className="px-3.5 py-2.5">Project</th>
+                  <th className="px-3 py-2.5">Status</th>
+                  <th className="px-3 py-2.5 text-right">Reqs</th>
+                  <th className="px-3 py-2.5 text-right">Updated</th>
+                  <th className="px-3.5 py-2.5 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E2E8F0]/60">
+                {projects.slice(0, 5).map((project) => (
+                  <tr key={project.id} className="transition-colors hover:bg-white/75">
+                    <td className="max-w-[200px] px-3.5 py-2.5">
+                      <div className="flex items-center gap-2">
+                        <span className="truncate font-semibold text-[#0F172A]">{project.name}</span>
+                        {project.isDemoProject ? (
+                          <span className="shrink-0 rounded-full bg-[#DBEAFE] px-1.5 py-0.5 text-[9.5px] font-semibold text-[#1D4ED8]">
+                            Demo
+                          </span>
+                        ) : null}
+                      </div>
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <span
+                        className={`inline-flex whitespace-nowrap rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${project.statusClass}`}
+                      >
+                        {project.statusLabel}
                       </span>
-                    ) : null}
-                  </div>
-                  <p className="mt-0.5 text-[11.5px] text-[#526080]">
-                    Updated {new Date(project.updatedAt).toLocaleDateString()} · {project.requirementCount} requirement
-                    {project.requirementCount === 1 ? "" : "s"} · {project.interviewCount} interview
-                    {project.interviewCount === 1 ? "" : "s"} · {project.reportCount} report
-                    {project.reportCount === 1 ? "" : "s"}
-                  </p>
-                </div>
-              </div>
+                    </td>
+                    <td className="px-3 py-2.5 text-right font-medium text-[#64748B]">
+                      {project.requirementCount}
+                    </td>
+                    <td className="px-3 py-2.5 text-right whitespace-nowrap text-[#64748B]">
+                      {new Date(project.updatedAt).toLocaleDateString()}
+                    </td>
+                    <td className="px-3.5 py-2.5 text-right">
+                      <Link
+                        href={`/dashboard/discovery?projectId=${encodeURIComponent(project.id)}`}
+                        aria-label={`Open project ${project.name}`}
+                        className="inline-flex items-center gap-1 rounded-[8px] border border-[#E2E8F0] bg-white/90 px-2.5 py-1 text-[11.5px] font-semibold text-[#0F172A] transition-colors hover:border-[#2563EB]/35 hover:text-[#2563EB]"
+                      >
+                        <span>Open</span>
+                        <ArrowRight className="h-3 w-3" />
+                      </Link>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
 
-              <div className="flex shrink-0 items-center justify-end gap-2">
-                <span
-                  className={`whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${project.statusClass}`}
-                >
-                  {project.statusLabel}
-                </span>
+          {/* Mobile Compact Project Cards */}
+          <ul className="mt-3.5 space-y-2.5 sm:hidden">
+            {projects.slice(0, 4).map((project) => (
+              <li
+                key={project.id}
+                className="flex flex-col justify-between gap-2.5 rounded-[12px] border border-white/85 bg-white/65 p-3.5"
+              >
+                <div className="flex min-w-0 items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="truncate text-[13.5px] font-semibold text-[#0F172A]">{project.name}</p>
+                    <p className="mt-0.5 text-[11.5px] text-[#64748B]">
+                      {project.requirementCount} reqs · {project.interviewCount} interviews ·{" "}
+                      {new Date(project.updatedAt).toLocaleDateString()}
+                    </p>
+                  </div>
+                  <span
+                    className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${project.statusClass}`}
+                  >
+                    {project.statusLabel}
+                  </span>
+                </div>
                 <Link
                   href={`/dashboard/discovery?projectId=${encodeURIComponent(project.id)}`}
                   aria-label={`Open project ${project.name}`}
-                  className="inline-flex items-center gap-1 rounded-xl border border-white/90 bg-white/85 px-2.5 py-1.5 text-[11.5px] font-semibold text-[#10152E] hover:bg-white hover:text-[#2563EB]"
+                  className="inline-flex items-center justify-center gap-1 rounded-[9px] border border-[#E2E8F0] bg-white/90 px-3 py-1.5 text-[12px] font-semibold text-[#0F172A]"
                 >
-                  <span>Open</span>
+                  <span>Open Project</span>
                   <ArrowRight className="h-3 w-3" />
                 </Link>
-              </div>
-            </li>
-          ))}
-        </ul>
+              </li>
+            ))}
+          </ul>
+        </>
       )}
     </GlassCard>
   );

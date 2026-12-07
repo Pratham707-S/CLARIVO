@@ -5,16 +5,17 @@ import Link from "next/link";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
   AlertCircle,
-  ArrowRight,
   Check,
   CheckCircle2,
   Code2,
   Copy,
   FileCheck2,
   FileText,
+  FolderKanban,
   FolderPlus,
   Loader2,
   MessageSquarePlus,
+  Send,
   Sparkles,
   Upload,
   X,
@@ -47,84 +48,6 @@ function makeIdempotencyKey(prefix: string): string {
     return `${prefix}-${crypto.randomUUID()}`;
   }
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-}
-
-function HeroDimensionalIllustration() {
-  const prefersReducedMotion = useReducedMotion();
-
-  return (
-    <div
-      aria-hidden="true"
-      className="relative hidden h-[178px] w-[300px] shrink-0 items-center justify-center select-none lg:flex"
-      style={{ perspective: "1000px" }}
-    >
-      {/* Ambient ice-blue + lavender aura */}
-      <div className="pointer-events-none absolute inset-4 rounded-full bg-[radial-gradient(circle,rgba(96,165,250,0.28)_0%,rgba(139,92,246,0.18)_55%,transparent_75%)] blur-2xl" />
-
-      {/* Back Right Analytics Panel */}
-      <motion.div
-        animate={prefersReducedMotion ? {} : { y: [0, -4, 0] }}
-        transition={{ duration: 5.4, repeat: Infinity, ease: "easeInOut" }}
-        style={{ transform: "rotateY(-14deg) rotateX(6deg)" }}
-        className="absolute right-2 top-3 h-[126px] w-[176px] rounded-[18px] border border-white/90 bg-[linear-gradient(145deg,rgba(255,255,255,0.72)_0%,rgba(224,238,255,0.52)_100%)] p-3 shadow-[0_18px_38px_-14px_rgba(37,99,235,0.24),inset_0_1px_1px_rgba(255,255,255,0.95)] backdrop-blur-xl"
-      >
-        <div className="flex items-center justify-between">
-          <div className="h-1.5 w-14 rounded-full bg-blue-400/50" />
-          <span className="h-2 w-2 rounded-full bg-emerald-400" />
-        </div>
-        <div className="mt-2.5 space-y-1.5">
-          <div className="h-1.5 w-4/5 rounded-full bg-slate-300/75" />
-          <div className="h-1.5 w-3/5 rounded-full bg-slate-200/80" />
-        </div>
-        <div className="mt-4 flex items-end gap-2 px-1">
-          <div className="h-6 w-3 rounded-t bg-blue-300/75" />
-          <div className="h-9 w-3 rounded-t bg-blue-400/80" />
-          <div className="h-7 w-3 rounded-t bg-indigo-400/80" />
-          <div className="h-11 w-3 rounded-t bg-indigo-500/85" />
-          <div className="h-8 w-3 rounded-t bg-violet-400/85" />
-        </div>
-      </motion.div>
-
-      {/* Mid Left Requirements Card */}
-      <motion.div
-        animate={prefersReducedMotion ? {} : { y: [0, 3, 0] }}
-        transition={{ duration: 4.8, repeat: Infinity, ease: "easeInOut", delay: 0.25 }}
-        style={{ transform: "rotateY(-10deg) rotateX(4deg)" }}
-        className="absolute top-6 left-4 h-[108px] w-[142px] rounded-[16px] border border-white/95 bg-[linear-gradient(145deg,rgba(255,255,255,0.86)_0%,rgba(238,242,255,0.68)_100%)] p-3 shadow-[0_18px_36px_-14px_rgba(99,102,241,0.22),inset_0_1px_1px_rgba(255,255,255,0.95)] backdrop-blur-xl"
-      >
-        <div className="mb-2 flex items-center gap-1">
-          <span className="h-1.5 w-1.5 rounded-full bg-blue-400" />
-          <span className="h-1.5 w-1.5 rounded-full bg-indigo-400" />
-          <span className="h-1.5 w-1.5 rounded-full bg-violet-400" />
-        </div>
-        <div className="space-y-2">
-          <div className="flex items-center gap-1.5">
-            <span className="h-2 w-2 rounded-full bg-emerald-500" />
-            <span className="h-1.5 flex-1 rounded-full bg-slate-300/80" />
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className="h-2 w-2 rounded-full bg-amber-400" />
-            <span className="h-1.5 w-4/5 rounded-full bg-slate-200/90" />
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className="h-2 w-2 rounded-full bg-blue-500" />
-            <span className="h-1.5 w-3/4 rounded-full bg-slate-200/85" />
-          </div>
-        </div>
-      </motion.div>
-
-      {/* Foreground 3D AI Sparkle Cube */}
-      <motion.div
-        animate={prefersReducedMotion ? {} : { y: [0, -5, 0] }}
-        transition={{ duration: 4.2, repeat: Infinity, ease: "easeInOut", delay: 0.5 }}
-        className="relative top-5 -left-1 flex h-16 w-16 items-center justify-center rounded-[20px] border border-white/95 bg-[linear-gradient(135deg,#60A5FA_0%,#6366F1_52%,#8B5CF6_100%)] shadow-[0_18px_38px_-10px_rgba(79,70,229,0.5),inset_0_1.5px_1.5px_rgba(255,255,255,0.75)]"
-      >
-        <svg aria-hidden="true" viewBox="0 0 24 24" className="h-8 w-8 text-white" fill="currentColor">
-          <path d="M12 2L14.6 9.4L22 12L14.6 14.6L12 22L9.4 14.6L2 12L9.4 9.4L12 2Z" />
-        </svg>
-      </motion.div>
-    </div>
-  );
 }
 
 export function OverviewHeroWorkspace({
@@ -258,62 +181,44 @@ export function OverviewHeroWorkspace({
 
   return (
     <div className="space-y-4">
-      {/* Compact Welcome Hero */}
-      <GlassCard strong className="overflow-hidden px-6 py-5 sm:px-8 sm:py-6">
-        <div
-          aria-hidden="true"
-          className="pointer-events-none -right-12 -top-12 absolute h-64 w-80 rounded-full bg-[radial-gradient(circle,rgba(59,130,246,0.22)_0%,rgba(112,71,235,0.16)_55%,transparent_75%)] blur-2xl"
-        />
-
-        <div className="relative z-10 flex items-center justify-between gap-6">
+      {/* Compact Frosted Workspace Heading + Quick Action Bar */}
+      <GlassCard strong className="p-4 sm:p-5">
+        <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
           <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-white/90 bg-white/75 px-3 py-1 text-[11.5px] font-semibold text-[#2563EB] shadow-2xs">
-                <Code2 className="h-3.5 w-3.5" />
-                <span>Developer Portal</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-[#BFDBFE]/80 bg-[#DBEAFE]/75 px-2.5 py-0.5 text-[11px] font-semibold text-[#1D4ED8]">
+                <Code2 className="h-3 w-3" />
+                <span>Developer Workspace</span>
               </span>
               {projects.length > 0 && selectedProjectId ? (
-                <span className="truncate rounded-full border border-white/80 bg-white/60 px-3 py-1 text-[11.5px] font-medium text-[#526080]">
-                  Active:{" "}
-                  <strong className="font-semibold text-[#10152E]">
-                    {projects.find((p) => p.id === selectedProjectId)?.name ?? projects[0]?.name}
-                  </strong>
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-white/90 bg-white/80 px-2.5 py-0.5 text-[11px] font-medium text-[#64748B]">
+                  <FolderKanban className="h-3 w-3 text-[#2563EB]" />
+                  <select
+                    aria-label="Active workspace project"
+                    value={selectedProjectId}
+                    onChange={(e) => onSelectProject(e.target.value)}
+                    className="max-w-[200px] cursor-pointer truncate bg-transparent font-semibold text-[#0F172A] focus:outline-none"
+                  >
+                    {projects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
                 </span>
               ) : null}
             </div>
 
-            <h2 className="mt-3 font-display text-[clamp(1.6rem,2.6vw,2.15rem)] font-bold leading-[1.12] tracking-[-0.025em] text-[#10152E]">
+            <h2 className="mt-2 font-display text-[20px] font-bold tracking-tight text-[#0F172A] sm:text-[22px]">
               Welcome back, {welcomeName}.
             </h2>
-
-            <p className="mt-1.5 max-w-2xl text-[14px] leading-relaxed text-[#526080] sm:text-[15px]">
-              Turn client conversations into clear, actionable project requirements.
+            <p className="mt-0.5 text-[13px] text-[#64748B]">
+              Turn client conversations into verified requirements, visual blueprints, and build-ready briefs.
             </p>
           </div>
 
-          <HeroDimensionalIllustration />
-        </div>
-      </GlassCard>
-
-      {/* Three Distinct Primary Workflow Action Cards */}
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-        {/* Card 1: Analyze a Request */}
-        <motion.div
-          whileHover={prefersReducedMotion ? {} : { y: -2 }}
-          transition={{ duration: 0.18 }}
-          className="h-full"
-        >
-          <GlassCard className="flex h-full flex-col justify-between p-5 transition-shadow hover:shadow-[0_18px_38px_-14px_rgba(37,99,235,0.2)]">
-            <div>
-              <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-white/90 bg-blue-50/85 text-[#2563EB] shadow-2xs">
-                <Sparkles className="h-5 w-5" />
-              </span>
-              <h3 className="mt-3.5 text-[16px] font-bold text-[#10152E]">Analyze a Request</h3>
-              <p className="mt-1.5 text-[13px] leading-relaxed text-[#526080]">
-                Already have a client message? Turn it into clear project requirements.
-              </p>
-            </div>
-
+          {/* Quick Action Bar */}
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => {
@@ -321,30 +226,11 @@ export function OverviewHeroWorkspace({
                 onToggleWorkspace(true);
                 setTimeout(() => textareaRef?.current?.focus(), 80);
               }}
-              className="group mt-4 inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[linear-gradient(135deg,#2563EB_0%,#4F46E5_100%)] px-4 py-2.5 text-[13px] font-semibold text-white shadow-[0_8px_20px_-6px_rgba(37,99,235,0.42)] transition-all hover:brightness-105"
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-[10px] bg-[linear-gradient(135deg,#2563EB_0%,#7C3AED_100%)] px-3.5 text-[12.5px] font-semibold text-white shadow-[0_6px_18px_-6px_rgba(37,99,235,0.45)] transition-all hover:brightness-105"
             >
-              <span>Start Analysis</span>
-              <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
+              <Sparkles className="h-3.5 w-3.5 shrink-0" />
+              <span>Analyze Request</span>
             </button>
-          </GlassCard>
-        </motion.div>
-
-        {/* Card 2: Interview a Client */}
-        <motion.div
-          whileHover={prefersReducedMotion ? {} : { y: -2 }}
-          transition={{ duration: 0.18 }}
-          className="h-full"
-        >
-          <GlassCard className="flex h-full flex-col justify-between p-5 transition-shadow hover:shadow-[0_18px_38px_-14px_rgba(112,71,235,0.2)]">
-            <div>
-              <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-white/90 bg-violet-50/85 text-[#7047EB] shadow-2xs">
-                <MessageSquarePlus className="h-5 w-5" />
-              </span>
-              <h3 className="mt-3.5 text-[16px] font-bold text-[#10152E]">Interview a Client</h3>
-              <p className="mt-1.5 text-[13px] leading-relaxed text-[#526080]">
-                Share a secure link and let AI independently discover your client&apos;s requirements.
-              </p>
-            </div>
 
             <button
               type="button"
@@ -352,42 +238,35 @@ export function OverviewHeroWorkspace({
                 onTabChange("interview");
                 onToggleWorkspace(true);
               }}
-              className="group mt-4 inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-white/90 bg-white/85 px-4 py-2.5 text-[13px] font-semibold text-[#10152E] shadow-2xs transition-all hover:bg-white hover:text-[#7047EB]"
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-[10px] border border-white/95 bg-white/85 px-3 text-[12.5px] font-semibold text-[#0F172A] shadow-2xs transition-colors hover:bg-white hover:text-[#7C3AED]"
             >
+              <MessageSquarePlus className="h-3.5 w-3.5 shrink-0 text-[#7C3AED]" />
               <span>Create Interview Link</span>
-              <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
             </button>
-          </GlassCard>
-        </motion.div>
 
-        {/* Card 3: Review AI Reports */}
-        <motion.div
-          whileHover={prefersReducedMotion ? {} : { y: -2 }}
-          transition={{ duration: 0.18 }}
-          className="h-full"
-        >
-          <GlassCard className="flex h-full flex-col justify-between p-5 transition-shadow hover:shadow-[0_18px_38px_-14px_rgba(20,184,166,0.2)]">
-            <div>
-              <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-white/90 bg-emerald-50/85 text-emerald-600 shadow-2xs">
-                <FileCheck2 className="h-5 w-5" />
-              </span>
-              <h3 className="mt-3.5 text-[16px] font-bold text-[#10152E]">Review AI Reports</h3>
-              <p className="mt-1.5 text-[13px] leading-relaxed text-[#526080]">
-                Review automatically prepared reports from completed client conversations.
-              </p>
-            </div>
+            <Link
+              href={
+                selectedProjectId
+                  ? `/dashboard/telegram?projectId=${encodeURIComponent(selectedProjectId)}`
+                  : "/dashboard/telegram"
+              }
+              className="inline-flex h-9 items-center gap-1.5 rounded-[10px] border border-white/95 bg-white/85 px-3 text-[12.5px] font-semibold text-[#0F172A] shadow-2xs transition-colors hover:bg-white hover:text-[#2563EB]"
+            >
+              <Send className="h-3.5 w-3.5 shrink-0 text-[#0EA5E9]" />
+              <span>Telegram Integration</span>
+            </Link>
 
             <button
               type="button"
               onClick={onViewReports}
-              className="group mt-4 inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-white/90 bg-white/85 px-4 py-2.5 text-[13px] font-semibold text-[#10152E] shadow-2xs transition-all hover:bg-white hover:text-emerald-700"
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-[10px] border border-white/95 bg-white/85 px-3 text-[12.5px] font-semibold text-[#0F172A] shadow-2xs transition-colors hover:bg-white hover:text-emerald-700"
             >
+              <FileCheck2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
               <span>View Reports</span>
-              <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
             </button>
-          </GlassCard>
-        </motion.div>
-      </div>
+          </div>
+        </div>
+      </GlassCard>
 
       {/* Expandable Manual Analysis & Intake Workspace (Opens Only When Requested) */}
       <AnimatePresence initial={false}>

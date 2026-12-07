@@ -56,10 +56,10 @@ export function DashboardShell({
   };
 
   return (
-    <div className="clarivo-dashboard-scope relative min-h-dvh w-full overflow-x-hidden text-[#10152E] lg:h-dvh lg:overflow-hidden">
+    <div className="clarivo-dashboard-scope relative min-h-dvh w-full overflow-x-hidden text-[#0F172A]">
       <DashboardBackground />
 
-      <div className="flex min-h-dvh w-full gap-4 p-4 lg:h-full lg:gap-5 lg:p-5">
+      <div className="mx-auto flex min-h-dvh w-full max-w-[1640px] items-start gap-4 p-3 sm:p-4 lg:gap-5 lg:p-5">
         <DashboardSidebar
           activeNav={activeNav}
           onSelectNav={onSelectNav}
@@ -71,7 +71,7 @@ export function DashboardShell({
           onCloseMobile={() => setMobileSidebarOpen(false)}
         />
 
-        <div className="flex min-w-0 flex-1 flex-col gap-4 overflow-y-auto pr-0.5 lg:gap-5">
+        <div className="flex min-w-0 flex-1 flex-col gap-4">
           <DashboardTopbar
             searchQuery={searchQuery}
             onSearchChange={onSearchChange}
@@ -84,7 +84,7 @@ export function DashboardShell({
             {...(onLogout ? { onLogout } : {})}
           />
 
-          <main className="min-w-0 flex-1 pb-6">{children}</main>
+          <main className="min-w-0 flex-1 pb-8">{children}</main>
         </div>
 
         {showAnalystPanel ? (

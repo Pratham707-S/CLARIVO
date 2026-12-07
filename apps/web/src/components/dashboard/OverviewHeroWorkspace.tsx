@@ -183,7 +183,7 @@ export function OverviewHeroWorkspace({
     <div className="space-y-4">
       {/* Compact Frosted Workspace Heading + Quick Action Bar */}
       <GlassCard strong className="p-4 sm:p-5">
-        <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
+        <div className="flex flex-col justify-between gap-4 xl:flex-row xl:items-center">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1.5 rounded-full border border-[#BFDBFE]/80 bg-[#DBEAFE]/75 px-2.5 py-0.5 text-[11px] font-semibold text-[#1D4ED8]">

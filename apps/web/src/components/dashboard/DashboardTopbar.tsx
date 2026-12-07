@@ -78,11 +78,11 @@ export function DashboardTopbar({
             Project Workspace
           </h1>
           {isDemoWorkspace ? (
-            <span className="hidden shrink-0 items-center whitespace-nowrap rounded-full border border-[#BFDBFE] bg-[#DBEAFE]/80 px-2 py-0.5 text-[10px] font-bold tracking-wider text-[#1D4ED8] uppercase sm:inline-flex">
+            <span className="hidden shrink-0 items-center whitespace-nowrap rounded-full border border-[#BFDBFE] bg-[#DBEAFE]/80 px-2 py-0.5 text-[10px] font-bold tracking-wider text-[#1D4ED8] uppercase lg:inline-flex">
               Demo Workspace
             </span>
           ) : previewMode ? (
-            <span className="hidden shrink-0 items-center whitespace-nowrap rounded-full border border-[#DDD6FE] bg-[#EDE9FE]/80 px-2 py-0.5 text-[10px] font-bold tracking-wider text-[#6D28D9] uppercase sm:inline-flex">
+            <span className="hidden shrink-0 items-center whitespace-nowrap rounded-full border border-[#DDD6FE] bg-[#EDE9FE]/80 px-2 py-0.5 text-[10px] font-bold tracking-wider text-[#6D28D9] uppercase lg:inline-flex">
               Preview
             </span>
           ) : null}
@@ -100,7 +100,7 @@ export function DashboardTopbar({
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="Search projects, reports..."
             aria-label="Search projects"
-            className="h-9 w-52 rounded-[10px] border border-white/90 bg-white/70 pr-11 pl-8 text-[12.5px] text-[#0F172A] placeholder:text-[#64748B]/80 transition-all focus:w-64 focus:border-[#2563EB]/45 focus:bg-white focus:outline-none lg:w-56"
+            className="h-9 w-40 rounded-[10px] border border-white/90 bg-white/70 pr-10 pl-8 text-[12.5px] text-[#0F172A] placeholder:text-[#64748B]/80 transition-all focus:w-56 focus:border-[#2563EB]/45 focus:bg-white focus:outline-none lg:w-56 lg:focus:w-64"
           />
           <kbd
             aria-hidden="true"

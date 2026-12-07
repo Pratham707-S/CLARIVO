@@ -749,4 +749,137 @@ describe("adaptive client interview", () => {
     expect(reqs.some((r) => r.description.includes("only their own clinic"))).toBe(true);
     expect(reqs.every((r) => r.evidence.length > 0)).toBe(true);
   });
+
+  it("skips compound restatement candidates when independent requirements already cover them from the same source", async () => {
+    const suffix = `${Date.now()}-compound`;
+    let pass = 1;
+    const app = createApp({
+      prisma,
+      aiProvider: {
+        async analyze(input) {
+          const msg = input.messages[0]!;
+          if (pass === 1) {
+            return {
+              projectObjective: "Clinic booking",
+              requirements: [
+                {
+                  description: "Patients must be able to book appointments online.",
+                  category: "FUNCTIONAL",
+                  classification: "CONFIRMED",
+                  evidence: [
+                    {
+                      sourceMessageId: msg.id,
+                      quotation: msg.content,
+                      startOffset: 0,
+                      endOffset: Array.from(msg.content).length,
+                    },
+                  ],
+                  unresolvedDecisions: [],
+                  dependencyCandidates: [],
+                  contradictionCandidates: [],
+                },
+                {
+                  description: "Patients must be able to view doctor availability.",
+                  category: "FUNCTIONAL",
+                  classification: "CONFIRMED",
+                  evidence: [
+                    {
+                      sourceMessageId: msg.id,
+                      quotation: msg.content,
+                      startOffset: 0,
+                      endOffset: Array.from(msg.content).length,
+                    },
+                  ],
+                  unresolvedDecisions: [],
+                  dependencyCandidates: [],
+                  contradictionCandidates: [],
+                },
+              ],
+              clarificationQuestions: [],
+              clientResponsibilities: [],
+              scopeAmbiguities: [],
+              briefDraft: {
+                objective: "Clinic booking",
+                scope: [],
+                deliverables: [],
+                nonFunctionalRequirements: [],
+                clientResponsibilities: [],
+                unresolvedDecisions: [],
+              },
+            };
+          }
+          return {
+            projectObjective: "Clinic booking",
+            requirements: [
+              {
+                description: "Patients must be able to book appointments online and check available doctor time slots.",
+                category: "FUNCTIONAL",
+                classification: "CONFIRMED",
+                evidence: [
+                  {
+                    sourceMessageId: msg.id,
+                    quotation: msg.content,
+                    startOffset: 0,
+                    endOffset: Array.from(msg.content).length,
+                  },
+                ],
+                unresolvedDecisions: [],
+                dependencyCandidates: [],
+                contradictionCandidates: [],
+              },
+            ],
+            clarificationQuestions: [],
+            clientResponsibilities: [],
+            scopeAmbiguities: [],
+            briefDraft: {
+              objective: "Clinic booking",
+              scope: [],
+              deliverables: [],
+              nonFunctionalRequirements: [],
+              clientResponsibilities: [],
+              unresolvedDecisions: [],
+            },
+          };
+        },
+        async interpretInterview() {
+          return {
+            intent: "UNCLEAR",
+            summary: "Ok",
+            requirementProposals: [],
+            nextQuestion: null,
+            requiresHumanReview: false,
+          };
+        },
+      },
+    });
+    const owner = await register(app, `compound-owner-${suffix}@example.com`);
+    const proj = await owner.agent
+      .post("/api/v1/projects")
+      .set("x-csrf-token", owner.csrf)
+      .set("idempotency-key", `${suffix}-p`)
+      .send({ name: "Compound Dedup Project" });
+    const projectId = proj.body.project.id as string;
+    await owner.agent
+      .post(`/api/v1/projects/${projectId}/messages`)
+      .set("x-csrf-token", owner.csrf)
+      .set("idempotency-key", `${suffix}-m`)
+      .send({
+        content: "Patients should book appointments online and check available doctor time slots.",
+        channel: "website",
+      });
+    await owner.agent
+      .post(`/api/v1/projects/${projectId}/analysis`)
+      .set("x-csrf-token", owner.csrf)
+      .set("idempotency-key", `${suffix}-a1`)
+      .send({});
+    pass = 2;
+    await owner.agent
+      .post(`/api/v1/projects/${projectId}/analysis`)
+      .set("x-csrf-token", owner.csrf)
+      .set("idempotency-key", `${suffix}-a2`)
+      .send({});
+
+    const reqs = await prisma.requirement.findMany({ where: { projectId } });
+    expect(reqs).toHaveLength(2);
+  });
 });

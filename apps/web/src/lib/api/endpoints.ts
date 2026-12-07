@@ -7,6 +7,7 @@ import type {
   ReadinessResponseSchema,
 } from "@clarivo/contracts";
 import { apiRequest } from "./client";
+import { clearStoredIntakeSession } from "@/lib/client/intake-session-store";
 
 export type CredentialsInput = (typeof CredentialsSchema)["_output"];
 export type DemoDeveloperSessionResult = (typeof DemoDeveloperSessionResponseSchema)["_output"];
@@ -309,10 +310,15 @@ export const clarivoApi = {
         body: input,
         includeCsrf: false,
       }),
-    logout: () =>
-      apiRequest<void>("/api/v1/auth/logout", {
-        method: "POST",
-      }),
+    logout: async () => {
+      try {
+        await apiRequest<void>("/api/v1/auth/logout", {
+          method: "POST",
+        });
+      } finally {
+        clearStoredIntakeSession();
+      }
+    },
     me: (signal?: AbortSignal) => apiRequest<AuthResponse>("/api/v1/auth/me", signal ? { signal } : {}),
   },
   invitations: {

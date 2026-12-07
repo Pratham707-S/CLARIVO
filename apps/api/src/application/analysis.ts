@@ -415,6 +415,13 @@ async function persistAnalysis(
         }
         continue;
       }
+      const existingCategoryReqs = await transaction.requirement.findMany({
+        where: { projectId, category: candidate.category },
+        select: { id: true, description: true, evidence: { select: { sourceMessageId: true } } },
+      });
+      if (isCompoundRedundantCandidate(candidate.description, normalizedEvidence, existingCategoryReqs)) {
+        continue;
+      }
       const requirement = await transaction.requirement.create({
         data: {
           projectId,
@@ -583,6 +590,49 @@ function tokenizeDescription(value: string): Set<string> {
       .map((token) => (token.length > 4 && token.endsWith("s") ? token.slice(0, -1) : token))
       .filter((token) => token.length > 2 && !stopWords.has(token)),
   );
+}
+
+function isCompoundRedundantCandidate(
+  candidateDescription: string,
+  candidateEvidence: Array<{ sourceMessageId: string }>,
+  existingRequirements: Array<{ id: string; description: string; evidence: Array<{ sourceMessageId: string }> }>,
+): boolean {
+  if (existingRequirements.length < 2) return false;
+  const synonyms: Record<string, string> = {
+    reserve: "book",
+    reservation: "book",
+    check: "view",
+    slot: "avail",
+    slots: "avail",
+    available: "avail",
+    availability: "avail",
+    online: "web",
+    website: "web",
+  };
+  const rootOf = (t: string) => (synonyms[t] ?? t).slice(0, 5);
+  const candidateRoots = Array.from(tokenizeDescription(candidateDescription)).map(rootOf);
+  if (candidateRoots.length < 4) return false;
+
+  const sourceIds = new Set(candidateEvidence.map((e) => e.sourceMessageId));
+  const coveredRoots = new Set<string>();
+  let matchedReqCount = 0;
+
+  for (const req of existingRequirements) {
+    const reqRoots = new Set(Array.from(tokenizeDescription(req.description)).map(rootOf));
+    const sharesSource =
+      sourceIds.size === 0 || req.evidence.some((e) => sourceIds.has(e.sourceMessageId));
+    if (!sharesSource) continue;
+    let hits = 0;
+    for (const root of candidateRoots) {
+      if (reqRoots.has(root)) {
+        coveredRoots.add(root);
+        hits += 1;
+      }
+    }
+    if (hits >= 2) matchedReqCount += 1;
+  }
+
+  return matchedReqCount >= 2 && coveredRoots.size / candidateRoots.length >= 0.85;
 }
 
 function isSemanticallySimilar(first: string, second: string): boolean {

@@ -246,6 +246,70 @@ export async function completePublicIntake(
   });
 }
 
+export async function claimPublicIntakeSession(
+  prisma: PrismaClient,
+  input: { sessionId: string; sessionToken: string; userId: string },
+) {
+  const access = await findSession(prisma, input.sessionId, input.sessionToken);
+  return prisma.$transaction(async (transaction) => {
+    const interviewSession = await transaction.interviewSession.findUnique({
+      where: { id: access.interviewSessionId },
+      select: { id: true, clientUserId: true },
+    });
+    if (!interviewSession)
+      throw new AppError("INTERVIEW_NOT_FOUND", "The requested interview session could not be found.", 404);
+    if (interviewSession.clientUserId && interviewSession.clientUserId !== input.userId)
+      throw new AppError(
+        "INTAKE_SESSION_ALREADY_CLAIMED",
+        "This intake session has already been linked to another client account.",
+        409,
+      );
+
+    const existingMembership = await transaction.projectMember.findUnique({
+      where: { projectId_userId: { projectId: access.projectId, userId: input.userId } },
+    });
+    if (existingMembership && (existingMembership.role === "OWNER" || existingMembership.role === "COLLABORATOR")) {
+      throw new AppError(
+        "ROLE_CONFLICT",
+        "Developer project members cannot claim their own intake link as a client.",
+        409,
+      );
+    }
+    if (!existingMembership) {
+      await transaction.projectMember.create({
+        data: { projectId: access.projectId, userId: input.userId, role: "CLIENT" },
+      });
+    }
+
+    if (!interviewSession.clientUserId) {
+      await transaction.interviewSession.update({
+        where: { id: interviewSession.id },
+        data: { clientUserId: input.userId },
+      });
+    }
+
+    await transaction.projectAgreement.updateMany({
+      where: { projectId: access.projectId, clientUserId: null },
+      data: { clientUserId: input.userId },
+    });
+
+    await transaction.auditEvent.create({
+      data: {
+        projectId: access.projectId,
+        actorId: input.userId,
+        action: "INTAKE_SESSION_CLAIMED",
+        metadata: { intakeSessionId: access.id, interviewSessionId: access.interviewSessionId },
+      },
+    });
+
+    return {
+      claimed: true as const,
+      projectId: access.projectId,
+      interviewSessionId: access.interviewSessionId,
+    };
+  });
+}
+
 async function findValidLink(prisma: PrismaClient, token: string) {
   const link = await prisma.intakeLink.findUnique({ where: { tokenHash: hashToken(token) } });
   if (!link || link.revokedAt || (link.expiresAt && link.expiresAt <= new Date()))

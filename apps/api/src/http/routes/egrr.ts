@@ -1,5 +1,6 @@
 import { Router } from "express";
 import type { PrismaClient } from "@prisma/client";
+import { z } from "zod";
 import {
   ClarificationUpdateSchema,
   DependencyCreateSchema,
@@ -10,6 +11,7 @@ import {
   detectConflicts,
   createDependency,
   recomputeBlockers,
+  reviewDependency,
   reviseRequirement,
   reviewRequirement,
   updateClarification,
@@ -208,6 +210,29 @@ export function egrrRouter(dependencies: { prisma: PrismaClient }): Router {
       next(error);
     }
   });
+
+  router.patch(
+    "/api/v1/projects/:projectId/dependencies/:dependencyId",
+    requireCsrf,
+    async (request, response, next) => {
+      try {
+        const projectId = param(request.params.projectId);
+        const membership = await projectMembership(dependencies.prisma, projectId, request.user!.id);
+        requireRole(membership.role, ["OWNER", "COLLABORATOR"]);
+        const body = parseBody(z.object({ status: z.enum(["VALIDATED", "REJECTED"]) }), request.body);
+        response.json({
+          dependency: await reviewDependency(dependencies.prisma, {
+            projectId,
+            dependencyId: param(request.params.dependencyId),
+            status: body.status,
+            userId: request.user!.id,
+          }),
+        });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
 
   router.post("/api/v1/projects/:projectId/blockers/recompute", requireCsrf, async (request, response, next) => {
     try {

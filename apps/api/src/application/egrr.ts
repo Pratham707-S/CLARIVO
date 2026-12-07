@@ -37,7 +37,9 @@ export async function reviseRequirement(
   const nextVersion = current.version + 1;
   const validationStatus =
     validations.length === 0 ? "UNVALIDATED" : validCount === validations.length ? "VALID" : "INVALID";
-  return prisma.$transaction(async (transaction) => {
+  const isMaterialChange =
+    current.description !== input.revision.description || current.classification !== input.revision.classification;
+  const result = await prisma.$transaction(async (transaction) => {
     const updated = await transaction.requirement.updateMany({
       where: { id: input.requirementId, projectId: input.projectId, version: input.revision.expectedVersion },
       data: {
@@ -65,6 +67,16 @@ export async function reviseRequirement(
     );
     const requirement = await transaction.requirement.findUniqueOrThrow({ where: { id: input.requirementId } });
     await writeVersion(transaction, requirement, evidence, input.userId, "PENDING", input.revision.changeReason);
+    if (isMaterialChange) {
+      await transaction.projectAgreement.updateMany({
+        where: { projectId: input.projectId, status: { in: ["PENDING", "PARTIALLY_APPROVED", "APPROVED"] } },
+        data: { status: "INVALIDATED" },
+      });
+      await transaction.technicalPlan.updateMany({
+        where: { projectId: input.projectId, status: "APPROVED" },
+        data: { status: "PROPOSED" },
+      });
+    }
     await transaction.auditEvent.create({
       data: {
         projectId: input.projectId,
@@ -74,11 +86,14 @@ export async function reviseRequirement(
           requirementId: input.requirementId,
           version: nextVersion,
           changeReason: input.revision.changeReason,
+          materialChange: isMaterialChange,
         },
       },
     });
     return { requirement, evidence };
   });
+  await recomputeBlockers(prisma, { projectId: input.projectId, userId: input.userId });
+  return result;
 }
 
 export async function reviewRequirement(
@@ -100,6 +115,9 @@ export async function reviewRequirement(
     if (!current) throw new AppError("REQUIREMENT_NOT_FOUND", "The requested requirement could not be found.", 404);
     if (current.version !== input.expectedVersion)
       throw new AppError("REQUIREMENT_VERSION_CONFLICT", "The requirement changed before your review was saved.", 409);
+    if (current.approvalStatus === input.decision) {
+      return { requirement: current, evidence: current.evidence };
+    }
     if (input.decision === "APPROVED") {
       if (
         current.classification !== "CONFIRMED" ||
@@ -479,6 +497,33 @@ function contradictionDescription(first: string, second: string): string | undef
   if (overlap.length > 0 && firstNegative !== secondNegative)
     return `Client statements conflict on: ${overlap.slice(0, 5).join(", ")}.`;
   return undefined;
+}
+
+export async function reviewDependency(
+  prisma: PrismaClient,
+  input: { projectId: string; dependencyId: string; status: "VALIDATED" | "REJECTED"; userId: string },
+) {
+  const existing = await prisma.requirementDependency.findFirst({
+    where: { id: input.dependencyId, projectId: input.projectId },
+  });
+  if (!existing) throw new AppError("DEPENDENCY_NOT_FOUND", "The requested dependency was not found.", 404);
+  if (existing.status === input.status) return existing;
+  const updated = await prisma.requirementDependency.update({
+    where: { id: existing.id },
+    data: {
+      status: input.status,
+      ...(input.status === "VALIDATED" ? { validatedAt: new Date() } : { validatedAt: null }),
+    },
+  });
+  await prisma.auditEvent.create({
+    data: {
+      projectId: input.projectId,
+      actorId: input.userId,
+      action: `DEPENDENCY_${input.status}`,
+      metadata: { dependencyId: existing.id },
+    },
+  });
+  return updated;
 }
 
 function isEmptyJsonArray(value: unknown): boolean {

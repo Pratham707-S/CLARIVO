@@ -223,7 +223,17 @@ export default function ClientRequirementsPage() {
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[12px] font-bold text-[#475569]">Readiness</span>
                   <span className="rounded-full border border-[#ddd6fe] bg-white/85 px-2.5 py-0.5 text-[10.5px] font-semibold text-[#5b21b6]">
-                    {totalCount === 0 ? "Not started" : pendingCount === 0 ? "All clear" : "Needs your input"}
+                    {totalCount === 0
+                      ? "Not started"
+                      : pendingCount > 0
+                        ? "Needs your input"
+                        : clientView?.readinessSummary?.status === "READY"
+                          ? "Ready for development"
+                          : (clientView?.readinessSummary?.pendingApprovalCount ?? 0) > 0
+                            ? "Developer review pending"
+                            : clientView?.readinessSummary?.status === "BLOCKED"
+                              ? "Blockers open"
+                              : "Discovery complete"}
                   </span>
                 </div>
                 <p className="mt-2 text-[22px] font-extrabold text-[#0f172a]">

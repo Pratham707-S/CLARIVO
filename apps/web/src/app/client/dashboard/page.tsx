@@ -77,8 +77,16 @@ export default function ClientDashboardPage() {
     : "AI Project Discovery";
 
   const createdAt = clientView?.project?.createdAt ?? selectedProject?.createdAt ?? null;
+  const timestamps = [
+    clientView?.project?.updatedAt,
+    clientView?.session?.updatedAt,
+    clientView?.brief?.updatedAt,
+    clientView?.report?.updatedAt,
+    activity[0]?.createdAt,
+    intakeSession?.updatedAt,
+  ].filter((t): t is string => Boolean(t));
   const updatedAt =
-    clientView?.project?.updatedAt ?? clientView?.session?.updatedAt ?? intakeSession?.updatedAt ?? null;
+    timestamps.sort((a, b) => new Date(b).getTime() - new Date(a).getTime())[0] ?? null;
 
   const refreshButton = (
     <button

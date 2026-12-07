@@ -61,10 +61,7 @@ export default function ClientBlueprintPage() {
   const functional = requirements.filter((r) => r.category === "FUNCTIONAL");
   const nonFunctional = requirements.filter((r) => r.category === "NON_FUNCTIONAL");
   const deliverables = requirements.filter((r) => r.category === "DELIVERABLE");
-  const totalDependencies =
-    persistedDependencies.length > 0
-      ? persistedDependencies.length
-      : requirements.reduce((acc, r) => acc + (r.dependencyCandidates?.length ?? 0), 0);
+  const totalDependencies = persistedDependencies.length;
 
   const nodes: BlueprintNode[] = useMemo(() => {
     if (tab === "architecture") {
@@ -107,6 +104,21 @@ export default function ClientBlueprintPage() {
     }
 
     if (tab === "modules") {
+      const planModules = (
+        clientView?.approvedTechnicalPlan?.recommendations?.modules as
+          | Array<{ name?: string; description?: string; recommendation?: string }>
+          | undefined
+      )?.filter((m) => m.name);
+      if (planModules && planModules.length > 0) {
+        return planModules.map((mod, index) => ({
+          id: `approved-mod-${index}`,
+          title: mod.name!,
+          subtitle: mod.description ?? "Developer-approved module",
+          badge: "DEVELOPER APPROVED",
+          tone: "emerald" as const,
+          dependencies: mod.recommendation ? [mod.recommendation] : [],
+        }));
+      }
       const groups: Array<{ key: string; label: string; items: typeof requirements; tone: BlueprintNode["tone"] }> = [
         { key: "FUNCTIONAL", label: "Core Functional Capabilities", items: functional, tone: "blue" },
         { key: "NON_FUNCTIONAL", label: "Quality, Security & Performance", items: nonFunctional, tone: "emerald" },
@@ -121,7 +133,11 @@ export default function ClientBlueprintPage() {
             .slice(0, 2)
             .map((r) => r.description)
             .join(" · "),
-          badge: g.items.every((r) => r.classification === "CONFIRMED") ? "CONFIRMED" : "NEEDS REVIEW",
+          badge: g.items.every((r) => r.approvalStatus === "APPROVED")
+            ? "APPROVED"
+            : g.items.every((r) => r.classification === "CONFIRMED")
+              ? "CONFIRMED"
+              : "NEEDS REVIEW",
           tone: g.tone,
           ...(g.items[0] ? { requirement: g.items[0] } : {}),
           dependencies: g.items.map((r) => `${r.classification}: ${r.description}`),
@@ -154,39 +170,47 @@ export default function ClientBlueprintPage() {
       if (mapped.length > 0) return mapped;
     }
 
-    // Default: "journey" — order user-facing workflow steps logically
+    // Default: "journey" — customer workflow first, then staff, then owner/admin
     const journeyOrder = (text: string) => {
-      if (/browse|search|view|home|catalog/i.test(text)) return 1;
-      if (/custom|select|pick|choose|slot|book/i.test(text)) return 2;
-      if (/discount|price|pay|order|checkout/i.test(text)) return 3;
-      if (/cancel|resched|track|deliver|sms|receipt|pdf/i.test(text)) return 4;
-      if (/admin|manage|approv|export/i.test(text)) return 5;
-      return 6;
+      const isStaffOrOwner = /\b(staff|admin|owner|manager|receptionist|export|approve damage)\b/i.test(text);
+      if (isStaffOrOwner) {
+        if (/\b(owner|admin)\b/i.test(text)) return 8;
+        return 7;
+      }
+      if (/browse|search|available|home|catalog|view/i.test(text)) return 1;
+      if (/custom|select|pick|choose|slot|book|upload/i.test(text)) return 2;
+      if (/discount|price|pay|deposit|order|checkout/i.test(text)) return 3;
+      if (/cancel|resched|modify|track|deliver|sms|receipt|pdf/i.test(text)) return 4;
+      return 5;
     };
     const source = [...(functional.length > 0 ? functional : requirements)].sort(
       (a, b) => journeyOrder(a.description) - journeyOrder(b.description),
     );
-    return source.map((req) => ({
-      id: req.id,
-      title: req.description,
-      subtitle: `${req.category.replace(/_/g, " ")} · ${req.classification}`,
-      badge: req.classification,
-      tone:
-        req.classification === "CONFIRMED"
-          ? "emerald"
-          : req.classification === "SUGGESTED"
-            ? "purple"
-            : req.classification === "UNCLEAR"
-              ? "amber"
-              : "blue",
-      requirement: req,
-      dependencies:
-        persistedDependencies.length > 0
-          ? persistedDependencies
-              .filter((d) => d.fromRequirementId === req.id || d.toRequirementId === req.id)
-              .map((d) => `${d.status}: ${d.description}`)
-          : (req.dependencyCandidates ?? []).map((d) => `Proposed: ${d.description}`),
-    }));
+    return source.map((req) => {
+      const rolePrefix = /\b(owner|admin)\b/i.test(req.description)
+        ? "Owner"
+        : /\b(staff|receptionist|manager)\b/i.test(req.description)
+          ? "Staff"
+          : "Customer";
+      return {
+        id: req.id,
+        title: req.description,
+        subtitle: `${rolePrefix} Flow · ${req.classification} · ${req.approvalStatus}`,
+        badge: req.classification,
+        tone:
+          req.classification === "CONFIRMED"
+            ? "emerald"
+            : req.classification === "SUGGESTED"
+              ? "purple"
+              : req.classification === "UNCLEAR"
+                ? "amber"
+                : "blue",
+        requirement: req,
+        dependencies: persistedDependencies
+          .filter((d) => d.fromRequirementId === req.id || d.toRequirementId === req.id)
+          .map((d) => `${d.status}: ${d.description}`),
+      };
+    });
   }, [tab, functional, nonFunctional, deliverables, requirements, clientView?.approvedTechnicalPlan, persistedDependencies]);
 
   const selectedNode = nodes.find((n) => n.id === selectedNodeId) ?? nodes[0] ?? null;

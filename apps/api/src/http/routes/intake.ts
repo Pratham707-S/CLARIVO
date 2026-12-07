@@ -10,6 +10,7 @@ import {
 } from "@clarivo/contracts";
 import {
   answerPublicIntakeClarification,
+  claimPublicIntakeSession,
   createIntakeLink,
   completePublicIntake,
   getPublicIntakeClientView,
@@ -205,6 +206,25 @@ export function intakeRouter(dependencies: { prisma: PrismaClient; provider: AIP
       next(error);
     }
   });
+
+  router.post(
+    "/api/v1/public/intake/sessions/:sessionId/claim",
+    requireAuth(),
+    requireCsrf,
+    async (request, response, next) => {
+      try {
+        response.json(
+          await claimPublicIntakeSession(dependencies.prisma, {
+            sessionId: param(request.params.sessionId),
+            sessionToken: sessionToken(request),
+            userId: request.user!.id,
+          }),
+        );
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
 
   return router;
 }

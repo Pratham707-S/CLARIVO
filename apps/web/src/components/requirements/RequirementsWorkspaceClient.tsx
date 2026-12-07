@@ -853,14 +853,18 @@ function RequirementInspector(props: {
             <div className="flex gap-2">
               <button
                 type="button"
-                disabled={props.saving}
+                disabled={props.saving || requirement.approvalStatus === "REJECTED"}
                 onClick={() => void props.onReview("REJECT")}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 font-semibold text-rose-700 disabled:opacity-50"
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 font-semibold text-rose-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                <XCircle className="h-4 w-4" /> Reject
+                <XCircle className="h-4 w-4" /> {requirement.approvalStatus === "REJECTED" ? "Rejected" : "Reject"}
               </button>
-              <GradientButton type="button" disabled={props.saving} onClick={() => void props.onReview("APPROVE")}>
-                <CheckCircle2 className="h-4 w-4" /> Approve
+              <GradientButton
+                type="button"
+                disabled={props.saving || requirement.approvalStatus === "APPROVED"}
+                onClick={() => void props.onReview("APPROVE")}
+              >
+                <CheckCircle2 className="h-4 w-4" /> {requirement.approvalStatus === "APPROVED" ? "Approved" : "Approve"}
               </GradientButton>
             </div>
           </div>

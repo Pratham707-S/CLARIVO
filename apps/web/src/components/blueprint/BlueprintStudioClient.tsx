@@ -262,6 +262,8 @@ export function BlueprintStudioClient() {
   const [planning, setPlanning] = useState(false);
   const [selectedModuleCategory, setSelectedModuleCategory] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<BlueprintTab>("blueprint");
+  const [blueprintViewMode, setBlueprintViewMode] = useState<"canvas" | "list">("canvas");
+  const [reviewingDepId, setReviewingDepId] = useState<string | null>(null);
   const [isCanvasExpanded, setIsCanvasExpanded] = useState(false);
   const canvasRef = useRef<HTMLDivElement>(null);
 
@@ -320,6 +322,19 @@ export function BlueprintStudioClient() {
       setError(err instanceof Error ? err.message : "Unable to generate technical recommendations.");
     } finally {
       setPlanning(false);
+    }
+  }
+
+  async function handleReviewDependency(dependencyId: string, status: "VALIDATED" | "REJECTED") {
+    if (!selectedProjectId) return;
+    setReviewingDepId(dependencyId);
+    try {
+      const { dependency } = await clarivoApi.projects.reviewDependency(selectedProjectId, dependencyId, status);
+      setDependencies((prev) => prev.map((d) => (d.id === dependency.id ? dependency : d)));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to update dependency.");
+    } finally {
+      setReviewingDepId(null);
     }
   }
 
@@ -582,13 +597,17 @@ export function BlueprintStudioClient() {
             >
               <GlassCard className="relative h-full overflow-hidden p-3">
                 <div className="absolute left-5 top-5 z-10 flex items-center gap-1 rounded-xl border border-white bg-white/85 p-1 shadow-sm">
-                  <span className="rounded-lg bg-[linear-gradient(135deg,#2563EB_0%,#7047EB_100%)] px-3 py-2 text-[12px] font-semibold text-white">
-                    Visual Canvas
-                  </span>
                   <button
                     type="button"
-                    onClick={() => setActiveTab("dependencies")}
-                    className="rounded-lg px-3 py-2 text-[12px] font-semibold text-[#10152E] hover:bg-white"
+                    onClick={() => setBlueprintViewMode("canvas")}
+                    className={`cursor-pointer rounded-lg px-3 py-2 text-[12px] font-semibold transition-colors ${blueprintViewMode === "canvas" ? "bg-[linear-gradient(135deg,#2563EB_0%,#7047EB_100%)] text-white" : "text-[#10152E] hover:bg-white"}`}
+                  >
+                    Visual Canvas
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBlueprintViewMode("list")}
+                    className={`cursor-pointer rounded-lg px-3 py-2 text-[12px] font-semibold transition-colors ${blueprintViewMode === "list" ? "bg-[linear-gradient(135deg,#2563EB_0%,#7047EB_100%)] text-white" : "text-[#10152E] hover:bg-white"}`}
                   >
                     List View
                   </button>
@@ -623,6 +642,37 @@ export function BlueprintStudioClient() {
                 {loading || loadingProjects ? (
                   <div className="flex h-full min-h-[580px] items-center justify-center gap-2 text-sm font-semibold text-[#526080]">
                     <Loader2 className="h-5 w-5 animate-spin text-[#2563EB]" /> Loading blueprint data...
+                  </div>
+                ) : blueprintViewMode === "list" ? (
+                  <div className="h-full overflow-y-auto px-3 pb-4 pt-16">
+                    <div className="space-y-3">
+                      {graph.modules.length === 0 ? (
+                        <p className="py-16 text-center text-sm text-[#526080]">No modules to display yet.</p>
+                      ) : (
+                        graph.modules.map((module) => (
+                          <div
+                            key={module.category}
+                            onClick={() => setSelectedModuleCategory(module.category)}
+                            className={`cursor-pointer rounded-2xl border p-4 transition ${selectedModuleCategory === module.category ? "border-[#7047EB] bg-white/95 shadow-sm" : "border-white bg-white/75 hover:bg-white"}`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <p className="text-sm font-bold text-[#10152E]">{module.label}</p>
+                              <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-bold text-[#7047EB]">
+                                {module.requirements.length} requirement{module.requirements.length === 1 ? "" : "s"} ·{" "}
+                                {prettyLabel(module.status)}
+                              </span>
+                            </div>
+                            <ul className="mt-2 space-y-1 text-xs text-[#34405f]">
+                              {module.requirements.map((req) => (
+                                <li key={req.id}>
+                                  • {req.description} ({req.classification} · {req.approvalStatus})
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        ))
+                      )}
+                    </div>
                   </div>
                 ) : graph.nodes.length === 1 ? (
                   <div className="flex h-full min-h-[580px] flex-col items-center justify-center text-center">
@@ -726,36 +776,82 @@ export function BlueprintStudioClient() {
         ) : (
           <GlassCard className="p-5">
             {activeTab === "decisions" ? (
-              <div>
-                <h2 className="text-lg font-bold text-[#10152E]">Decisions to resolve</h2>
-                <p className="mt-1 text-[13px] text-[#526080]">
-                  Open clarifications and contradictions from the project record.
-                </p>
-                <div className="mt-4 space-y-2">
-                  {[
-                    ...clarifications.map((item) => ({
-                      id: item.id,
-                      title: item.question,
-                      detail: `${item.priority} priority · ${item.status}`,
-                    })),
-                    ...conflicts.map((item) => ({
-                      id: item.id,
-                      title: item.description,
-                      detail: `Conflict · ${item.status}`,
-                    })),
-                  ].map((item) => (
-                    <div key={item.id} className="rounded-xl border border-amber-200/80 bg-amber-50/50 p-3">
-                      <div className="flex items-center gap-2">
-                        <CircleHelp className="h-4 w-4 text-amber-600" />
-                        <p className="text-[13px] font-semibold text-[#10152E]">{item.title}</p>
+              <div className="space-y-5">
+                <div>
+                  <h2 className="text-lg font-bold text-[#10152E]">Decisions to resolve</h2>
+                  <p className="mt-1 text-[13px] text-[#526080]">
+                    Open clarifications and contradictions waiting for input.
+                  </p>
+                  <div className="mt-3 space-y-2">
+                    {[
+                      ...clarifications
+                        .filter((item) => item.status === "OPEN")
+                        .map((item) => ({
+                          id: item.id,
+                          title: item.question,
+                          detail: `${item.priority} priority · OPEN`,
+                        })),
+                      ...conflicts
+                        .filter((item) => item.status === "OPEN")
+                        .map((item) => ({
+                          id: item.id,
+                          title: item.description,
+                          detail: `Conflict · ${item.status}`,
+                        })),
+                    ].map((item) => (
+                      <div key={item.id} className="rounded-xl border border-amber-200/80 bg-amber-50/50 p-3">
+                        <div className="flex items-center gap-2">
+                          <CircleHelp className="h-4 w-4 text-amber-600" />
+                          <p className="text-[13px] font-semibold text-[#10152E]">{item.title}</p>
+                        </div>
+                        <p className="mt-1 text-[11.5px] text-[#526080]">{item.detail}</p>
                       </div>
-                      <p className="mt-1 text-[11.5px] text-[#526080]">{item.detail}</p>
-                    </div>
-                  ))}
-                  {clarifications.length === 0 && conflicts.length === 0 ? (
-                    <p className="text-[13px] text-[#526080]">No open decisions or contradictions are recorded.</p>
-                  ) : null}
+                    ))}
+                    {clarifications.filter((c) => c.status === "OPEN").length === 0 &&
+                    conflicts.filter((c) => c.status === "OPEN").length === 0 ? (
+                      <p className="text-[13px] text-[#526080]">No open decisions or contradictions remain.</p>
+                    ) : null}
+                  </div>
                 </div>
+
+                {clarifications.some((c) => c.status === "RESOLVED") ? (
+                  <div>
+                    <h3 className="text-[15px] font-bold text-[#10152E]">
+                      Resolved decisions ({clarifications.filter((c) => c.status === "RESOLVED").length})
+                    </h3>
+                    <div className="mt-2 space-y-2">
+                      {clarifications
+                        .filter((item) => item.status === "RESOLVED")
+                        .map((item) => (
+                          <div key={item.id} className="rounded-xl border border-emerald-200/80 bg-emerald-50/50 p-3">
+                            <div className="flex items-center gap-2">
+                              <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                              <p className="text-[13px] font-semibold text-[#10152E]">{item.question}</p>
+                            </div>
+                            <p className="mt-1 text-[11.5px] text-emerald-800">{item.priority} priority · RESOLVED</p>
+                          </div>
+                        ))}
+                    </div>
+                  </div>
+                ) : null}
+
+                {clarifications.some((c) => c.status === "DISMISSED") ? (
+                  <div>
+                    <h3 className="text-[14px] font-bold text-[#526080]">
+                      Dismissed / Deduplicated ({clarifications.filter((c) => c.status === "DISMISSED").length})
+                    </h3>
+                    <div className="mt-2 space-y-2">
+                      {clarifications
+                        .filter((item) => item.status === "DISMISSED")
+                        .map((item) => (
+                          <div key={item.id} className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+                            <p className="text-[12.5px] font-medium text-[#526080]">{item.question}</p>
+                            <p className="mt-1 text-[11px] text-slate-500">{item.priority} priority · DISMISSED</p>
+                          </div>
+                        ))}
+                    </div>
+                  </div>
+                ) : null}
               </div>
             ) : activeTab === "dependencies" ? (
               <div>
@@ -767,16 +863,38 @@ export function BlueprintStudioClient() {
                   {dependencies.map((dependency) => (
                     <div
                       key={dependency.id}
-                      className="flex items-start gap-3 rounded-xl border border-white bg-white/75 p-3"
+                      className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-white bg-white/75 p-3"
                     >
-                      <Link2 className="mt-0.5 h-4 w-4 text-[#2563EB]" />
-                      <div>
-                        <p className="text-[13px] font-semibold text-[#10152E]">{dependency.description}</p>
-                        <p className="mt-1 text-[11px] text-[#526080]">
-                          {dependency.status} · {dependency.source} · {dependency.fromRequirementId} →{" "}
-                          {dependency.toRequirementId ?? "unresolved target"}
-                        </p>
+                      <div className="flex items-start gap-3">
+                        <Link2 className="mt-0.5 h-4 w-4 text-[#2563EB]" />
+                        <div>
+                          <p className="text-[13px] font-semibold text-[#10152E]">{dependency.description}</p>
+                          <p className="mt-1 text-[11px] text-[#526080]">
+                            {dependency.status} · {dependency.source} · {dependency.fromRequirementId} →{" "}
+                            {dependency.toRequirementId ?? "unresolved target"}
+                          </p>
+                        </div>
                       </div>
+                      {dependency.status === "PROPOSED" ? (
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            disabled={reviewingDepId === dependency.id}
+                            onClick={() => void handleReviewDependency(dependency.id, "VALIDATED")}
+                            className="cursor-pointer rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                          >
+                            Validate
+                          </button>
+                          <button
+                            type="button"
+                            disabled={reviewingDepId === dependency.id}
+                            onClick={() => void handleReviewDependency(dependency.id, "REJECTED")}
+                            className="cursor-pointer rounded-lg border border-rose-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                          >
+                            Reject
+                          </button>
+                        </div>
+                      ) : null}
                     </div>
                   ))}
                   {dependencies.length === 0 ? (

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import { AnalysisOutputSchema, type AnalysisOutput } from "@clarivo/contracts";
 import { AppError } from "../http/errors.js";
+import { filterNewClarifications, reconcileProjectClarifications } from "./clarification-reconciliation.js";
 import { resolveEvidenceOffsets, validateEvidence } from "./evidence.js";
 import { AIProviderError, type AIProvider } from "../integrations/ai/provider.js";
 import { writeVersion } from "./egrr.js";
@@ -184,7 +185,7 @@ export async function runProjectAnalysis(
     const parsed = AnalysisOutputSchema.safeParse(providerOutput);
     if (!parsed.success)
       throw new AIProviderError("INVALID_AI_OUTPUT", "The AI response did not match the required structure.");
-    return await persistAnalysis(
+    const result = await persistAnalysis(
       dependencies.prisma,
       input.projectId,
       runId,
@@ -193,6 +194,12 @@ export async function runProjectAnalysis(
       parsed.data,
       messages,
     );
+    await reconcileProjectClarifications(dependencies.prisma, {
+      projectId: input.projectId,
+      messages,
+      openQuestionsFromAnalysis: parsed.data.clarificationQuestions,
+    });
+    return result;
   } catch (error) {
     await dependencies.prisma
       .$transaction([
@@ -364,14 +371,90 @@ async function persistAnalysis(
       await writeVersion(transaction, requirement, currentEvidence, null, "PENDING", "Initial AI analysis");
       createdRequirements.push(requirement);
     }
-    await transaction.clarification.createMany({
-      data: output.clarificationQuestions.map((question) => ({
-        projectId,
-        analysisRunId: runId,
-        question: question.question,
-        priority: question.priority,
-      })),
-    });
+    const [allProjectRequirements, existingDependencies] = await Promise.all([
+      transaction.requirement.findMany({
+        where: { projectId },
+        select: { id: true, description: true },
+      }),
+      transaction.requirementDependency.findMany({
+        where: { projectId },
+        select: { fromRequirementId: true, toRequirementId: true, description: true },
+      }),
+    ]);
+    const dependencyRows: Array<{
+      projectId: string;
+      fromRequirementId: string;
+      toRequirementId?: string;
+      description: string;
+      status: "PROPOSED";
+      source: "AI";
+    }> = [];
+    for (const candidate of output.requirements) {
+      if (candidate.dependencyCandidates.length === 0) continue;
+      const fromReq = allProjectRequirements.find(
+        (item) => item.description === candidate.description || isSemanticallySimilar(item.description, candidate.description),
+      );
+      if (!fromReq) continue;
+      for (const dep of candidate.dependencyCandidates) {
+        const targetText = dep.relatedRequirementDescription ?? dep.description;
+        const toReq = allProjectRequirements.find(
+          (item) =>
+            item.id !== fromReq.id &&
+            (item.description === targetText || isSemanticallySimilar(item.description, targetText)),
+        );
+        const alreadyExists =
+          existingDependencies.some(
+            (e) =>
+              (e.fromRequirementId === fromReq.id && e.toRequirementId === (toReq?.id ?? null)) ||
+              (toReq && e.fromRequirementId === toReq.id && e.toRequirementId === fromReq.id) ||
+              e.description === dep.description,
+          ) ||
+          dependencyRows.some(
+            (e) =>
+              (e.fromRequirementId === fromReq.id && e.toRequirementId === toReq?.id) ||
+              (toReq && e.fromRequirementId === toReq.id && e.toRequirementId === fromReq.id) ||
+              e.description === dep.description,
+          );
+        if (alreadyExists) continue;
+        dependencyRows.push({
+          projectId,
+          fromRequirementId: fromReq.id,
+          ...(toReq ? { toRequirementId: toReq.id } : {}),
+          description: dep.description,
+          status: "PROPOSED",
+          source: "AI",
+        });
+      }
+    }
+    if (dependencyRows.length > 0) {
+      await transaction.requirementDependency.createMany({ data: dependencyRows });
+    }
+
+    const [existingClarifications, openConflicts] = await Promise.all([
+      transaction.clarification.findMany({
+        where: { projectId },
+        select: { id: true, question: true, status: true },
+      }),
+      transaction.requirementConflict.findMany({
+        where: { projectId, status: "OPEN" },
+        select: { description: true },
+      }),
+    ]);
+    const filteredClarifications = filterNewClarifications(
+      output.clarificationQuestions,
+      existingClarifications,
+      openConflicts,
+    );
+    if (filteredClarifications.length > 0) {
+      await transaction.clarification.createMany({
+        data: filteredClarifications.map((question) => ({
+          projectId,
+          analysisRunId: runId,
+          question: question.question,
+          priority: question.priority,
+        })),
+      });
+    }
     const existingDraft = await transaction.briefDraft.findUnique({ where: { projectId } });
     const briefContent = {
       ...output.briefDraft,

@@ -112,8 +112,8 @@ export default function ClientUpdatesPage() {
       id: `rev-${rev.id}`,
       action: "REQUIREMENT_REVISED",
       createdAt: rev.createdAt,
-      title: `Requirement updated to v${rev.version}`,
-      detail: `${rev.description}${rev.changeReason ? ` (${rev.changeReason})` : ""}`,
+      title: `Requirement revised to v${rev.version} (${rev.requirement?.approvalStatus ?? "PENDING"})`,
+      detail: `${rev.previousDescription ? `Previous: "${rev.previousDescription}" → Current: ` : ""}"${rev.description}"${rev.changeReason ? ` · Reason: ${rev.changeReason}` : ""}`,
     }));
     const seenIds = new Set(auditItems.map((i) => i.id));
     return [...auditItems, ...revisionItems.filter((r) => !seenIds.has(r.id))].sort(

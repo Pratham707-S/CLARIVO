@@ -2,6 +2,7 @@ import { Router } from "express";
 import type { PrismaClient, Prisma } from "@prisma/client";
 import { z } from "zod";
 import { analyzeGuestRequest, runProjectAnalysis } from "../../application/analysis.js";
+import { reconcileProjectClarifications } from "../../application/clarification-reconciliation.js";
 import { GuestAnalysisRequestSchema, GuestAnalysisResponseSchema } from "@clarivo/contracts";
 import { projectMembership, requireRole } from "../../application/projects.js";
 import { type AIProvider } from "../../integrations/ai/provider.js";
@@ -100,6 +101,7 @@ export function analysisRouter(dependencies: { prisma: PrismaClient; provider: A
       const projectId = readParam(request.params.projectId);
       const membership = await projectMembership(dependencies.prisma, projectId, request.user!.id);
       requireRole(membership.role, ["OWNER", "COLLABORATOR"]);
+      await reconcileProjectClarifications(dependencies.prisma, { projectId, actorId: request.user!.id });
       const clarifications = await dependencies.prisma.clarification.findMany({
         where: { projectId },
         orderBy: [{ priority: "asc" }, { createdAt: "asc" }],

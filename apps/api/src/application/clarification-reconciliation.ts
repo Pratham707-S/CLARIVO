@@ -1,0 +1,304 @@
+import type { PrismaClient } from "@prisma/client";
+
+const QUESTION_STOP_WORDS = new Set([
+  "what",
+  "which",
+  "who",
+  "whom",
+  "whose",
+  "when",
+  "where",
+  "why",
+  "how",
+  "are",
+  "is",
+  "was",
+  "were",
+  "will",
+  "would",
+  "should",
+  "could",
+  "can",
+  "does",
+  "did",
+  "the",
+  "and",
+  "for",
+  "with",
+  "that",
+  "this",
+  "from",
+  "into",
+  "there",
+  "any",
+  "you",
+  "your",
+  "like",
+  "want",
+  "used",
+  "using",
+  "need",
+  "needed",
+  "specific",
+  "requirements",
+  "requirement",
+  "handled",
+  "handle",
+  "managed",
+  "manage",
+  "integrated",
+  "integrate",
+  "implemented",
+  "implement",
+  "processed",
+  "process",
+  "system",
+  "project",
+  "online",
+  "workflow",
+]);
+
+const UNCERTAINTY_PATTERN =
+  /\b(haven'?t decided|have not decided|not decided|undecided|not sure|unsure|don'?t know|do not know|to be decided|tbd|maybe later|decide later|figure out later|not yet decided)\b/i;
+
+function tokenize(text: string): Set<string> {
+  const raw = text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  return new Set(
+    raw
+      .map((token) => (token.length > 4 && token.endsWith("s") ? token.slice(0, -1) : token))
+      .filter((token) => token.length > 2 && !QUESTION_STOP_WORDS.has(token)),
+  );
+}
+
+export function isSemanticallySimilarQuestion(first: string, second: string): boolean {
+  if (first.trim().toLowerCase() === second.trim().toLowerCase()) return true;
+  const a = tokenize(first);
+  const b = tokenize(second);
+  if (a.size === 0 || b.size === 0) return false;
+  let overlap = 0;
+  for (const token of a) if (b.has(token)) overlap += 1;
+  const minSize = Math.min(a.size, b.size);
+  const unionSize = a.size + b.size - overlap;
+  return (minSize >= 2 && overlap / minSize >= 0.67) || overlap / unionSize >= 0.55;
+}
+
+export function hasSubstantiveAnswer(
+  question: string,
+  messageContent: string,
+): { answered: boolean; excerpt?: string } {
+  const qTokens = tokenize(question);
+  if (qTokens.size === 0) return { answered: false };
+
+  const sentences = messageContent
+    .split(/(?<=[.!?])\s+|\n+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  // If any sentence in the message explicitly expresses uncertainty on this question's topic, keep it open.
+  for (const sentence of sentences) {
+    if (!UNCERTAINTY_PATTERN.test(sentence)) continue;
+    const uTokens = tokenize(sentence);
+    for (const token of qTokens) {
+      if (uTokens.has(token)) return { answered: false };
+    }
+  }
+
+  for (const sentence of sentences) {
+    if (UNCERTAINTY_PATTERN.test(sentence)) continue;
+    const sTokens = tokenize(sentence);
+    let overlap = 0;
+    for (const token of qTokens) {
+      if (sTokens.has(token)) overlap += 1;
+    }
+    const threshold = qTokens.size <= 2 ? 1 : 2;
+    if (overlap >= threshold) {
+      return { answered: true, excerpt: sentence };
+    }
+  }
+  return { answered: false };
+}
+
+export function filterNewClarifications<T extends { question: string; priority: "HIGH" | "MEDIUM" | "LOW" }>(
+  candidates: T[],
+  existingClarifications: Array<{ id: string; question: string; status: string }>,
+  openConflicts: Array<{ description: string }>,
+): T[] {
+  const accepted: T[] = [];
+  for (const candidate of candidates) {
+    const matchesExisting = existingClarifications.find((existing) =>
+      isSemanticallySimilarQuestion(existing.question, candidate.question),
+    );
+    if (matchesExisting) {
+      // Never reopen a resolved/dismissed clarification unless an open conflict explicitly overlaps it.
+      if (matchesExisting.status === "OPEN") continue;
+      const hasConflict = openConflicts.some((conflict) =>
+        isSemanticallySimilarQuestion(conflict.description, candidate.question),
+      );
+      if (!hasConflict) continue;
+    }
+    if (accepted.some((item) => isSemanticallySimilarQuestion(item.question, candidate.question))) continue;
+    accepted.push(candidate);
+  }
+  return accepted;
+}
+
+export async function reconcileProjectClarifications(
+  prisma: PrismaClient,
+  input: {
+    projectId: string;
+    actorId?: string;
+    messages?: Array<{ id: string; content: string; createdAt: Date }>;
+    openQuestionsFromAnalysis?: Array<{ question: string }>;
+  },
+): Promise<{ deduplicated: number; resolved: number; resolvedSkippedQuestions: number }> {
+  const [clarifications, messages, answeredInterviewQuestions, skippedInterviewQuestions, openConflicts, confirmedRequirements] =
+    await Promise.all([
+      prisma.clarification.findMany({
+        where: { projectId: input.projectId },
+        orderBy: { createdAt: "asc" },
+      }),
+      input.messages
+        ? Promise.resolve(input.messages)
+        : prisma.sourceMessage.findMany({
+            where: { projectId: input.projectId },
+            orderBy: { createdAt: "asc" },
+            select: { id: true, content: true, createdAt: true },
+          }),
+      prisma.interviewQuestion.findMany({
+        where: { session: { projectId: input.projectId }, status: "ANSWERED", clarificationId: { not: null } },
+        select: { id: true, clarificationId: true, question: true, answeredAt: true },
+      }),
+      prisma.interviewQuestion.findMany({
+        where: { session: { projectId: input.projectId }, status: "SKIPPED" },
+        select: { id: true, question: true, createdAt: true },
+      }),
+      prisma.requirementConflict.findMany({
+        where: { projectId: input.projectId, status: "OPEN" },
+        select: { description: true },
+      }),
+      prisma.requirement.findMany({
+        where: { projectId: input.projectId, classification: "CONFIRMED", validationStatus: "VALID" },
+        include: { evidence: { include: { sourceMessage: { select: { id: true, content: true, createdAt: true } } } } },
+      }),
+    ]);
+
+  let deduplicated = 0;
+  let resolved = 0;
+  let resolvedSkippedQuestions = 0;
+
+  const answeredClarificationIds = new Set(
+    answeredInterviewQuestions.map((q) => q.clarificationId).filter((id): id is string => Boolean(id)),
+  );
+
+  // 1. Deduplicate semantically equivalent OPEN clarifications (preserve earliest, dismiss duplicates).
+  const canonicalOpen: typeof clarifications = [];
+  for (const item of clarifications) {
+    if (item.status !== "OPEN") continue;
+    const duplicateOf = canonicalOpen.find((kept) => isSemanticallySimilarQuestion(kept.question, item.question));
+    if (duplicateOf) {
+      await prisma.clarification.update({
+        where: { id: item.id },
+        data: { status: "DISMISSED" },
+      });
+      await prisma.auditEvent.create({
+        data: {
+          projectId: input.projectId,
+          ...(input.actorId ? { actorId: input.actorId } : {}),
+          action: "CLARIFICATION_DISMISSED",
+          metadata: {
+            clarificationId: item.id,
+            duplicateOfId: duplicateOf.id,
+            reason: "Semantically duplicate clarification",
+          },
+        },
+      });
+      deduplicated += 1;
+      continue;
+    }
+    canonicalOpen.push(item);
+  }
+
+  // 2. Reconcile remaining OPEN clarifications against linked answered interview questions and later messages.
+  for (const item of canonicalOpen) {
+    const hasOpenConflict = openConflicts.some((c) => isSemanticallySimilarQuestion(c.description, item.question));
+    if (hasOpenConflict) continue;
+
+    if (answeredClarificationIds.has(item.id)) {
+      const latestMsg = messages[messages.length - 1];
+      await prisma.clarification.update({ where: { id: item.id }, data: { status: "RESOLVED" } });
+      await prisma.auditEvent.create({
+        data: {
+          projectId: input.projectId,
+          ...(input.actorId ? { actorId: input.actorId } : {}),
+          action: "CLARIFICATION_RESOLVED",
+          metadata: {
+            clarificationId: item.id,
+            ...(latestMsg ? { sourceMessageId: latestMsg.id, answer: latestMsg.content } : {}),
+            reconciledAutomatically: true,
+          },
+        },
+      });
+      resolved += 1;
+      continue;
+    }
+
+    const laterMessages = messages.filter((m) => m.createdAt.getTime() > item.createdAt.getTime());
+    let matchedEvidence: { sourceMessageId: string; excerpt: string } | null = null;
+    for (const msg of laterMessages) {
+      const check = hasSubstantiveAnswer(item.question, msg.content);
+      if (check.answered && check.excerpt) {
+        matchedEvidence = { sourceMessageId: msg.id, excerpt: check.excerpt };
+      }
+    }
+    if (!matchedEvidence) {
+      for (const req of confirmedRequirements) {
+        const laterEv = req.evidence.find(
+          (ev) => ev.version === req.version && ev.sourceMessage.createdAt.getTime() > item.createdAt.getTime(),
+        );
+        if (!laterEv) continue;
+        const check = hasSubstantiveAnswer(item.question, req.description);
+        if (check.answered) {
+          matchedEvidence = { sourceMessageId: laterEv.sourceMessageId, excerpt: laterEv.quotation };
+          break;
+        }
+      }
+    }
+
+    const stillFlaggedByAnalysis = input.openQuestionsFromAnalysis?.some((q) =>
+      isSemanticallySimilarQuestion(q.question, item.question),
+    );
+
+    if (matchedEvidence && !stillFlaggedByAnalysis) {
+      await prisma.clarification.update({ where: { id: item.id }, data: { status: "RESOLVED" } });
+      await prisma.auditEvent.create({
+        data: {
+          projectId: input.projectId,
+          ...(input.actorId ? { actorId: input.actorId } : {}),
+          action: "CLARIFICATION_RESOLVED",
+          metadata: {
+            clarificationId: item.id,
+            sourceMessageId: matchedEvidence.sourceMessageId,
+            answer: matchedEvidence.excerpt,
+            reconciledAutomatically: true,
+          },
+        },
+      });
+      resolved += 1;
+    }
+  }
+
+  // 3. Reconcile SKIPPED interview questions if a later client message substantively answered them.
+  for (const skipped of skippedInterviewQuestions) {
+    const laterMessages = messages.filter((m) => m.createdAt.getTime() > skipped.createdAt.getTime());
+    const answeredByLater = laterMessages.some((m) => hasSubstantiveAnswer(skipped.question, m.content).answered);
+    if (answeredByLater) {
+      await prisma.interviewQuestion.update({
+        where: { id: skipped.id },
+        data: { status: "ANSWERED", answeredAt: new Date() },
+      });
+      resolvedSkippedQuestions += 1;
+    }
+  }
+
+  return { deduplicated, resolved, resolvedSkippedQuestions };
+}

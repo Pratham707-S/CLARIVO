@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { motion, useReducedMotion } from "framer-motion";
 import {
@@ -444,9 +445,24 @@ export default function ClientAgreementPage() {
               </div>
 
               {!user ? (
-                <div className="mt-3 rounded-[10px] border border-amber-200 bg-amber-50 px-3.5 py-2 text-[12.5px] text-amber-900">
-                  Official agreement sign-off requires an authenticated client session (or the Judge Demo Client
-                  Session from the Developer Brief page).
+                <div className="mt-3 flex flex-col justify-between gap-3 rounded-[10px] border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-[12.5px] text-amber-900 sm:flex-row sm:items-center">
+                  <span>
+                    Official agreement sign-off requires a registered client account linked to this project.
+                  </span>
+                  <div className="flex shrink-0 gap-2">
+                    <Link
+                      href={`/login?next=${encodeURIComponent(`/client/agreement${selectedProjectId ? `?projectId=${selectedProjectId}` : ""}`)}&claimIntake=1`}
+                      className="rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-[12px] font-semibold text-[#0f172a] hover:bg-amber-100/50"
+                    >
+                      Sign In
+                    </Link>
+                    <Link
+                      href={`/signup?next=${encodeURIComponent(`/client/agreement${selectedProjectId ? `?projectId=${selectedProjectId}` : ""}`)}&claimIntake=1`}
+                      className="rounded-lg bg-[#7C3AED] px-3 py-1.5 text-[12px] font-semibold text-white hover:brightness-105"
+                    >
+                      Create Account
+                    </Link>
+                  </div>
                 </div>
               ) : null}
 

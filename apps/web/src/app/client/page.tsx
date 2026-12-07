@@ -31,6 +31,7 @@ import { ClarivoApiError } from "@/lib/api/errors";
 import { clientAuthenticatedApi } from "@/lib/api/client-portal";
 import {
   createIdempotencyKey,
+  loadStoredIntakeSession,
   saveStoredIntakeSession,
   type StoredIntakeMessage,
 } from "@/lib/client/intake-session-store";
@@ -129,6 +130,11 @@ export default function ClientHomePage() {
       })
       .catch(() => {
         if (!active) return;
+        const stored = loadStoredIntakeSession();
+        if (stored?.mode === "public" && stored.sessionToken) {
+          router.replace("/client/dashboard");
+          return;
+        }
         router.replace("/login?next=/client");
       });
     return () => {

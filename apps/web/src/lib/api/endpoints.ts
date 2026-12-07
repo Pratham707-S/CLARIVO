@@ -491,6 +491,14 @@ export const clarivoApi = {
         `/api/v1/projects/${encodeURIComponent(projectId)}/dependencies`,
         signal ? { signal } : {},
       ),
+    reviewDependency: (projectId: string, dependencyId: string, status: "VALIDATED" | "REJECTED") =>
+      apiRequest<{ dependency: ProjectDependencyItem }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/dependencies/${encodeURIComponent(dependencyId)}`,
+        {
+          method: "PATCH",
+          body: { status },
+        },
+      ),
     readiness: (projectId: string, signal?: AbortSignal) =>
       apiRequest<{ readiness: ProjectReadiness }>(
         `/api/v1/projects/${encodeURIComponent(projectId)}/readiness`,

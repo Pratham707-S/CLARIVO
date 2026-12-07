@@ -201,6 +201,7 @@ export interface ClientRequirementChangeView {
   classification: RequirementClassification;
   changeReason: string | null;
   createdAt: string;
+  previousDescription?: string | null;
   requirement?: {
     id: string;
     description: string;
@@ -233,6 +234,11 @@ export interface ClientViewResponse {
   approvedTechnicalPlan?: ClientTechnicalPlanView | null;
   dependencies?: ClientDependencyView[];
   requirementChanges?: ClientRequirementChangeView[];
+  readinessSummary?: {
+    status: "READY" | "BLOCKED" | "NEEDS_REVIEW";
+    blockingCount: number;
+    pendingApprovalCount: number;
+  } | null;
   activity: ClientAuditEvent[];
 }
 

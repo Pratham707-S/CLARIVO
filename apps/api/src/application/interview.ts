@@ -399,11 +399,36 @@ async function finalizeResponse(
   const result = await prisma.$transaction(async (transaction) => {
     const response = await transaction.interviewResponse.findUniqueOrThrow({ where: { id: responseId } });
     const session = await transaction.interviewSession.findUniqueOrThrow({ where: { id: input.sessionId } });
-    if (response.questionId && interpretation.answersCurrentQuestion)
-      await transaction.interviewQuestion.update({
+    if (response.questionId && interpretation.answersCurrentQuestion) {
+      const answeredQuestion = await transaction.interviewQuestion.update({
         where: { id: response.questionId },
         data: { status: "ANSWERED", answeredAt: new Date() },
       });
+      if (answeredQuestion.clarificationId) {
+        const linked = await transaction.clarification.findFirst({
+          where: { id: answeredQuestion.clarificationId, projectId: session.projectId, status: "OPEN" },
+        });
+        if (linked) {
+          await transaction.clarification.update({
+            where: { id: linked.id },
+            data: { status: "RESOLVED" },
+          });
+          await transaction.auditEvent.create({
+            data: {
+              projectId: session.projectId,
+              actorId: input.userId,
+              action: "CLARIFICATION_RESOLVED",
+              metadata: {
+                clarificationId: linked.id,
+                sourceMessageId: response.sourceMessageId,
+                answer: response.content,
+                reconciledFromInterviewQuestionId: answeredQuestion.id,
+              },
+            },
+          });
+        }
+      }
+    }
     const status: "ACTIVE" | "PAUSED" | "NEEDS_HUMAN_REVIEW" =
       interpretation.conversationAction === "PAUSE"
         ? "PAUSED"

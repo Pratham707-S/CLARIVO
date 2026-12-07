@@ -1,4 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
+import { reconcileProjectClarifications } from "./clarification-reconciliation.js";
+import { evaluateReadiness } from "./readiness.js";
 
 const CLIENT_SAFE_AUDIT_ACTIONS = [
   "INTERVIEW_SESSION_CREATED",
@@ -56,6 +58,7 @@ export async function getProjectClientView(
   prisma: PrismaClient,
   input: { projectId: string; interviewSessionId?: string; clientUserId?: string },
 ) {
+  await reconcileProjectClarifications(prisma, { projectId: input.projectId });
   const [
     project,
     session,
@@ -69,6 +72,7 @@ export async function getProjectClientView(
     dependencies,
     requirementVersions,
     activity,
+    readiness,
   ] = await Promise.all([
     prisma.project.findUnique({
       where: { id: input.projectId },
@@ -146,7 +150,21 @@ export async function getProjectClientView(
       orderBy: { createdAt: "desc" },
       take: 25,
     }),
+    evaluateReadiness(prisma, { projectId: input.projectId, actorId: input.clientUserId ?? input.projectId }).catch(
+      () => null,
+    ),
   ]);
+
+  const previousByReqVersion = new Map<string, string>();
+  for (const v of requirementVersions) {
+    previousByReqVersion.set(`${v.requirementId}:${v.version}`, v.description);
+  }
+  const enrichedChanges = requirementVersions
+    .filter((version) => version.version > 1)
+    .map((version) => ({
+      ...version,
+      previousDescription: previousByReqVersion.get(`${version.requirementId}:${version.version - 1}`) ?? null,
+    }));
 
   return {
     project,
@@ -162,7 +180,14 @@ export async function getProjectClientView(
     report,
     approvedTechnicalPlan,
     dependencies,
-    requirementChanges: requirementVersions.filter((version) => version.version > 1),
+    requirementChanges: enrichedChanges,
+    readinessSummary: readiness
+      ? {
+          status: readiness.status,
+          blockingCount: readiness.checks.filter((c) => !c.passed && c.blocking).length,
+          pendingApprovalCount: requirements.filter((r) => r.classification !== "SUGGESTED" && r.approvalStatus !== "APPROVED").length,
+        }
+      : null,
     activity,
   };
 }

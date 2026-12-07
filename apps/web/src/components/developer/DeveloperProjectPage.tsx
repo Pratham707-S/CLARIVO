@@ -164,7 +164,7 @@ export function ProjectSelector({
       aria-label="Select project"
       value={selectedProjectId ?? ""}
       onChange={(event) => onChange(event.target.value)}
-      className="h-10 max-w-[240px] rounded-xl border border-white/90 bg-white/75 px-3 text-sm font-semibold text-[#10152E] outline-none"
+      className="h-10 min-w-0 max-w-full truncate rounded-xl border border-white/90 bg-white/75 px-3 text-sm font-semibold text-[#10152E] outline-none sm:max-w-[220px]"
     >
       {projects.map((project) => (
         <option key={project.id} value={project.id}>
@@ -197,7 +197,7 @@ export function PageHeader({
           <p className="text-[13px] text-[#526080]">{subtitle}</p>
         </div>
       </div>
-      {actions ? <div className="flex items-center gap-2">{actions}</div> : null}
+      {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
     </div>
   );
 }

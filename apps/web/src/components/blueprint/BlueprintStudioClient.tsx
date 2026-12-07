@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
+  ArrowRight,
   CheckCircle2,
   CircleHelp,
   Code2,
@@ -16,6 +17,8 @@ import {
   Lock,
   LogIn,
   Network,
+  PanelRightClose,
+  PanelRightOpen,
   RefreshCw,
   Sparkles,
   X,
@@ -48,6 +51,11 @@ import {
   type TechnicalPlanView,
 } from "@/lib/api/endpoints";
 import { ClarivoApiError } from "@/lib/api/errors";
+import {
+  getStoredDeveloperProjectId,
+  setStoredDeveloperProjectId,
+} from "@/lib/developer/selected-project";
+import { TechStackBrandIcon } from "./TechStackBrandIcon";
 
 type BlueprintTab = "blueprint" | "decisions" | "dependencies" | "tech-stack" | "system-design";
 type ModuleStatus = "CONFIRMED" | "NEEDS_DECISION" | "SUGGESTED";
@@ -182,11 +190,13 @@ function buildGraph(
 ) {
   const modules = getModules(requirements);
   const requirementModule = new Map(requirements.map((item) => [item.id, item.category]));
+  const columns = Math.min(3, Math.max(1, modules.length));
+  const totalWidth = (columns - 1) * 320;
   const nodes: Node<ModuleNodeData>[] = [
     {
       id: "project-root",
       type: "module",
-      position: { x: Math.max(260, modules.length * 55), y: 30 },
+      position: { x: Math.max(0, totalWidth / 2), y: 20 },
       data: { label: projectName, category: "PROJECT", requirements, status: "CONFIRMED", root: true, projectName },
     },
   ];
@@ -197,7 +207,7 @@ function buildGraph(
     nodes.push({
       id,
       type: "module",
-      position: { x: (index % 3) * 285, y: 230 + Math.floor(index / 3) * 245 },
+      position: { x: (index % 3) * 320, y: 210 + Math.floor(index / 3) * 290 },
       data: { ...module },
     });
   });
@@ -265,6 +275,7 @@ export function BlueprintStudioClient() {
   const [blueprintViewMode, setBlueprintViewMode] = useState<"canvas" | "list">("canvas");
   const [reviewingDepId, setReviewingDepId] = useState<string | null>(null);
   const [isCanvasExpanded, setIsCanvasExpanded] = useState(false);
+  const [inspectorCollapsed, setInspectorCollapsed] = useState(false);
   const canvasRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -363,9 +374,11 @@ export function BlueprintStudioClient() {
         const result = await clarivoApi.projects.list(signal);
         if (signal?.aborted) return;
         setProjects(result.projects);
+        const storedId = getStoredDeveloperProjectId();
         setSelectedProjectId((current) => {
           if (current && result.projects.some((project) => project.id === current)) return current;
           if (queryProjectId && result.projects.some((project) => project.id === queryProjectId)) return queryProjectId;
+          if (storedId && result.projects.some((project) => project.id === storedId)) return storedId;
           return result.projects[0]?.id ?? null;
         });
       } catch (err) {
@@ -398,6 +411,7 @@ export function BlueprintStudioClient() {
 
   useEffect(() => {
     if (!selectedProjectId || !user) return;
+    setStoredDeveloperProjectId(selectedProjectId);
     const controller = new AbortController();
     void loadProject(selectedProjectId, controller.signal);
     return () => controller.abort();
@@ -419,6 +433,7 @@ export function BlueprintStudioClient() {
 
   function handleSelectProject(projectId: string) {
     setSelectedProjectId(projectId);
+    setStoredDeveloperProjectId(projectId);
     setSelectedModuleCategory(null);
     router.replace(`/dashboard/blueprint?projectId=${encodeURIComponent(projectId)}`);
   }
@@ -472,6 +487,7 @@ export function BlueprintStudioClient() {
   return (
     <DashboardShell
       activeNav="blueprint"
+      selectedProjectId={selectedProject?.id ?? selectedProjectId}
       onSelectNav={handleSelectNav}
       searchQuery=""
       onSearchChange={() => undefined}
@@ -586,33 +602,50 @@ export function BlueprintStudioClient() {
         ) : null}
 
         {activeTab === "blueprint" ? (
-          <div className="grid h-[620px] grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.65fr)_minmax(330px,0.75fr)]">
+          <div
+            className={`grid grid-cols-1 gap-4 ${
+              inspectorCollapsed ? "" : "xl:grid-cols-[minmax(0,1.65fr)_minmax(330px,0.75fr)]"
+            }`}
+          >
             <div
               ref={canvasRef}
               className={
                 isCanvasExpanded
-                  ? "fixed inset-4 z-50 rounded-2xl bg-slate-50 shadow-2xl [&:fullscreen]:inset-0 [&:fullscreen]:h-screen [&:fullscreen]:w-screen"
-                  : "h-[620px] bg-white/40 [&:fullscreen]:h-screen [&:fullscreen]:w-screen [&:fullscreen]:bg-slate-50"
+                  ? "fixed inset-4 z-50 rounded-2xl bg-[#F8FAFC] shadow-2xl [&:fullscreen]:inset-0 [&:fullscreen]:h-screen [&:fullscreen]:w-screen"
+                  : "h-[620px] rounded-2xl bg-[#F8FAFC]/80 [&:fullscreen]:h-screen [&:fullscreen]:w-screen [&:fullscreen]:bg-[#F8FAFC]"
               }
             >
-              <GlassCard className="relative h-full overflow-hidden p-3">
-                <div className="absolute left-5 top-5 z-10 flex items-center gap-1 rounded-xl border border-white bg-white/85 p-1 shadow-sm">
+              <GlassCard className="relative h-full overflow-hidden bg-[linear-gradient(145deg,#F8FAFC_0%,#EFF6FF_100%)] p-3">
+                <div className="absolute left-5 top-5 z-10 flex items-center gap-1 rounded-xl border border-white bg-white/90 p-1 shadow-sm">
                   <button
                     type="button"
                     onClick={() => setBlueprintViewMode("canvas")}
-                    className={`cursor-pointer rounded-lg px-3 py-2 text-[12px] font-semibold transition-colors ${blueprintViewMode === "canvas" ? "bg-[linear-gradient(135deg,#2563EB_0%,#7047EB_100%)] text-white" : "text-[#10152E] hover:bg-white"}`}
+                    className={`cursor-pointer rounded-lg px-3 py-2 text-[12px] font-semibold transition-colors ${blueprintViewMode === "canvas" ? "bg-[linear-gradient(135deg,#2563EB_0%,#7047EB_100%)] text-white" : "text-[#0F172A] hover:bg-white"}`}
                   >
                     Visual Canvas
                   </button>
                   <button
                     type="button"
                     onClick={() => setBlueprintViewMode("list")}
-                    className={`cursor-pointer rounded-lg px-3 py-2 text-[12px] font-semibold transition-colors ${blueprintViewMode === "list" ? "bg-[linear-gradient(135deg,#2563EB_0%,#7047EB_100%)] text-white" : "text-[#10152E] hover:bg-white"}`}
+                    className={`cursor-pointer rounded-lg px-3 py-2 text-[12px] font-semibold transition-colors ${blueprintViewMode === "list" ? "bg-[linear-gradient(135deg,#2563EB_0%,#7047EB_100%)] text-white" : "text-[#0F172A] hover:bg-white"}`}
                   >
                     List View
                   </button>
                 </div>
                 <div className="absolute right-5 top-5 z-10 flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setInspectorCollapsed((prev) => !prev)}
+                    aria-label={inspectorCollapsed ? "Show blueprint inspector" : "Hide blueprint inspector"}
+                    title={inspectorCollapsed ? "Show inspector" : "Collapse inspector"}
+                    className="hidden rounded-xl border border-white bg-white/90 p-2.5 text-[#0F172A] shadow-sm hover:text-[#2563EB] xl:inline-flex"
+                  >
+                    {inspectorCollapsed ? (
+                      <PanelRightOpen className="h-4 w-4" />
+                    ) : (
+                      <PanelRightClose className="h-4 w-4" />
+                    )}
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
@@ -626,7 +659,7 @@ export function BlueprintStudioClient() {
                     }}
                     aria-label="Fullscreen canvas"
                     aria-pressed={isCanvasExpanded}
-                    className={`rounded-xl border border-white p-2.5 shadow-sm hover:text-[#2563EB] ${isCanvasExpanded ? "bg-[#2563EB] text-white hover:text-white" : "bg-white/85 text-[#10152E]"}`}
+                    className={`rounded-xl border border-white p-2.5 shadow-sm hover:text-[#2563EB] ${isCanvasExpanded ? "bg-[#2563EB] text-white hover:text-white" : "bg-white/90 text-[#0F172A]"}`}
                   >
                     <Fullscreen className="h-4 w-4" />
                   </button>
@@ -634,7 +667,7 @@ export function BlueprintStudioClient() {
                     type="button"
                     onClick={() => selectedProjectId && void loadProject(selectedProjectId)}
                     aria-label="Refresh blueprint"
-                    className="rounded-xl border border-white bg-white/85 p-2.5 text-[#10152E] shadow-sm hover:text-[#2563EB]"
+                    className="rounded-xl border border-white bg-white/90 p-2.5 text-[#0F172A] shadow-sm hover:text-[#2563EB]"
                   >
                     <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
                   </button>
@@ -702,17 +735,18 @@ export function BlueprintStudioClient() {
                     maxZoom={1.5}
                     proOptions={{ hideAttribution: true }}
                   >
-                    <Background color="#c7d2fe" gap={22} size={1} />
+                    <Background color="#93C5FD" gap={20} size={1.4} />
                     <Controls position="bottom-left" />
                     <MiniMap
-                      nodeColor={(node) => (node.id === "project-root" ? "#7047EB" : "#2563EB")}
+                      nodeColor={(node) => (node.id === "project-root" ? "#4F46E5" : "#2563EB")}
                       position="bottom-right"
                     />
                   </ReactFlow>
                 )}
               </GlassCard>
             </div>
-            <GlassCard className="flex h-[620px] flex-col overflow-hidden p-0">
+            {!inspectorCollapsed ? (
+              <GlassCard className="flex h-[620px] flex-col overflow-hidden p-0">
               <div className="flex items-center justify-between border-b border-white/80 px-5 py-4">
                 <div className="flex items-center gap-2.5">
                   <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-violet-50 text-[#7047EB]">
@@ -772,6 +806,7 @@ export function BlueprintStudioClient() {
                 ))}
               </div>
             </GlassCard>
+            ) : null}
           </div>
         ) : (
           <GlassCard className="p-5">
@@ -854,51 +889,90 @@ export function BlueprintStudioClient() {
                 ) : null}
               </div>
             ) : activeTab === "dependencies" ? (
-              <div>
-                <h2 className="text-lg font-bold text-[#10152E]">Requirement dependencies</h2>
-                <p className="mt-1 text-[13px] text-[#526080]">
-                  Validated edges are solid; AI-inferred candidates remain visibly proposed.
-                </p>
-                <div className="mt-4 space-y-2">
-                  {dependencies.map((dependency) => (
-                    <div
-                      key={dependency.id}
-                      className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-white bg-white/75 p-3"
-                    >
-                      <div className="flex items-start gap-3">
-                        <Link2 className="mt-0.5 h-4 w-4 text-[#2563EB]" />
-                        <div>
-                          <p className="text-[13px] font-semibold text-[#10152E]">{dependency.description}</p>
-                          <p className="mt-1 text-[11px] text-[#526080]">
-                            {dependency.status} · {dependency.source} · {dependency.fromRequirementId} →{" "}
-                            {dependency.toRequirementId ?? "unresolved target"}
-                          </p>
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-lg font-bold text-[#0F172A]">Requirement dependencies</h2>
+                    <p className="mt-1 text-[13px] text-[#64748B]">
+                      Validated edges lock build order; AI-proposed dependencies require developer review.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 text-[11.5px] font-semibold">
+                    <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-emerald-700">
+                      Validated: {dependencies.filter((d) => d.status === "VALIDATED").length}
+                    </span>
+                    <span className="rounded-full bg-violet-50 px-2.5 py-1 text-violet-700">
+                      AI Proposed: {dependencies.filter((d) => d.status === "PROPOSED").length}
+                    </span>
+                  </div>
+                </div>
+                <div className="space-y-2.5">
+                  {dependencies.map((dependency) => {
+                    const fromReq = requirements.find((r) => r.id === dependency.fromRequirementId);
+                    const toReq = dependency.toRequirementId
+                      ? requirements.find((r) => r.id === dependency.toRequirementId)
+                      : null;
+                    return (
+                      <div
+                        key={dependency.id}
+                        className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-white bg-white/85 p-3.5 shadow-2xs"
+                      >
+                        <div className="flex min-w-0 flex-1 items-start gap-3">
+                          <Link2 className="mt-0.5 h-4 w-4 shrink-0 text-[#2563EB]" />
+                          <div className="min-w-0">
+                            <p className="text-[13px] font-semibold text-[#0F172A]">{dependency.description}</p>
+                            <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-[#64748B]">
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                  dependency.status === "VALIDATED"
+                                    ? "bg-emerald-100 text-emerald-700"
+                                    : dependency.status === "REJECTED"
+                                      ? "bg-rose-100 text-rose-700"
+                                      : "bg-violet-100 text-violet-700"
+                                }`}
+                              >
+                                {dependency.status === "VALIDATED"
+                                  ? "Validated"
+                                  : dependency.status === "REJECTED"
+                                    ? "Rejected"
+                                    : "AI Proposed"}
+                              </span>
+                              <span>·</span>
+                              <span className="line-clamp-1 font-medium text-[#0F172A]">
+                                {fromReq?.description ?? "Source requirement"}
+                              </span>
+                              <ArrowRight className="h-3 w-3 shrink-0 text-[#64748B]" />
+                              <span className="line-clamp-1 font-medium text-[#0F172A]">
+                                {toReq?.description ?? "Unresolved target"}
+                              </span>
+                            </div>
+                          </div>
                         </div>
+                        {dependency.status === "PROPOSED" ? (
+                          <div className="flex shrink-0 gap-1.5">
+                            <button
+                              type="button"
+                              disabled={reviewingDepId === dependency.id}
+                              onClick={() => void handleReviewDependency(dependency.id, "VALIDATED")}
+                              className="cursor-pointer rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                            >
+                              Validate
+                            </button>
+                            <button
+                              type="button"
+                              disabled={reviewingDepId === dependency.id}
+                              onClick={() => void handleReviewDependency(dependency.id, "REJECTED")}
+                              className="cursor-pointer rounded-lg border border-rose-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                            >
+                              Reject
+                            </button>
+                          </div>
+                        ) : null}
                       </div>
-                      {dependency.status === "PROPOSED" ? (
-                        <div className="flex gap-1.5">
-                          <button
-                            type="button"
-                            disabled={reviewingDepId === dependency.id}
-                            onClick={() => void handleReviewDependency(dependency.id, "VALIDATED")}
-                            className="cursor-pointer rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
-                          >
-                            Validate
-                          </button>
-                          <button
-                            type="button"
-                            disabled={reviewingDepId === dependency.id}
-                            onClick={() => void handleReviewDependency(dependency.id, "REJECTED")}
-                            className="cursor-pointer rounded-lg border border-rose-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
-                          >
-                            Reject
-                          </button>
-                        </div>
-                      ) : null}
-                    </div>
-                  ))}
+                    );
+                  })}
                   {dependencies.length === 0 ? (
-                    <p className="text-[13px] text-[#526080]">
+                    <p className="text-[13px] text-[#64748B]">
                       No persisted dependency edges are recorded for this project.
                     </p>
                   ) : null}
@@ -908,8 +982,8 @@ export function BlueprintStudioClient() {
               <div>
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
-                    <h2 className="text-lg font-bold text-[#10152E]">Technology recommendations</h2>
-                    <p className="mt-1 text-[13px] text-[#526080]">
+                    <h2 className="text-lg font-bold text-[#0F172A]">Technology recommendations</h2>
+                    <p className="mt-1 text-[13px] text-[#64748B]">
                       AI suggestions are evidence-linked and require developer review.
                     </p>
                   </div>
@@ -947,49 +1021,65 @@ export function BlueprintStudioClient() {
                 </div>
                 {technicalPlan ? (
                   <div className="mt-5 grid gap-3 md:grid-cols-3">
-                    {[
-                      ["Frontend", technicalPlan.recommendations.frontend],
-                      ["Backend", technicalPlan.recommendations.backend],
-                      ["Database", technicalPlan.recommendations.database],
-                    ].map(([label, recommendation]) => {
-                      const item = recommendation as TechnicalPlanView["recommendations"]["frontend"];
-                      return (
-                        <div key={String(label)} className="rounded-xl border border-white bg-white/75 p-4">
-                          <div className="flex items-center justify-between gap-2">
-                            <p className="text-[12px] font-bold text-[#10152E]">{String(label)}</p>
-                            <span
-                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${technicalPlan.status === "APPROVED" ? "bg-emerald-100 text-emerald-700" : "bg-violet-100 text-violet-700"}`}
-                            >
-                              {technicalPlan.status === "APPROVED" ? "Developer approved" : "Needs review"}
+                    {(
+                      [
+                        ["Frontend", "frontend", technicalPlan.recommendations.frontend],
+                        ["Backend", "backend", technicalPlan.recommendations.backend],
+                        ["Database", "database", technicalPlan.recommendations.database],
+                      ] as const
+                    ).map(([labelText, layer, item]) => (
+                      <div key={labelText} className="rounded-2xl border border-white bg-white/85 p-4 shadow-2xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="flex h-8 w-8 items-center justify-center rounded-xl border border-slate-100 bg-slate-50">
+                              <TechStackBrandIcon name={item.recommendation} layer={layer} className="h-5 w-5" />
                             </span>
+                            <p className="text-[12px] font-bold text-[#0F172A]">{labelText}</p>
                           </div>
-                          <p className="mt-2 text-[14px] font-semibold text-[#10152E]">{item.recommendation}</p>
-                          <p className="mt-1 text-[12px] leading-relaxed text-[#526080]">{item.reasoning}</p>
-                          {item.alternatives.length ? (
-                            <p className="mt-2 text-[11px] text-[#7047EB]">
-                              Alternatives: {item.alternatives.join(", ")}
-                            </p>
-                          ) : null}
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${technicalPlan.status === "APPROVED" ? "bg-emerald-100 text-emerald-700" : "bg-violet-100 text-violet-700"}`}
+                          >
+                            {technicalPlan.status === "APPROVED" ? "Developer approved" : "Needs review"}
+                          </span>
                         </div>
-                      );
-                    })}
+                        <p className="mt-2.5 text-[14px] font-bold text-[#0F172A]">{item.recommendation}</p>
+                        <p className="mt-1 text-[12px] leading-relaxed text-[#64748B]">{item.reasoning}</p>
+                        {item.alternatives.length ? (
+                          <p className="mt-2.5 text-[11px] font-medium text-[#4F46E5]">
+                            Alternatives: {item.alternatives.join(", ")}
+                          </p>
+                        ) : null}
+                      </div>
+                    ))}
                   </div>
                 ) : (
-                  <p className="mt-5 rounded-xl border border-dashed border-indigo-200 bg-indigo-50/50 p-4 text-[13px] text-[#526080]">
+                  <p className="mt-5 rounded-xl border border-dashed border-indigo-200 bg-indigo-50/50 p-4 text-[13px] text-[#64748B]">
                     Generate a project-specific plan from the persisted requirements. No recommendation is generated
                     automatically.
                   </p>
                 )}
                 {technicalPlan?.recommendations.integrations.length ? (
-                  <div className="mt-4 rounded-xl border border-white bg-white/75 p-4">
-                    <h3 className="text-[13px] font-bold text-[#10152E]">Required integrations</h3>
-                    <div className="mt-3 grid gap-2 md:grid-cols-2">
+                  <div className="mt-4 rounded-2xl border border-white bg-white/80 p-4">
+                    <h3 className="text-[13px] font-bold text-[#0F172A]">Required integrations</h3>
+                    <div className="mt-3 grid gap-3 md:grid-cols-2">
                       {technicalPlan.recommendations.integrations.map((item) => (
-                        <div key={item.name}>
-                          <p className="text-[12px] font-semibold text-[#10152E]">
-                            {item.name}: {item.recommendation}
-                          </p>
-                          <p className="mt-0.5 text-[11px] text-[#526080]">{item.reasoning}</p>
+                        <div
+                          key={item.name}
+                          className="flex items-start gap-2.5 rounded-xl border border-slate-100 bg-white p-3"
+                        >
+                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-50">
+                            <TechStackBrandIcon
+                              name={`${item.name} ${item.recommendation}`}
+                              layer="integration"
+                              className="h-4 w-4"
+                            />
+                          </span>
+                          <div>
+                            <p className="text-[12.5px] font-semibold text-[#0F172A]">
+                              {item.name}: {item.recommendation}
+                            </p>
+                            <p className="mt-0.5 text-[11.5px] text-[#64748B]">{item.reasoning}</p>
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -998,8 +1088,8 @@ export function BlueprintStudioClient() {
               </div>
             ) : (
               <div>
-                <h2 className="text-lg font-bold text-[#10152E]">System Design</h2>
-                <p className="mt-2 text-[13px] leading-relaxed text-[#526080]">
+                <h2 className="text-lg font-bold text-[#0F172A]">System Design</h2>
+                <p className="mt-1 text-[13px] leading-relaxed text-[#64748B]">
                   Technical architecture remains a recommendation until a developer approves it.
                 </p>
                 {!technicalPlan ? (
@@ -1013,23 +1103,66 @@ export function BlueprintStudioClient() {
                     Generate technical plan
                   </button>
                 ) : (
-                  <div className="mt-4 space-y-3">
-                    <div className="rounded-xl border border-white bg-white/75 p-4">
-                      <p className="text-[11px] font-bold uppercase tracking-wide text-[#526080]">Architecture</p>
-                      <p className="mt-1 text-[15px] font-bold text-[#10152E]">
+                  <div className="mt-4 space-y-4">
+                    {/* Light System Architecture Flow Diagram */}
+                    <div className="rounded-2xl border border-indigo-100 bg-[linear-gradient(145deg,#F8FAFC_0%,#EFF6FF_100%)] p-4">
+                      <p className="text-[11px] font-bold tracking-wider text-[#4F46E5] uppercase">
+                        Architecture Flow
+                      </p>
+                      <div className="mt-3 grid gap-3 md:grid-cols-4">
+                        {[
+                          {
+                            tier: "Client App",
+                            value: technicalPlan.recommendations.frontend.recommendation,
+                            tone: "border-blue-200 bg-white",
+                          },
+                          {
+                            tier: "API & Services",
+                            value: technicalPlan.recommendations.backend.recommendation,
+                            tone: "border-indigo-200 bg-white",
+                          },
+                          {
+                            tier: "Data Layer",
+                            value: technicalPlan.recommendations.database.recommendation,
+                            tone: "border-violet-200 bg-white",
+                          },
+                          {
+                            tier: "Integrations",
+                            value:
+                              technicalPlan.recommendations.integrations.length > 0
+                                ? technicalPlan.recommendations.integrations.map((i) => i.name).join(", ")
+                                : "Standard REST / Webhooks",
+                            tone: "border-emerald-200 bg-white",
+                          },
+                        ].map((node) => (
+                          <div key={node.tier} className={`rounded-xl border p-3 shadow-2xs ${node.tone}`}>
+                            <p className="text-[10.5px] font-bold tracking-wider text-[#64748B] uppercase">
+                              {node.tier}
+                            </p>
+                            <p className="mt-1 text-[12.5px] font-bold text-[#0F172A]">{node.value}</p>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl border border-white bg-white/85 p-4">
+                      <p className="text-[11px] font-bold uppercase tracking-wide text-[#64748B]">Architecture</p>
+                      <p className="mt-1 text-[15px] font-bold text-[#0F172A]">
                         {technicalPlan.recommendations.architecture.recommendation}
                       </p>
-                      <p className="mt-1 text-[12px] leading-relaxed text-[#526080]">
+                      <p className="mt-1 text-[12px] leading-relaxed text-[#64748B]">
                         {technicalPlan.recommendations.architecture.reasoning}
                       </p>
                     </div>
-                    {technicalPlan.recommendations.modules.map((module) => (
-                      <div key={module.name} className="rounded-xl border border-white bg-white/75 p-4">
-                        <p className="text-[13px] font-bold text-[#10152E]">{module.name}</p>
-                        <p className="mt-1 text-[12px] text-[#526080]">{module.description}</p>
-                        <p className="mt-1 text-[12px] font-semibold text-[#10152E]">{module.recommendation}</p>
-                      </div>
-                    ))}
+                    <div className="grid gap-3 md:grid-cols-2">
+                      {technicalPlan.recommendations.modules.map((module) => (
+                        <div key={module.name} className="rounded-xl border border-white bg-white/85 p-4">
+                          <p className="text-[13px] font-bold text-[#0F172A]">{module.name}</p>
+                          <p className="mt-1 text-[12px] text-[#64748B]">{module.description}</p>
+                          <p className="mt-1.5 text-[12px] font-semibold text-[#4F46E5]">{module.recommendation}</p>
+                        </div>
+                      ))}
+                    </div>
                     {technicalPlan.recommendations.unresolvedTechnicalDecisions.length ? (
                       <div className="rounded-xl border border-amber-200 bg-amber-50 p-4">
                         <p className="text-[12px] font-bold text-amber-800">Unresolved technical decisions</p>

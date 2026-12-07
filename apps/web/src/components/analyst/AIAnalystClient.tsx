@@ -1,36 +1,83 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Bot, ChevronRight, FileSearch, Loader2, Lock, Send, Sparkles } from "lucide-react";
+import {
+  ArrowDown,
+  Bot,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  FileSearch,
+  Loader2,
+  Lock,
+  PanelRight,
+  RefreshCw,
+  Send,
+  Sparkles,
+  X,
+} from "lucide-react";
 import { DashboardBackground } from "@/components/dashboard/DashboardBackground";
 import { DashboardShell } from "@/components/dashboard/DashboardShell";
 import { GlassCard } from "@/components/dashboard/glass-primitives";
 import { DASHBOARD_NAV_ITEMS, type DashboardNavId } from "@/components/dashboard/DashboardSidebar";
+import { PortalMarkdown } from "@/components/portal/PortalMarkdown";
 import { clarivoApi, type AnalystConversationMessage, type AuthUser, type ProjectSummary } from "@/lib/api/endpoints";
 import { ClarivoApiError } from "@/lib/api/errors";
+import { getStoredDeveloperProjectId, setStoredDeveloperProjectId } from "@/lib/developer/selected-project";
 
 const SUGGESTIONS = [
-  "What requirements are missing?",
-  "Can we start development?",
-  "What technical decisions are pending?",
-  "Summarize the project.",
-];
-const idempotencyKey = () => `analyst-${crypto.randomUUID()}`;
+  {
+    title: "Missing requirements",
+    prompt: "What requirements are missing or still need client confirmation?",
+  },
+  {
+    title: "Development readiness",
+    prompt: "Can we start development now, or what blockers remain?",
+  },
+  {
+    title: "Pending technical decisions",
+    prompt: "What technical decisions or architecture choices are pending?",
+  },
+  {
+    title: "Executive summary",
+    prompt: "Summarize the project scope, budget, and timeline from verified evidence.",
+  },
+] as const;
+
+type UIMessage = AnalystConversationMessage & {
+  deliveryState?: "sending" | "failed";
+  idempotencyKey?: string;
+};
+
+const makeIdempotencyKey = () =>
+  `analyst-${typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : Date.now()}`;
 
 export function AIAnalystClient() {
   const router = useRouter();
   const params = useSearchParams();
+  const queryProjectId = params.get("projectId");
+
   const [user, setUser] = useState<AuthUser | null>(null);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
-  const [projectId, setProjectId] = useState(params.get("projectId"));
-  const [messages, setMessages] = useState<AnalystConversationMessage[]>([]);
+  const [projectId, setProjectId] = useState<string | null>(queryProjectId);
+  const [messages, setMessages] = useState<UIMessage[]>([]);
   const [conversationId, setConversationId] = useState<string>();
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [contextOpen, setContextOpen] = useState(true);
+  const [mobileContextOpen, setMobileContextOpen] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [expandedCitations, setExpandedCitations] = useState<Record<string, boolean>>({});
+  const [hasNewMessages, setHasNewMessages] = useState(false);
+
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const nearBottomRef = useRef(true);
+
   const isDemoWorkspace = Boolean(user?.email?.endsWith("@demo.clarivo.invalid"));
 
   const load = useCallback(async (selectedId: string) => {
@@ -51,182 +98,447 @@ export function AIAnalystClient() {
     const controller = new AbortController();
     void (async () => {
       try {
-        const me = await clarivoApi.auth.me(controller.signal);
-        const list = await clarivoApi.projects.list(controller.signal);
+        const [me, list] = await Promise.all([
+          clarivoApi.auth.me(controller.signal),
+          clarivoApi.projects.list(controller.signal),
+        ]);
         if (controller.signal.aborted) return;
         setUser(me.user);
         setProjects(list.projects);
+        const stored = getStoredDeveloperProjectId();
         const selected =
-          projectId && list.projects.some((p) => p.id === projectId) ? projectId : (list.projects[0]?.id ?? null);
+          (queryProjectId && list.projects.some((p) => p.id === queryProjectId) ? queryProjectId : null) ??
+          (stored && list.projects.some((p) => p.id === stored) ? stored : null) ??
+          list.projects[0]?.id ??
+          null;
         setProjectId(selected);
-        if (selected) await load(selected);
+        if (selected) {
+          setStoredDeveloperProjectId(selected);
+          await load(selected);
+        } else {
+          setLoading(false);
+        }
       } catch (err) {
-        if (!controller.signal.aborted)
+        if (!controller.signal.aborted) {
           setError(err instanceof ClarivoApiError ? err.message : "Sign in to use the AI Analyst.");
-        setLoading(false);
+          setLoading(false);
+        }
       }
     })();
     return () => controller.abort();
-  }, [load, projectId]);
+  }, [load, queryProjectId]);
+
+  const handleScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const near = distance < 120;
+    nearBottomRef.current = near;
+    if (near) setHasNewMessages(false);
+  };
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    if (nearBottomRef.current) {
+      el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+      setHasNewMessages(false);
+    } else if (messages.length > 0) {
+      setHasNewMessages(true);
+    }
+  }, [messages.length, sending]);
+
+  const jumpToLatest = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    nearBottomRef.current = true;
+    setHasNewMessages(false);
+    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+  };
 
   const selectNav = (id: DashboardNavId) => {
     const target = DASHBOARD_NAV_ITEMS.find((item) => item.id === id)?.href;
-    if (target) router.push(projectId ? `${target}?projectId=${encodeURIComponent(projectId)}` : target);
+    if (target) router.push(projectId && id !== "overview" ? `${target}?projectId=${encodeURIComponent(projectId)}` : target);
   };
-  const send = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!projectId || !message.trim() || sending) return;
-    const current = message.trim();
-    setMessage("");
-    setSending(true);
+
+  const submitPrompt = async (promptText: string, existingLocalId?: string, existingKey?: string) => {
+    if (!projectId || !promptText.trim() || sending) return;
+    const trimmed = promptText.trim();
+    const key = existingKey ?? makeIdempotencyKey();
+    const localUserId = existingLocalId ?? `optimistic-user-${Date.now()}`;
+
     setError(null);
-    try {
-      const result = await clarivoApi.projects.askAnalyst(projectId, current, idempotencyKey(), conversationId);
-      setConversationId(result.conversationId);
+    setSending(true);
+    nearBottomRef.current = true;
+
+    if (existingLocalId) {
+      setMessages((items) =>
+        items.map((item) => (item.id === existingLocalId ? { ...item, deliveryState: "sending" } : item)),
+      );
+    } else {
+      setMessage("");
       setMessages((items) => [
         ...items,
         {
-          id: `local-${Date.now()}`,
+          id: localUserId,
           role: "USER",
-          content: current,
+          content: trimmed,
           citations: null,
           actions: null,
           createdAt: new Date().toISOString(),
-        },
-        {
-          id: `local-answer-${Date.now()}`,
-          role: "ASSISTANT",
-          content: result.response.answer,
-          citations: result.response.citations,
-          actions: result.response.actions,
-          createdAt: new Date().toISOString(),
+          deliveryState: "sending",
+          idempotencyKey: key,
         },
       ]);
+    }
+
+    try {
+      const result = await clarivoApi.projects.askAnalyst(projectId, trimmed, key, conversationId);
+      setConversationId(result.conversationId);
+      setMessages((items) => {
+        const updated = items.map((item): UIMessage => {
+          if (item.id !== localUserId) return item;
+          const next = { ...item };
+          delete next.deliveryState;
+          delete next.idempotencyKey;
+          return next;
+        });
+        return [
+          ...updated,
+          {
+            id: `local-answer-${Date.now()}`,
+            role: "ASSISTANT",
+            content: result.response.answer,
+            citations: result.response.citations,
+            actions: result.response.actions,
+            createdAt: new Date().toISOString(),
+          },
+        ];
+      });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "The Analyst could not answer. Please retry.");
-      setMessage(current);
+      setMessages((items) =>
+        items.map((item) => (item.id === localUserId ? { ...item, deliveryState: "failed" } : item)),
+      );
+      setError(
+        err instanceof Error
+          ? err.message
+          : "The AI Analyst could not respond right now. Use Retry on your message to try again.",
+      );
     } finally {
       setSending(false);
     }
   };
 
-  if (!user && !loading)
+  const handleSend = (event: React.FormEvent) => {
+    event.preventDefault();
+    void submitPrompt(message);
+  };
+
+  const handleCopy = async (id: string, content: string) => {
+    try {
+      await navigator.clipboard.writeText(content);
+      setCopiedId(id);
+      setTimeout(() => setCopiedId((curr) => (curr === id ? null : curr)), 2000);
+    } catch {
+      // Ignore clipboard failures
+    }
+  };
+
+  if (!user && !loading) {
     return (
       <div className="clarivo-dashboard-scope relative flex min-h-dvh items-center justify-center p-4">
         <DashboardBackground />
         <GlassCard strong className="w-full max-w-md p-7 text-center">
-          <Lock className="mx-auto h-6 w-6 text-[#7047EB]" />
-          <h1 className="mt-4 text-xl font-bold">Sign in to access AI Analyst</h1>
-          <p className="mt-2 text-sm text-[#526080]">The Analyst can only use authorized project context.</p>
+          <Lock className="mx-auto h-6 w-6 text-[#4F46E5]" />
+          <h1 className="mt-4 text-xl font-bold text-[#0F172A]">Sign in to access AI Analyst</h1>
+          <p className="mt-2 text-sm text-[#64748B]">The Analyst can only use authorized project context.</p>
           <Link
             href="/login?next=/dashboard/ai-analyst"
-            className="mt-5 inline-flex rounded-xl bg-[#2563EB] px-4 py-2.5 text-sm font-semibold text-white"
+            className="mt-5 inline-flex rounded-xl bg-[#4F46E5] px-4 py-2.5 text-sm font-semibold text-white"
           >
             Sign In
           </Link>
         </GlassCard>
       </div>
     );
+  }
+
+  const contextPanelContent = (
+    <div className="space-y-4">
+      <div>
+        <h2 className="text-[13px] font-bold text-[#0F172A]">Grounded Project Context</h2>
+        <p className="mt-1 text-[12px] leading-relaxed text-[#64748B]">
+          Answers are strictly grounded in authorized client messages, verified requirements, conflicts, blockers, and
+          technical recommendations.
+        </p>
+      </div>
+
+      <div className="space-y-1.5">
+        <p className="text-[11px] font-bold tracking-wider text-[#64748B] uppercase">Quick Links</p>
+        {[
+          { label: "Discovery Studio", href: "/dashboard/discovery" },
+          { label: "Requirements", href: "/dashboard/requirements" },
+          { label: "Project Readiness", href: "/dashboard/readiness" },
+          { label: "Project Brief", href: "/dashboard/brief" },
+        ].map((link) => (
+          <Link
+            key={link.href}
+            href={projectId ? `${link.href}?projectId=${encodeURIComponent(projectId)}` : link.href}
+            className="flex items-center justify-between rounded-[10px] border border-white/90 bg-white/75 px-3 py-2 text-[12.5px] font-semibold text-[#0F172A] transition-colors hover:bg-white hover:text-[#4F46E5]"
+          >
+            <span>{link.label}</span>
+            <ChevronRight className="h-3.5 w-3.5 text-[#64748B]" />
+          </Link>
+        ))}
+      </div>
+    </div>
+  );
 
   return (
     <DashboardShell
       activeNav="analyst"
       onSelectNav={selectNav}
+      selectedProjectId={projectId}
       searchQuery=""
       onSearchChange={() => undefined}
       onNewProject={() => router.push("/dashboard?newProject=1")}
       user={user}
       isDemoWorkspace={isDemoWorkspace}
       showAnalystPanel={false}
+      boundedHeight
       onLogout={() => void clarivoApi.auth.logout().then(() => router.push("/login"))}
     >
-      <div className="mx-auto grid max-w-[1400px] gap-4 xl:grid-cols-[minmax(0,1fr)_280px]">
-        <GlassCard strong className="flex min-h-[calc(100dvh-140px)] flex-col overflow-hidden p-0">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/70 px-5 py-4">
-            <div className="flex items-center gap-3">
-              <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-gradient-to-br from-[#2563EB] to-[#7047EB] text-white">
-                <Bot className="h-5 w-5" />
+      <div className="flex min-h-0 min-w-0 flex-1 gap-4">
+        {/* Main Chat Workspace */}
+        <section className="relative flex min-h-[540px] min-w-0 flex-1 flex-col overflow-hidden rounded-[14px] border border-white/85 bg-white/72 shadow-[0_10px_28px_-12px_rgba(37,99,235,0.1)] backdrop-blur-xl lg:min-h-0">
+          {/* Sticky Header */}
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-white/85 bg-white/60 px-4 py-3 sm:px-5">
+            <div className="flex min-w-0 items-center gap-3">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-gradient-to-br from-[#2563EB] to-[#4F46E5] text-white shadow-sm">
+                <Bot className="h-4.5 w-4.5" />
               </span>
-              <div>
-                <h1 className="text-xl font-bold">AI Analyst</h1>
-                <p className="text-xs text-[#526080]">Ask about this project's evidence, decisions and readiness.</p>
+              <div className="min-w-0">
+                <h1 className="truncate text-[16px] font-bold text-[#0F172A] sm:text-[18px]">AI Analyst</h1>
+                <p className="truncate text-[12px] text-[#64748B]">
+                  Ask project-specific questions grounded in verified client evidence.
+                </p>
               </div>
             </div>
-            <select
-              aria-label="Select project"
-              value={projectId ?? ""}
-              onChange={(e) => {
-                setProjectId(e.target.value);
-                void load(e.target.value);
-              }}
-              className="rounded-xl border border-white bg-white/80 px-3 py-2 text-sm font-semibold"
-            >
-              <option value="" disabled>
-                Select project
-              </option>
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
+
+            <div className="flex shrink-0 items-center gap-2">
+              <select
+                aria-label="Select project"
+                value={projectId ?? ""}
+                onChange={(e) => {
+                  const nextId = e.target.value;
+                  setProjectId(nextId);
+                  setStoredDeveloperProjectId(nextId);
+                  void load(nextId);
+                }}
+                className="h-9 max-w-[200px] rounded-[10px] border border-white/90 bg-white/85 px-3 text-[12.5px] font-semibold text-[#0F172A] focus:outline-none"
+              >
+                <option value="" disabled>
+                  Select project
                 </option>
-              ))}
-            </select>
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+
+              <button
+                type="button"
+                onClick={() => setContextOpen((v) => !v)}
+                aria-label="Toggle project context"
+                className="hidden h-9 cursor-pointer items-center gap-1.5 rounded-[10px] border border-white/90 bg-white/80 px-2.5 text-[12px] font-semibold text-[#64748B] hover:text-[#0F172A] xl:inline-flex"
+              >
+                <PanelRight className="h-3.5 w-3.5" />
+                <span>{contextOpen ? "Hide Context" : "Context"}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setMobileContextOpen(true)}
+                aria-label="Open project context"
+                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-[10px] border border-white/90 bg-white/80 px-2.5 text-[12px] font-semibold text-[#64748B] hover:text-[#0F172A] xl:hidden"
+              >
+                <PanelRight className="h-3.5 w-3.5" />
+                <span>Context</span>
+              </button>
+            </div>
           </div>
-          <div className="flex-1 space-y-4 overflow-y-auto p-5">
+
+          {/* Independently Scrollable Conversation */}
+          <div ref={scrollRef} onScroll={handleScroll} className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-5 sm:px-6">
             {loading ? (
-              <div className="flex items-center justify-center py-20 text-sm text-[#526080]">
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                Loading project context…
+              <div className="flex items-center justify-center py-20 text-[13.5px] text-[#64748B]">
+                <Loader2 className="mr-2 h-4 w-4 animate-spin text-[#4F46E5]" />
+                Loading project intelligence context…
               </div>
             ) : messages.length === 0 ? (
-              <div className="mx-auto max-w-xl py-16 text-center">
-                <Sparkles className="mx-auto h-8 w-8 text-[#7047EB]" />
-                <h2 className="mt-4 text-lg font-bold">Your project-aware analyst</h2>
-                <p className="mt-2 text-sm text-[#526080]">
-                  Ask a question and CLARIVO will answer from stored requirements and evidence.
+              <div className="mx-auto max-w-2xl py-10 text-center">
+                <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-[#DDD6FE] bg-[#EDE9FE]/80 text-[#4F46E5] shadow-2xs">
+                  <Sparkles className="h-6 w-6" />
+                </div>
+                <h2 className="mt-4 text-[18px] font-semibold text-[#0F172A]">Your evidence-grounded project analyst</h2>
+                <p className="mx-auto mt-1.5 max-w-md text-[14px] text-[#64748B]">
+                  Ask about scope gaps, client evidence, blockers, or readiness. Responses cite stored project records.
                 </p>
-                <div className="mt-6 grid gap-2 sm:grid-cols-2">
+
+                <div className="mt-6 grid gap-2.5 text-left sm:grid-cols-2">
                   {SUGGESTIONS.map((item) => (
                     <button
-                      key={item}
+                      key={item.title}
                       type="button"
-                      onClick={() => setMessage(item)}
-                      className="rounded-xl border border-white bg-white/65 px-3 py-3 text-left text-sm font-medium hover:bg-white"
+                      onClick={() => void submitPrompt(item.prompt)}
+                      className="group cursor-pointer rounded-[12px] border border-white/90 bg-white/75 p-3.5 transition-all hover:border-[#4F46E5]/35 hover:bg-white hover:shadow-sm"
                     >
-                      {item}
-                      <ChevronRight className="float-right h-4 w-4 text-[#7047EB]" />
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[13px] font-semibold text-[#0F172A] group-hover:text-[#4F46E5]">
+                          {item.title}
+                        </span>
+                        <ChevronRight className="h-4 w-4 shrink-0 text-[#64748B] group-hover:text-[#4F46E5]" />
+                      </div>
+                      <p className="mt-1 text-[12.5px] leading-snug text-[#64748B]">{item.prompt}</p>
                     </button>
                   ))}
                 </div>
               </div>
             ) : (
-              messages.map((item) => (
-                <div key={item.id} className={`flex ${item.role === "USER" ? "justify-end" : "justify-start"}`}>
-                  <div
-                    className={`max-w-[78%] rounded-2xl px-4 py-3 text-sm ${item.role === "USER" ? "bg-[#2563EB] text-white" : "border border-white bg-white/75 text-[#10152E]"}`}
-                  >
-                    <p className="whitespace-pre-wrap">{item.content}</p>
-                    {item.citations?.length ? (
-                      <div className="mt-3 space-y-1 border-t border-white/70 pt-2 text-xs text-[#526080]">
-                        {item.citations.map((c, index) => (
-                          <p key={`${item.id}-${index}`}>
-                            <FileSearch className="mr-1 inline h-3.5 w-3.5" />
-                            {c.quotation ?? "Authorized project context"}
-                          </p>
-                        ))}
-                      </div>
-                    ) : null}
+              messages.map((item) => {
+                const isUser = item.role === "USER";
+                const citationsOpen = Boolean(expandedCitations[item.id]);
+                return (
+                  <div key={item.id} className={`flex min-w-0 ${isUser ? "justify-end" : "justify-start"}`}>
+                    <div
+                      className={`min-w-0 max-w-[85%] rounded-[14px] px-4 py-3 sm:max-w-[78%] ${
+                        isUser
+                          ? "bg-[#4F46E5] text-white shadow-sm"
+                          : "border border-white/90 bg-white/85 text-[#0F172A] shadow-2xs"
+                      }`}
+                    >
+                      {isUser ? (
+                        <p className="text-[14.5px] leading-relaxed break-words whitespace-pre-wrap">{item.content}</p>
+                      ) : (
+                        <PortalMarkdown content={item.content} />
+                      )}
+
+                      {isUser && item.deliveryState === "sending" ? (
+                        <p className="mt-1.5 flex items-center gap-1.5 text-[11px] text-indigo-100">
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                          <span>Sending…</span>
+                        </p>
+                      ) : null}
+
+                      {isUser && item.deliveryState === "failed" ? (
+                        <div className="mt-2 flex items-center gap-2 border-t border-white/20 pt-2 text-[11.5px]">
+                          <span className="text-rose-200">Failed to send</span>
+                          <button
+                            type="button"
+                            onClick={() => void submitPrompt(item.content, item.id, item.idempotencyKey)}
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-white/20 px-2 py-0.5 font-semibold text-white hover:bg-white/30"
+                          >
+                            <RefreshCw className="h-3 w-3" />
+                            <span>Retry</span>
+                          </button>
+                        </div>
+                      ) : null}
+
+                      {!isUser ? (
+                        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-[#E2E8F0]/70 pt-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            {item.citations?.length ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedCitations((prev) => ({ ...prev, [item.id]: !prev[item.id] }))
+                                }
+                                className="inline-flex cursor-pointer items-center gap-1 text-[11.5px] font-semibold text-[#4F46E5] hover:underline"
+                              >
+                                <FileSearch className="h-3.5 w-3.5" />
+                                <span>
+                                  {item.citations.length} source reference{item.citations.length === 1 ? "" : "s"}
+                                </span>
+                                <ChevronDown
+                                  className={`h-3.5 w-3.5 transition-transform ${citationsOpen ? "rotate-180" : ""}`}
+                                />
+                              </button>
+                            ) : (
+                              <span className="text-[11px] text-[#64748B]">Authorized project context</span>
+                            )}
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => void handleCopy(item.id, item.content)}
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-0.5 text-[11.5px] font-medium text-[#64748B] hover:bg-slate-100 hover:text-[#0F172A]"
+                          >
+                            {copiedId === item.id ? (
+                              <>
+                                <Check className="h-3 w-3 text-[#059669]" />
+                                <span className="text-[#059669]">Copied</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="h-3 w-3" />
+                                <span>Copy</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      ) : null}
+
+                      {!isUser && citationsOpen && item.citations?.length ? (
+                        <div className="mt-2 space-y-1.5 rounded-[10px] border border-[#E2E8F0] bg-[#F8FAFC] p-2.5 text-[12px] text-[#334155]">
+                          {item.citations.map((c, index) => (
+                            <p key={`${item.id}-cite-${index}`} className="break-words">
+                              • &ldquo;{c.quotation ?? "Authorized project reference"}&rdquo;
+                            </p>
+                          ))}
+                        </div>
+                      ) : null}
+                    </div>
                   </div>
-                </div>
-              ))
+                );
+              })
             )}
+
+            {sending ? (
+              <div className="flex justify-start">
+                <div className="inline-flex items-center gap-2 rounded-[14px] border border-white/90 bg-white/85 px-4 py-2.5 text-[13px] text-[#64748B] shadow-2xs">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[#4F46E5]" />
+                  <span>Analyzing project evidence…</span>
+                </div>
+              </div>
+            ) : null}
           </div>
-          {error ? (
-            <p role="alert" className="mx-5 mb-3 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">
-              {error}
-            </p>
+
+          {hasNewMessages ? (
+            <div className="pointer-events-none absolute inset-x-0 bottom-24 z-20 flex justify-center">
+              <button
+                type="button"
+                onClick={jumpToLatest}
+                className="pointer-events-auto inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#BFDBFE] bg-white/95 px-3 py-1.5 text-[12px] font-semibold text-[#2563EB] shadow-md backdrop-blur-md hover:bg-[#DBEAFE]/60"
+              >
+                <ArrowDown className="h-3.5 w-3.5" />
+                <span>Jump to latest</span>
+              </button>
+            </div>
           ) : null}
-          <form onSubmit={send} className="border-t border-white/70 p-4">
-            <div className="flex items-end gap-2 rounded-2xl border border-white bg-white/75 p-2">
+
+          {error ? (
+            <div
+              role="alert"
+              className="mx-4 mb-2 flex items-center justify-between gap-2 rounded-[10px] border border-rose-200 bg-rose-50/90 px-3 py-2 text-[12.5px] text-rose-700 sm:mx-5"
+            >
+              <span>{error}</span>
+            </div>
+          ) : null}
+
+          {/* Sticky Bottom Composer */}
+          <form onSubmit={handleSend} className="shrink-0 border-t border-white/85 bg-white/65 px-4 py-3 sm:px-5">
+            <div className="flex items-end gap-2 rounded-[12px] border border-[#E2E8F0] bg-white/90 p-2 shadow-2xs focus-within:border-[#4F46E5]/50">
               <textarea
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
@@ -238,44 +550,58 @@ export function AIAnalystClient() {
                     }
                   }
                 }}
-                placeholder="Ask about requirements, evidence or next steps…"
+                placeholder="Ask about requirements, client evidence, or blockers… (Enter to send, Shift+Enter for newline)"
                 rows={2}
                 maxLength={4000}
-                className="min-h-12 flex-1 resize-none bg-transparent px-2 py-2 text-sm outline-none"
+                className="min-h-11 flex-1 resize-none bg-transparent px-2 py-1.5 text-[14px] text-[#0F172A] placeholder:text-[#64748B]/75 outline-none"
               />
               <button
                 type="submit"
                 disabled={!message.trim() || sending || !projectId}
                 aria-label="Send message"
-                className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-r from-[#2563EB] to-[#7047EB] text-white disabled:opacity-50"
+                className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-[10px] bg-gradient-to-r from-[#2563EB] to-[#4F46E5] text-white shadow-xs transition hover:brightness-105 disabled:opacity-50"
               >
                 {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
               </button>
             </div>
           </form>
-        </GlassCard>
-        <GlassCard className="h-fit p-5">
-          <h2 className="font-bold">Project context</h2>
-          <p className="mt-2 text-sm leading-6 text-[#526080]">
-            Answers are grounded in authorized client messages, requirements, evidence, conflicts, blockers and
-            technical recommendations.
-          </p>
-          <div className="mt-5 space-y-2 text-xs text-[#526080]">
-            <Link
-              className="block rounded-xl bg-white/70 p-3 font-semibold hover:bg-white"
-              href={projectId ? `/dashboard/discovery?projectId=${projectId}` : "/dashboard/discovery"}
-            >
-              Open Discovery Studio
-            </Link>
-            <Link
-              className="block rounded-xl bg-white/70 p-3 font-semibold hover:bg-white"
-              href={projectId ? `/dashboard/blueprint?projectId=${projectId}` : "/dashboard/blueprint"}
-            >
-              Open Living Blueprint
-            </Link>
-          </div>
-        </GlassCard>
+        </section>
+
+        {/* Collapsible Right Project Context Panel */}
+        {contextOpen ? (
+          <aside
+            aria-label="Project context"
+            className="hidden min-h-0 w-[290px] shrink-0 flex-col overflow-y-auto rounded-[14px] border border-white/85 bg-white/68 p-4 shadow-[0_8px_24px_-10px_rgba(37,99,235,0.09)] backdrop-blur-xl xl:flex"
+          >
+            {contextPanelContent}
+          </aside>
+        ) : null}
       </div>
+
+      {/* Mobile Context Drawer */}
+      {mobileContextOpen ? (
+        <div className="fixed inset-0 z-50 flex justify-end xl:hidden">
+          <div
+            aria-hidden="true"
+            onClick={() => setMobileContextOpen(false)}
+            className="fixed inset-0 bg-[#0F172A]/25 backdrop-blur-xs"
+          />
+          <div className="relative z-10 flex h-full w-full max-w-[340px] flex-col border-l border-white/85 bg-[#F8FAFC]/95 p-4 shadow-2xl backdrop-blur-xl">
+            <div className="mb-3 flex items-center justify-between border-b border-[#E2E8F0] pb-2.5">
+              <span className="text-[13px] font-bold text-[#0F172A]">Project Context</span>
+              <button
+                type="button"
+                onClick={() => setMobileContextOpen(false)}
+                aria-label="Close context"
+                className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg border border-[#E2E8F0] bg-white text-[#64748B]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto">{contextPanelContent}</div>
+          </div>
+        </div>
+      ) : null}
     </DashboardShell>
   );
 }

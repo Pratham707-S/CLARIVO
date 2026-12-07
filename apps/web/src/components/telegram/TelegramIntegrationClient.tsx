@@ -9,7 +9,6 @@ import {
   Check,
   Clipboard,
   ExternalLink,
-  FileText,
   FolderKanban,
   Link2,
   Loader2,
@@ -19,7 +18,6 @@ import {
   RefreshCw,
   Search,
   Send,
-  Sparkles,
   UserRound,
   XCircle,
 } from "lucide-react";
@@ -28,6 +26,9 @@ import { DashboardBackground } from "@/components/dashboard/DashboardBackground"
 import { DashboardShell } from "@/components/dashboard/DashboardShell";
 import { GlassCard, GradientButton } from "@/components/dashboard/glass-primitives";
 import { DASHBOARD_NAV_ITEMS, type DashboardNavId } from "@/components/dashboard/DashboardSidebar";
+import { ConversationWorkspace } from "@/components/portal/ConversationWorkspace";
+import { PortalStatusPill } from "@/components/portal/PortalPrimitives";
+import { setStoredDeveloperProjectId } from "@/lib/developer/selected-project";
 import {
   clarivoApi,
   type AuthUser,
@@ -120,6 +121,7 @@ export function TelegramIntegrationClient() {
   const [botError, setBotError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<ClientFilter>("ALL");
+  const [showCrossChannel, setShowCrossChannel] = useState(false);
   const [copied, setCopied] = useState(false);
   const [linking, setLinking] = useState(false);
   const [creatingProject, setCreatingProject] = useState(false);
@@ -395,38 +397,52 @@ export function TelegramIntegrationClient() {
     <DashboardShell
       activeNav="telegram"
       onSelectNav={navigate}
+      selectedProjectId={projectId}
       searchQuery={search}
       onSearchChange={setSearch}
       onNewProject={() => router.push("/dashboard?newProject=1")}
       user={user}
       isDemoWorkspace={demoWorkspace}
       showAnalystPanel={false}
+      boundedHeight
       onLogout={() => void logout()}
     >
-      <div className="space-y-4 lg:space-y-5">
-        <GlassCard strong className="flex flex-col justify-between gap-4 px-5 py-4 sm:flex-row sm:items-center sm:px-6">
-          <div className="flex items-start gap-3.5 sm:items-center">
-            <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-sky-100 text-sky-600">
-              <Send className="h-5 w-5" />
+      <div className="flex min-h-0 flex-1 flex-col gap-3">
+        <GlassCard strong className="flex shrink-0 flex-col justify-between gap-3 px-4 py-3 sm:flex-row sm:items-center sm:px-5">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-sky-100 text-sky-600">
+              <Send className="h-4.5 w-4.5" />
             </span>
-            <div>
-              <h1 className="font-display text-xl font-bold tracking-[-0.02em] sm:text-2xl">Telegram Integration</h1>
-              <p className="text-[12.5px] text-[#526080]">
-                Connect authorized clients to CLARIVO&apos;s AI interview without losing project context.
+            <div className="min-w-0">
+              <h1 className="truncate text-[18px] font-bold tracking-tight text-[#0F172A] sm:text-[20px]">
+                Telegram Integration
+              </h1>
+              <p className="truncate text-[12px] text-[#64748B]">
+                Connect authorized clients to @{bot?.bot?.username ?? "GetClarivoBot"} without losing project context.
               </p>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex h-9 items-center gap-2 rounded-xl border border-white/95 bg-white/80 px-3">
-              <FolderKanban className="h-4 w-4 text-[#2563EB]" />
+            <PortalStatusPill tone={bot?.configured ? "emerald" : "amber"} dot>
+              Config: {bot ? (bot.configured ? "Configured" : "Not configured") : botError ? "Unavailable" : "Checking"}
+            </PortalStatusPill>
+            <PortalStatusPill tone={bot?.bot?.username ? "blue" : "slate"} dot>
+              Bot: {bot?.bot?.username ? `@${bot.bot.username}` : "Unverified"}
+            </PortalStatusPill>
+            <PortalStatusPill tone={connections.some((c) => c.status !== "REVOKED") ? "emerald" : "slate"}>
+              Clients: {connections.filter((c) => c.status !== "REVOKED").length}
+            </PortalStatusPill>
+            <div className="flex h-9 items-center gap-2 rounded-[10px] border border-white/95 bg-white/85 px-3">
+              <FolderKanban className="h-4 w-4 text-[#4F46E5]" />
               <select
                 aria-label="Select project"
                 value={projectId ?? ""}
                 onChange={(event) => {
                   setProjectId(event.target.value);
+                  setStoredDeveloperProjectId(event.target.value);
                   router.push(`/dashboard/telegram?projectId=${encodeURIComponent(event.target.value)}`);
                 }}
-                className="max-w-[230px] bg-transparent text-[13px] font-semibold focus:outline-none"
+                className="max-w-[200px] bg-transparent text-[13px] font-semibold text-[#0F172A] focus:outline-none"
               >
                 <option value="" disabled>
                   Select a project
@@ -569,225 +585,263 @@ export function TelegramIntegrationClient() {
         ) : loading ? (
           <Notice>Loading persisted Telegram sessions…</Notice>
         ) : (
-          <div className="grid min-w-0 gap-4 xl:grid-cols-[270px_minmax(0,1fr)_320px]">
-            <GlassCard strong className="min-h-[610px] p-4">
-              <div className="flex items-center justify-between">
-                <h2 className="text-[15px] font-bold">Connected Clients</h2>
-                <span className="rounded-full bg-blue-100/80 px-2 py-0.5 text-[11px] font-bold text-[#2563EB]">
-                  {connections.length}
-                </span>
+          <ConversationWorkspace
+            leftTitle="Telegram Clients"
+            messagesEndKey={connections.length > 0 || showCrossChannel ? turns.length : 0}
+            leftPanel={
+              <div className="space-y-2.5">
+                <div className="flex items-center gap-2 rounded-[10px] border border-white/90 bg-white/80 px-2.5 py-1.5">
+                  <Search className="h-3.5 w-3.5 text-[#64748B]" />
+                  <input
+                    value={search}
+                    onChange={(event) => setSearch(event.target.value)}
+                    placeholder="Search clients or chats…"
+                    aria-label="Search connected clients"
+                    className="min-w-0 flex-1 bg-transparent text-[12px] outline-none placeholder:text-[#64748B]/75"
+                  />
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {(["ALL", "ACTIVE", "PAUSED", "REVOKED"] as ClientFilter[]).map((value) => (
+                    <button
+                      type="button"
+                      key={value}
+                      onClick={() => setFilter(value)}
+                      className={`cursor-pointer rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${
+                        filter === value ? "bg-[#2563EB] text-white" : "bg-white/75 text-[#64748B]"
+                      }`}
+                    >
+                      {label(value)}
+                    </button>
+                  ))}
+                </div>
+                <div className="space-y-1.5 pt-1">
+                  {filteredConnections.length === 0 ? (
+                    <div className="rounded-[12px] border border-dashed border-[#CBD5E1] bg-white/50 p-4 text-center">
+                      <Send className="mx-auto h-5 w-5 text-[#64748B]" />
+                      <p className="mt-1.5 text-[12px] font-semibold text-[#0F172A]">No connected Telegram clients</p>
+                      <p className="mt-0.5 text-[11px] text-[#64748B]">
+                        Clients connect via Client Entry or your generated link.
+                      </p>
+                    </div>
+                  ) : (
+                    filteredConnections.map((connection) => {
+                      const member = members.find((item) => item.user.id === connection.clientUserId);
+                      const isInternalDemoOrOwner =
+                        !member ||
+                        member.role !== "CLIENT" ||
+                        member.user.email.endsWith("@demo.clarivo.invalid");
+                      const displayClientLabel = isInternalDemoOrOwner
+                        ? "Public Intake Client"
+                        : member.user.email;
+                      return (
+                        <div key={connection.id} className="rounded-[12px] border border-white/90 bg-white/70 p-2.5">
+                          <div className="flex items-start justify-between gap-2">
+                            <span
+                              title={member?.user.email ?? displayClientLabel}
+                              className="flex min-w-0 items-center gap-2 text-[12.5px] font-semibold text-[#0F172A]"
+                            >
+                              <Send className="h-3.5 w-3.5 shrink-0 text-sky-600" />
+                              <span className="truncate">{displayClientLabel}</span>
+                            </span>
+                            <span
+                              className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${tone(connection.status)}`}
+                            >
+                              {label(connection.status)}
+                            </span>
+                          </div>
+                          <p className="mt-1.5 truncate text-[11px] text-[#64748B]">
+                            Chat {connection.telegramChatId ?? "pending"} · {formatDate(connection.createdAt)}
+                          </p>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
               </div>
-              <div className="mt-3 flex items-center gap-2 rounded-xl border border-white/90 bg-white/75 px-3 py-2">
-                <Search className="h-4 w-4 text-[#8190B0]" />
-                <input
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
-                  placeholder="Search clients or chats…"
-                  aria-label="Search connected clients"
-                  className="min-w-0 flex-1 bg-transparent text-[12.5px] outline-none"
-                />
-              </div>
-              <div className="mt-3 flex gap-1 overflow-x-auto pb-1">
-                {(["ALL", "ACTIVE", "PAUSED", "REVOKED"] as ClientFilter[]).map((value) => (
+            }
+            conversationHeader={
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="truncate text-[15px] font-bold text-[#0F172A]">
+                      {connections.length > 0
+                        ? `Telegram Discovery — ${session ? label(session.status) : "Waiting for message"}`
+                        : showCrossChannel
+                          ? "Cross-Channel Project Discovery"
+                          : "No Telegram Connection"}
+                    </h2>
+                    {connections.length > 0 && session ? (
+                      <PortalStatusPill tone="blue">{label(session.status)}</PortalStatusPill>
+                    ) : null}
+                  </div>
+                  <p className="truncate text-[11.5px] text-[#64748B]">
+                    {connections.length > 0
+                      ? "Live Telegram interview turns synced to project discovery."
+                      : "Zero Telegram clients connected to this project."}
+                  </p>
+                </div>
+                {connections.length === 0 && turns.length > 0 ? (
                   <button
                     type="button"
-                    key={value}
-                    onClick={() => setFilter(value)}
-                    className={`rounded-full px-2.5 py-1 text-[10.5px] font-semibold ${filter === value ? "bg-[#2563EB] text-white" : "bg-white/70 text-[#526080]"}`}
+                    onClick={() => setShowCrossChannel((v) => !v)}
+                    className="cursor-pointer rounded-[8px] border border-[#E2E8F0] bg-white/85 px-2.5 py-1 text-[11.5px] font-semibold text-[#4F46E5] hover:bg-white"
                   >
-                    {label(value)}
+                    {showCrossChannel ? "Hide Website History" : `Show Website History (${turns.length})`}
                   </button>
-                ))}
+                ) : null}
               </div>
-              <div className="mt-3 space-y-2">
-                {filteredConnections.length === 0 ? (
-                  <div className="rounded-2xl border border-dashed border-white/95 bg-white/45 p-5 text-center">
-                    <Send className="mx-auto h-6 w-6 text-[#9AA8C5]" />
-                    <p className="mt-2 text-xs font-semibold text-[#526080]">No connected clients</p>
-                    <p className="mt-1 text-[11px] text-[#8190B0]">
-                      The client can choose Telegram from Client Entry. This workspace will update when the client
-                      connects.
-                    </p>
-                  </div>
-                ) : (
-                  filteredConnections.map((connection) => {
-                    const member = members.find((item) => item.user.id === connection.clientUserId);
-                    const isInternalDemoOrOwner =
-                      !member ||
-                      member.role !== "CLIENT" ||
-                      member.user.email.endsWith("@demo.clarivo.invalid");
-                    const displayClientLabel = isInternalDemoOrOwner
-                      ? "Public Intake Client"
-                      : member.user.email;
-                    return (
-                      <div key={connection.id} className="rounded-2xl border border-white/90 bg-white/65 p-3">
-                        <div className="flex items-start justify-between gap-2">
-                          <span
-                            title={member?.user.email ?? displayClientLabel}
-                            className="flex min-w-0 items-center gap-2 text-[12.5px] font-semibold"
-                          >
-                            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-sky-100 text-sky-600">
-                              <Send className="h-4 w-4" />
-                            </span>
-                            <span className="truncate">{displayClientLabel}</span>
-                          </span>
-                          <span
-                            className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${tone(connection.status)}`}
-                          >
-                            {label(connection.status)}
-                          </span>
-                        </div>
-                        <p className="mt-2 text-[11px] text-[#8190B0]">
-                          Chat {connection.telegramChatId ?? "not assigned"} · Linked {formatDate(connection.createdAt)}
-                        </p>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            </GlassCard>
-            <GlassCard strong className="min-h-[610px] overflow-hidden">
-              <div className="flex items-center justify-between border-b border-white/80 px-5 py-4">
-                <div>
-                  <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#8190B0]">
-                    Telegram conversation
+            }
+            conversationBody={
+              connections.length === 0 && !showCrossChannel ? (
+                <div className="flex min-h-[320px] flex-col items-center justify-center text-center">
+                  <Send className="h-8 w-8 text-sky-500" />
+                  <p className="mt-3 text-[14px] font-semibold text-[#0F172A]">No Telegram client connected yet</p>
+                  <p className="mt-1 max-w-md text-[12.5px] leading-relaxed text-[#64748B]">
+                    Website discovery messages are kept separate so you never mistake web chats for Telegram
+                    connections. Invite a client or share a public intake link so they can choose Telegram.
                   </p>
-                  <h2 className="mt-1 text-lg font-bold">{session ? label(session.status) : "Waiting for client"}</h2>
                 </div>
-                <span className="rounded-full bg-sky-100/80 px-2.5 py-1 text-[11px] font-semibold text-sky-700">
-                  Read-only monitoring
-                </span>
-              </div>
-              <div className="max-h-[520px] min-h-[430px] space-y-4 overflow-y-auto p-5">
-                {turns.length === 0 ? (
-                  <div className="flex min-h-[370px] flex-col items-center justify-center text-center">
-                    <MessageCircle className="h-8 w-8 text-[#7047EB]" />
-                    <p className="mt-3 text-sm font-semibold">No Telegram messages persisted</p>
-                    <p className="mt-1 max-w-sm text-xs leading-relaxed text-[#526080]">
-                      Once the linked client sends a message, the same interview history will appear here and in Client
-                      Interviews.
-                    </p>
-                  </div>
-                ) : (
-                  turns.map((turn) => (
+              ) : turns.length === 0 ? (
+                <div className="flex min-h-[320px] flex-col items-center justify-center text-center">
+                  <MessageCircle className="h-8 w-8 text-[#4F46E5]" />
+                  <p className="mt-3 text-[14px] font-semibold text-[#0F172A]">No messages persisted yet</p>
+                  <p className="mt-1 max-w-sm text-[12.5px] text-[#64748B]">
+                    Once the linked client sends a message, the conversation will appear here.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-3.5">
+                  {turns.map((turn) => (
                     <div
                       key={turn.id}
-                      className={`flex gap-2.5 ${turn.role === "CLIENT" ? "justify-end" : "justify-start"}`}
+                      className={`flex min-w-0 gap-2.5 ${turn.role === "CLIENT" ? "justify-end" : "justify-start"}`}
                     >
-                      <span
-                        className={`mt-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full ${turn.role === "CLIENT" ? "bg-sky-100 text-sky-600" : "bg-indigo-100 text-[#7047EB]"}`}
-                      >
-                        {turn.role === "CLIENT" ? (
-                          <UserRound className="h-3.5 w-3.5" />
-                        ) : (
+                      {turn.role !== "CLIENT" ? (
+                        <span className="mt-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#EDE9FE] text-[#4F46E5]">
                           <Bot className="h-3.5 w-3.5" />
-                        )}
-                      </span>
+                        </span>
+                      ) : null}
                       <div
-                        className={`max-w-[82%] rounded-2xl px-3.5 py-3 ${turn.role === "CLIENT" ? "bg-sky-50/90" : "bg-white/80"}`}
+                        className={`min-w-0 max-w-[82%] rounded-[14px] px-3.5 py-2.5 shadow-2xs ${
+                          turn.role === "CLIENT"
+                            ? "border border-[#BFDBFE]/80 bg-[#DBEAFE]/75 text-[#0F172A]"
+                            : "border border-white/95 bg-white/90 text-[#0F172A]"
+                        }`}
                       >
-                        <div className="flex items-center justify-between gap-3">
-                          <span className="text-[11px] font-bold">
-                            {turn.role === "CLIENT" ? "Client" : "CLARIVO AI"}
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[11px] font-bold text-[#0F172A]">
+                            {turn.role === "CLIENT" ? "Client" : "CLARIVO AI"}{" "}
+                            <span className="ml-1 rounded bg-white/80 px-1.5 py-0.5 text-[9.5px] font-semibold text-[#64748B]">
+                              {connections.length > 0 ? "Telegram / Shared" : "Website"}
+                            </span>
                           </span>
-                          <time className="text-[10px] text-[#8190B0]">{formatDate(turn.createdAt)}</time>
+                          <time className="text-[10.5px] text-[#64748B]">{formatDate(turn.createdAt)}</time>
                         </div>
-                        <p className="mt-1 text-[13px] leading-relaxed text-[#34405F]">{turn.content}</p>
+                        <p className="mt-1 text-[14px] leading-relaxed break-words whitespace-pre-wrap text-[#1E293B]">
+                          {turn.content}
+                        </p>
                       </div>
+                      {turn.role === "CLIENT" ? (
+                        <span className="mt-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#DBEAFE] text-[#2563EB]">
+                          <UserRound className="h-3.5 w-3.5" />
+                        </span>
+                      ) : null}
                     </div>
-                  ))
-                )}
-              </div>
-              <div className="flex items-center gap-2 border-t border-white/80 px-5 py-3 text-xs text-[#526080]">
-                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
-                  <RefreshCw className="h-3.5 w-3.5" />
-                </span>
-                Syncing from the persisted interview context every few seconds.
-              </div>
-            </GlassCard>
-            <div className="space-y-4">
-              <GlassCard strong className="p-4">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <Sparkles className="h-4 w-4 text-[#7047EB]" />
-                    <h2 className="text-[15px] font-bold">Live Discovery</h2>
-                  </div>
-                  <span
-                    className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${tone(session?.status ?? "NOT_STARTED")}`}
-                  >
-                    {session ? label(session.status) : "Not started"}
-                  </span>
+                  ))}
                 </div>
-                <p className="mt-1 text-xs text-[#526080]">Server-owned project data from the Telegram interview.</p>
-                <section className="mt-4 border-t border-white/75 pt-3">
+              )
+            }
+            conversationFooter={
+              <div className="flex items-center gap-2 text-[12px] text-[#64748B]">
+                <RefreshCw className={`h-3.5 w-3.5 text-emerald-600 ${refreshing ? "animate-spin" : ""}`} />
+                <span>Syncing persisted project context every few seconds.</span>
+              </div>
+            }
+            rightTitle="Live Discovery"
+            rightPanel={
+              <div className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-[12px] text-[#64748B]">Interview lifecycle</span>
+                  <PortalStatusPill tone={session?.status === "COMPLETED" ? "emerald" : "blue"}>
+                    {session ? label(session.status) : "Not started"}
+                  </PortalStatusPill>
+                </div>
+
+                <section className="space-y-2 border-t border-white/80 pt-3">
                   <div className="flex items-center justify-between">
-                    <h3 className="text-[13px] font-bold">Discovered Requirements</h3>
-                    <span className="rounded-full bg-blue-100/80 px-2 py-0.5 text-[10px] font-bold text-[#2563EB]">
-                      {requirements.length}
-                    </span>
+                    <h3 className="text-[12.5px] font-bold text-[#0F172A]">
+                      Requirements ({requirements.length})
+                    </h3>
+                    <Link
+                      href={`/dashboard/requirements?projectId=${encodeURIComponent(activeProject.id)}`}
+                      className="text-[11.5px] font-semibold text-[#4F46E5] hover:underline"
+                    >
+                      Open all →
+                    </Link>
                   </div>
-                  <div className="mt-2 space-y-2">
-                    {requirements.length === 0 ? (
-                      <p className="rounded-xl bg-white/55 p-3 text-[11px] text-[#8190B0]">
-                        No requirements persisted yet.
-                      </p>
-                    ) : (
-                      requirements.slice(0, 6).map((requirement) => (
-                        <div key={requirement.id} className="flex gap-2 text-[11.5px]">
-                          <span
-                            className={`mt-0.5 h-3.5 w-3.5 shrink-0 rounded-full ${requirement.classification === "CONFIRMED" ? "bg-emerald-500" : requirement.classification === "SUGGESTED" ? "bg-violet-400" : "bg-amber-400"}`}
-                          />
-                          <span className="text-[#34405F]">{requirement.description}</span>
-                        </div>
-                      ))
-                    )}
-                  </div>
-                </section>
-                <section className="mt-4 border-t border-white/75 pt-3">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-[13px] font-bold">Pending Clarifications</h3>
-                    <span className="rounded-full bg-amber-100/80 px-2 py-0.5 text-[10px] font-bold text-amber-800">
-                      {openClarifications.length}
-                    </span>
-                  </div>
-                  {openClarifications.length === 0 ? (
-                    <p className="mt-2 text-[11px] text-[#8190B0]">No unresolved clarifications.</p>
+                  {requirements.length === 0 ? (
+                    <p className="rounded-[10px] bg-white/60 p-2.5 text-[11.5px] text-[#64748B]">
+                      No requirements persisted yet.
+                    </p>
                   ) : (
-                    <ul className="mt-2 space-y-2">
+                    <div className="space-y-1.5">
+                      {requirements.slice(0, 6).map((requirement) => (
+                        <div
+                          key={requirement.id}
+                          className="flex items-start gap-2 rounded-[10px] border border-white/85 bg-white/65 p-2 text-[12px]"
+                        >
+                          <span
+                            className={`mt-1 h-2 w-2 shrink-0 rounded-full ${
+                              requirement.classification === "CONFIRMED"
+                                ? "bg-emerald-500"
+                                : requirement.classification === "SUGGESTED"
+                                  ? "bg-violet-500"
+                                  : "bg-amber-500"
+                            }`}
+                          />
+                          <span className="line-clamp-2 break-words text-[#334155]">{requirement.description}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+
+                <section className="space-y-2 border-t border-white/80 pt-3">
+                  <h3 className="text-[12.5px] font-bold text-[#0F172A]">
+                    Pending Clarifications ({openClarifications.length})
+                  </h3>
+                  {openClarifications.length === 0 ? (
+                    <p className="text-[11.5px] text-[#64748B]">No unresolved clarifications.</p>
+                  ) : (
+                    <ul className="space-y-1.5">
                       {openClarifications.slice(0, 5).map((item) => (
-                        <li key={item.id} className="flex gap-2 text-[11.5px] text-[#34405F]">
-                          <span className="mt-0.5 h-3.5 w-3.5 rounded-full border-2 border-amber-400" />
+                        <li key={item.id} className="rounded-[10px] bg-amber-50/75 p-2 text-[11.5px] text-amber-900">
                           {item.question}
                         </li>
                       ))}
                     </ul>
                   )}
                 </section>
-              </GlassCard>
-              <GlassCard className="p-4">
-                <div className="flex items-center gap-2">
-                  <FileText className="h-4 w-4 text-[#7047EB]" />
-                  <h2 className="text-[14px] font-bold">Project Report</h2>
-                </div>
-                <p className="mt-1 text-[11px] text-[#526080]">
-                  Automatic report generation follows interview completion.
-                </p>
-                <div className="mt-3 flex items-center justify-between rounded-xl bg-white/65 px-3 py-2">
-                  <span className="text-xs font-semibold text-[#34405F]">
-                    {report?.status ? label(report.status) : "Not started"}
-                  </span>
-                  {report?.status === "SUCCEEDED" && activeProject ? (
+
+                <section className="space-y-2 border-t border-white/80 pt-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[12px] font-bold text-[#0F172A]">Project Report</span>
+                    <span className="text-[11.5px] font-semibold text-[#475569]">
+                      {report?.status ? label(report.status) : "Not started"}
+                    </span>
+                  </div>
+                  {report?.status === "SUCCEEDED" ? (
                     <Link
                       href={`/dashboard/reports?projectId=${encodeURIComponent(activeProject.id)}`}
-                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#2563EB]"
+                      className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#4F46E5] hover:underline"
                     >
-                      View report <ExternalLink className="h-3 w-3" />
+                      View AI Report <ExternalLink className="h-3 w-3" />
                     </Link>
                   ) : null}
-                </div>
-              </GlassCard>
-            </div>
-          </div>
+                </section>
+              </div>
+            }
+          />
         )}
       </div>
     </DashboardShell>

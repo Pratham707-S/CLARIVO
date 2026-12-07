@@ -1,7 +1,17 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Clock3, FileClock, RefreshCw, Search, ShieldCheck } from "lucide-react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Clock3,
+  FileClock,
+  GitCommitHorizontal,
+  GitCompare,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+} from "lucide-react";
 import {
   DeveloperProjectShell,
   EmptyProjectState,
@@ -25,21 +35,27 @@ type HistoryRow = {
   approval: string;
   createdAt: string;
   source: string;
-  reason: string | null;
 };
+
+type HistoryTab = "changes" | "audit";
+
 function pretty(value: string): string {
   return value
     .replaceAll("_", " ")
     .toLowerCase()
     .replace(/(^|\s)\S/g, (letter) => letter.toUpperCase());
 }
+
 export function VersionHistoryWorkspaceClient() {
   const data = useDeveloperProjectData();
   const [rows, setRows] = useState<HistoryRow[]>([]);
   const [activity, setActivity] = useState<ProjectAuditEvent[]>([]);
   const [selected, setSelected] = useState<HistoryRow | null>(null);
+  const [activeTab, setActiveTab] = useState<HistoryTab>("changes");
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("ALL");
+  const [page, setPage] = useState(1);
+  const pageSize = 10;
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -72,22 +88,21 @@ export function VersionHistoryWorkspaceClient() {
             classification: String(version.classification),
             approval: String(version.approvalStatus),
             createdAt: String(version.createdAt),
-            source: versionIndex === 0 ? "AI discovery" : "Requirement revision",
-            reason: null,
+            source: versionIndex === 0 ? "Initial AI discovery" : "Scope revision",
           });
         });
       });
-      setRows(nextRows.sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+      const sorted = nextRows.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      setRows(sorted);
       setActivity(activityResult.activity);
-      setSelected((current) =>
-        current && nextRows.some((row) => row.id === current.id) ? current : (nextRows[0] ?? null),
-      );
+      setSelected((current) => (current && sorted.some((row) => row.id === current.id) ? current : (sorted[0] ?? null)));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to load version history.");
     } finally {
       setRefreshing(false);
     }
   }, []);
+
   useEffect(() => {
     if (data.selectedProjectId) void load(data.selectedProjectId);
   }, [data.selectedProjectId, load]);
@@ -113,16 +128,29 @@ export function VersionHistoryWorkspaceClient() {
       }),
     [filter, rows, search],
   );
+
+  useEffect(() => {
+    setPage(1);
+  }, [search, filter, data.selectedProjectId]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const currentPage = Math.min(page, totalPages);
+  const paginated = useMemo(
+    () => filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize),
+    [currentPage, filtered],
+  );
+
+  const revisionsCount = rows.filter((row) => row.version > 1).length;
   const pending = rows.filter((row) => row.approval === "PENDING").length;
   const approved = rows.filter((row) => row.approval === "APPROVED").length;
 
   return (
     <DeveloperProjectShell activeNav="history" data={data}>
-      <div className="space-y-4 lg:space-y-5">
+      <div className="space-y-4">
         <PageHeader
           icon={<FileClock className="h-6 w-6" />}
           title="Version History"
-          subtitle="Track changes in project scope, requirements, and decisions."
+          subtitle="Compare scope revisions side-by-side and separate business changes from audit events."
           actions={
             <>
               <ProjectSelector
@@ -141,6 +169,7 @@ export function VersionHistoryWorkspaceClient() {
             </>
           }
         />
+
         {!data.selectedProjectId ? (
           <EmptyProjectState />
         ) : data.loading ? (
@@ -154,112 +183,216 @@ export function VersionHistoryWorkspaceClient() {
           />
         ) : (
           <>
-            <div className="grid gap-3 sm:grid-cols-3">
-              <Summary label="Total changes" value={rows.length} />
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <Summary label="Recorded versions" value={rows.length} />
+              <Summary label="Revisions (v2+)" value={revisionsCount} />
               <Summary label="Pending review" value={pending} />
-              <Summary label="Approved revisions" value={approved} />
+              <Summary label="Approved" value={approved} />
             </div>
-            <div className="grid gap-4 xl:grid-cols-[minmax(0,1.35fr)_minmax(320px,0.75fr)]">
-              <GlassCard strong className="p-5 sm:p-6">
-                <div className="flex flex-col gap-3 sm:flex-row">
-                  <label className="relative flex-1">
-                    <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#526080]" />
-                    <input
-                      value={search}
-                      onChange={(event) => setSearch(event.target.value)}
-                      placeholder="Search changes or requirements"
-                      className="h-10 w-full rounded-xl border border-white/90 bg-white/75 pl-9 pr-3 text-sm outline-none"
-                    />
-                  </label>
-                  <select
-                    value={filter}
-                    onChange={(event) => setFilter(event.target.value)}
-                    className="h-10 rounded-xl border border-white/90 bg-white/75 px-3 text-sm font-semibold outline-none"
-                  >
-                    <option value="ALL">All changes</option>
-                    <option value="NEW">New</option>
-                    <option value="MODIFIED">Modified</option>
-                    <option value="PENDING">Pending review</option>
-                    <option value="APPROVED">Approved</option>
-                  </select>
-                </div>
-                <div className="mt-5 space-y-2">
-                  {filtered.length ? (
-                    filtered.map((row) => (
-                      <button
-                        key={row.id}
-                        type="button"
-                        onClick={() => setSelected(row)}
-                        className={`w-full rounded-xl border p-3 text-left transition ${selected?.id === row.id ? "border-[#7047EB]/50 bg-violet-50/75" : "border-white/90 bg-white/55 hover:bg-white/80"}`}
-                      >
-                        <div className="flex items-start justify-between gap-3">
-                          <div>
-                            <p className="text-sm font-bold text-[#10152E]">{row.title}</p>
-                            <p className="mt-1 text-xs text-[#526080]">
-                              v{row.version} · {row.source} · {new Date(row.createdAt).toLocaleString()}
-                            </p>
-                          </div>
-                          <span
-                            className={`rounded-full px-2 py-1 text-[11px] font-bold ${row.approval === "APPROVED" ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}
+
+            <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-white/95 bg-white/75 p-2 shadow-2xs">
+              <button
+                type="button"
+                onClick={() => setActiveTab("changes")}
+                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-[12.5px] font-semibold transition ${
+                  activeTab === "changes"
+                    ? "bg-[linear-gradient(135deg,#2563EB_0%,#7047EB_100%)] text-white shadow-2xs"
+                    : "text-[#64748B] hover:bg-white hover:text-[#0F172A]"
+                }`}
+              >
+                <GitCompare className="h-3.5 w-3.5" />
+                <span>Business &amp; Scope Changes ({rows.length})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab("audit")}
+                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-[12.5px] font-semibold transition ${
+                  activeTab === "audit"
+                    ? "bg-[linear-gradient(135deg,#2563EB_0%,#7047EB_100%)] text-white shadow-2xs"
+                    : "text-[#64748B] hover:bg-white hover:text-[#0F172A]"
+                }`}
+              >
+                <Clock3 className="h-3.5 w-3.5" />
+                <span>Technical Audit Events ({activity.length})</span>
+              </button>
+            </div>
+
+            {activeTab === "changes" ? (
+              <div className="grid gap-4 xl:grid-cols-[minmax(0,1.15fr)_minmax(360px,0.95fr)]">
+                <GlassCard strong className="flex flex-col overflow-hidden p-0">
+                  <div className="flex flex-col gap-3 border-b border-white/80 p-4 sm:flex-row">
+                    <label className="relative flex-1">
+                      <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#64748B]" />
+                      <input
+                        value={search}
+                        onChange={(event) => setSearch(event.target.value)}
+                        placeholder="Search requirement wording..."
+                        className="h-9 w-full rounded-xl border border-slate-200/80 bg-white/85 pl-9 pr-3 text-[12.5px] outline-none"
+                      />
+                    </label>
+                    <select
+                      aria-label="Filter changes"
+                      value={filter}
+                      onChange={(event) => setFilter(event.target.value)}
+                      className="h-9 rounded-xl border border-slate-200/80 bg-white/85 px-3 text-[12.5px] font-semibold outline-none"
+                    >
+                      <option value="ALL">All changes</option>
+                      <option value="NEW">Initial creation (v1)</option>
+                      <option value="MODIFIED">Revisions (v2+)</option>
+                      <option value="PENDING">Pending review</option>
+                      <option value="APPROVED">Approved</option>
+                    </select>
+                  </div>
+
+                  <div className="divide-y divide-white/80 p-3">
+                    {paginated.length ? (
+                      paginated.map((row) => {
+                        const isSelected = selected?.id === row.id;
+                        return (
+                          <button
+                            key={row.id}
+                            type="button"
+                            onClick={() => setSelected(row)}
+                            className={`w-full rounded-xl p-3 text-left transition ${
+                              isSelected ? "bg-indigo-50/85 ring-1 ring-[#4F46E5]/30" : "hover:bg-white/75"
+                            }`}
                           >
-                            {pretty(row.approval)}
-                          </span>
-                        </div>
-                        <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-[#34405f]">{row.current}</p>
-                      </button>
-                    ))
-                  ) : (
-                    <p className="py-10 text-center text-sm text-[#526080]">No changes match this filter.</p>
-                  )}
-                </div>
-              </GlassCard>
-              <div className="space-y-4">
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="flex items-center gap-2">
+                                <GitCommitHorizontal className="h-4 w-4 shrink-0 text-[#4F46E5]" />
+                                <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10.5px] font-bold text-[#0F172A]">
+                                  v{row.version}
+                                </span>
+                                <span className="text-[11px] font-semibold text-[#64748B]">{row.source}</span>
+                              </div>
+                              <span
+                                className={`shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-bold ${
+                                  row.approval === "APPROVED"
+                                    ? "bg-emerald-50 text-emerald-700"
+                                    : "bg-amber-50 text-amber-700"
+                                }`}
+                              >
+                                {pretty(row.approval)}
+                              </span>
+                            </div>
+                            <p className="mt-1.5 line-clamp-2 text-[12.5px] font-semibold text-[#0F172A]">
+                              {row.current}
+                            </p>
+                            <p className="mt-1 text-[11px] text-[#64748B]">
+                              {new Date(row.createdAt).toLocaleString()}
+                            </p>
+                          </button>
+                        );
+                      })
+                    ) : (
+                      <p className="py-10 text-center text-sm text-[#64748B]">No changes match this filter.</p>
+                    )}
+                  </div>
+
+                  {filtered.length > pageSize ? (
+                    <div className="flex items-center justify-between border-t border-white/80 bg-white/40 px-4 py-2.5 text-[11.5px] text-[#64748B]">
+                      <span>
+                        Page {currentPage} of {totalPages} ({filtered.length} items)
+                      </span>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={currentPage <= 1}
+                          onClick={() => setPage((p) => Math.max(1, p - 1))}
+                          className="rounded-lg border border-slate-200 bg-white p-1.5 disabled:opacity-40"
+                          aria-label="Previous page"
+                        >
+                          <ChevronLeft className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={currentPage >= totalPages}
+                          onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                          className="rounded-lg border border-slate-200 bg-white p-1.5 disabled:opacity-40"
+                          aria-label="Next page"
+                        >
+                          <ChevronRight className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
+                </GlassCard>
+
+                {/* GitHub-style Side-by-Side Diff Inspector */}
                 <GlassCard strong className="p-5">
-                  <h2 className="flex items-center gap-2 text-lg font-bold text-[#10152E]">
-                    <ShieldCheck className="h-5 w-5 text-[#7047EB]" /> Change details
-                  </h2>
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="flex items-center gap-2 text-[16px] font-bold text-[#0F172A]">
+                      <ShieldCheck className="h-5 w-5 text-[#4F46E5]" /> Side-by-Side Comparison
+                    </h2>
+                    {selected ? (
+                      <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-bold text-[#4F46E5]">
+                        {selected.version === 1 ? "Initial v1" : `Revision v${selected.version}`}
+                      </span>
+                    ) : null}
+                  </div>
                   {selected ? (
                     <div className="mt-4 space-y-4">
-                      <Detail label="Requirement" value={selected.title} />
-                      <Detail label="Version" value={`v${selected.version}`} />
-                      <Detail label="Changed" value={new Date(selected.createdAt).toLocaleString()} />
-                      <Detail label="Source" value={selected.source} />
-                      <div>
-                        <p className="text-xs font-bold uppercase tracking-[0.12em] text-[#7047EB]">Previous wording</p>
-                        <p className="mt-1 rounded-xl bg-white/55 p-3 text-sm text-[#526080]">
-                          {selected.previous ?? "No previous version; this is the original recorded requirement."}
-                        </p>
+                      <div className="grid grid-cols-2 gap-3 rounded-xl border border-white bg-white/75 p-3 text-[12px]">
+                        <div>
+                          <p className="text-[10.5px] font-bold uppercase text-[#64748B]">Change type</p>
+                          <p className="mt-0.5 font-semibold text-[#0F172A]">{selected.source}</p>
+                        </div>
+                        <div>
+                          <p className="text-[10.5px] font-bold uppercase text-[#64748B]">Timestamp</p>
+                          <p className="mt-0.5 font-semibold text-[#0F172A]">
+                            {new Date(selected.createdAt).toLocaleString()}
+                          </p>
+                        </div>
                       </div>
-                      <div>
-                        <p className="text-xs font-bold uppercase tracking-[0.12em] text-[#7047EB]">Current wording</p>
-                        <p className="mt-1 rounded-xl bg-violet-50/70 p-3 text-sm font-semibold text-[#10152E]">
-                          {selected.current}
-                        </p>
+
+                      <div className="grid gap-3 md:grid-cols-2">
+                        <div className="rounded-xl border border-rose-200/80 bg-rose-50/55 p-3.5">
+                          <p className="text-[10.5px] font-bold tracking-wider text-rose-700 uppercase">
+                            Previous Wording
+                          </p>
+                          <p className="mt-2 text-[12.5px] leading-relaxed text-[#334155]">
+                            {selected.previous ?? "No prior wording (initial version created during discovery)."}
+                          </p>
+                        </div>
+                        <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/55 p-3.5">
+                          <p className="text-[10.5px] font-bold tracking-wider text-emerald-700 uppercase">
+                            Current Wording (v{selected.version})
+                          </p>
+                          <p className="mt-2 text-[12.5px] font-medium leading-relaxed text-[#0F172A]">
+                            {selected.current}
+                          </p>
+                        </div>
                       </div>
                     </div>
                   ) : (
-                    <p className="mt-3 text-sm text-[#526080]">Select a change to inspect its version details.</p>
-                  )}
-                </GlassCard>
-                <GlassCard className="p-5">
-                  <h2 className="flex items-center gap-2 text-lg font-bold text-[#10152E]">
-                    <Clock3 className="h-5 w-5 text-[#7047EB]" /> Recent activity
-                  </h2>
-                  {activity.length ? (
-                    <ul className="mt-3 space-y-3">
-                      {activity.slice(0, 8).map((event) => (
-                        <li key={event.id} className="border-b border-indigo-100/70 pb-2.5">
-                          <p className="text-sm font-semibold text-[#10152E]">{pretty(event.action)}</p>
-                          <p className="mt-1 text-xs text-[#526080]">{new Date(event.createdAt).toLocaleString()}</p>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : (
-                    <p className="mt-3 text-sm text-[#526080]">No persisted activity yet.</p>
+                    <p className="mt-3 text-sm text-[#64748B]">Select a change on the left to compare wording.</p>
                   )}
                 </GlassCard>
               </div>
-            </div>
+            ) : (
+              <GlassCard strong className="p-5">
+                <h2 className="flex items-center gap-2 text-[16px] font-bold text-[#0F172A]">
+                  <Clock3 className="h-5 w-5 text-[#4F46E5]" /> Technical Audit Log
+                </h2>
+                <p className="mt-1 text-[12.5px] text-[#64748B]">
+                  System-recorded workflow events for traceability and compliance.
+                </p>
+                {activity.length ? (
+                  <ul className="mt-4 divide-y divide-slate-100">
+                    {activity.slice(0, 25).map((event) => (
+                      <li key={event.id} className="flex items-center justify-between gap-4 py-3 text-[13px]">
+                        <span className="font-semibold text-[#0F172A]">{pretty(event.action)}</span>
+                        <span className="shrink-0 text-[11.5px] text-[#64748B]">
+                          {new Date(event.createdAt).toLocaleString()}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="mt-4 text-sm text-[#64748B]">No persisted audit events yet.</p>
+                )}
+              </GlassCard>
+            )}
           </>
         )}
       </div>
@@ -270,16 +403,8 @@ export function VersionHistoryWorkspaceClient() {
 function Summary({ label, value }: { label: string; value: number }) {
   return (
     <GlassCard className="p-4">
-      <p className="text-xs font-semibold text-[#526080]">{label}</p>
-      <p className="mt-1 text-2xl font-bold text-[#10152E]">{value}</p>
+      <p className="text-xs font-semibold text-[#64748B]">{label}</p>
+      <p className="mt-1 text-2xl font-bold text-[#0F172A]">{value}</p>
     </GlassCard>
-  );
-}
-function Detail({ label, value }: { label: string; value: string }) {
-  return (
-    <div>
-      <p className="text-xs font-bold uppercase tracking-[0.12em] text-[#7047EB]">{label}</p>
-      <p className="mt-1 text-sm font-semibold text-[#10152E]">{value}</p>
-    </div>
   );
 }

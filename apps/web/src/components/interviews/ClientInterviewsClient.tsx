@@ -10,7 +10,6 @@ import {
   ClipboardList,
   Copy,
   ExternalLink,
-  FileText,
   FolderKanban,
   Link2,
   Loader2,
@@ -28,6 +27,9 @@ import { DashboardBackground } from "@/components/dashboard/DashboardBackground"
 import { DashboardShell } from "@/components/dashboard/DashboardShell";
 import { GlassCard, GradientButton } from "@/components/dashboard/glass-primitives";
 import { DASHBOARD_NAV_ITEMS, type DashboardNavId } from "@/components/dashboard/DashboardSidebar";
+import { ConversationWorkspace } from "@/components/portal/ConversationWorkspace";
+import { PortalStatusPill } from "@/components/portal/PortalPrimitives";
+import { setStoredDeveloperProjectId } from "@/lib/developer/selected-project";
 import {
   clarivoApi,
   type AuthUser,
@@ -353,38 +355,43 @@ export function ClientInterviewsClient() {
     <DashboardShell
       activeNav="interviews"
       onSelectNav={navigate}
+      selectedProjectId={selectedProjectId}
       searchQuery={search}
       onSearchChange={setSearch}
       onNewProject={() => router.push("/dashboard?newProject=1")}
       user={user}
       isDemoWorkspace={isDemoWorkspace}
       showAnalystPanel={false}
+      boundedHeight
       onLogout={() => void handleLogout()}
     >
-      <div className="space-y-4 lg:space-y-5">
-        <GlassCard strong className="flex flex-col justify-between gap-4 px-5 py-4 sm:flex-row sm:items-center sm:px-6">
-          <div className="flex items-start gap-3.5 sm:items-center">
-            <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-blue-50 text-[#2563EB]">
-              <MessageCircle className="h-5 w-5" />
+      <div className="flex min-h-0 flex-1 flex-col gap-3">
+        <GlassCard strong className="flex shrink-0 flex-col justify-between gap-3 px-4 py-3 sm:flex-row sm:items-center sm:px-5">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-[#DBEAFE]/80 text-[#2563EB]">
+              <MessageCircle className="h-4.5 w-4.5" />
             </span>
-            <div>
-              <h1 className="font-display text-xl font-bold tracking-[-0.02em] sm:text-2xl">Client Interviews</h1>
-              <p className="text-[12.5px] text-[#526080]">
-                Monitor the AI-led conversation and the evidence it is resolving.
+            <div className="min-w-0">
+              <h1 className="truncate text-[18px] font-bold tracking-tight text-[#0F172A] sm:text-[20px]">
+                Client Interviews
+              </h1>
+              <p className="truncate text-[12px] text-[#64748B]">
+                Monitor live AI discovery conversations, channel source, and extracted requirements.
               </p>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex h-9 items-center gap-2 rounded-xl border border-white/95 bg-white/80 px-3">
-              <FolderKanban className="h-4 w-4 text-[#2563EB]" />
+            <div className="flex h-9 items-center gap-2 rounded-[10px] border border-white/95 bg-white/85 px-3">
+              <FolderKanban className="h-4 w-4 text-[#4F46E5]" />
               <select
                 aria-label="Select project"
                 value={selectedProjectId ?? ""}
                 onChange={(event) => {
                   setSelectedProjectId(event.target.value);
+                  setStoredDeveloperProjectId(event.target.value);
                   router.push(`/dashboard/interviews?projectId=${encodeURIComponent(event.target.value)}`);
                 }}
-                className="max-w-[230px] bg-transparent text-[13px] font-semibold focus:outline-none"
+                className="max-w-[220px] bg-transparent text-[13px] font-semibold text-[#0F172A] focus:outline-none"
               >
                 <option value="" disabled>
                   Select a project
@@ -444,277 +451,290 @@ export function ClientInterviewsClient() {
         ) : loading ? (
           <PageMessage>Loading persisted interview records…</PageMessage>
         ) : (
-          <div className="grid min-w-0 gap-4 xl:grid-cols-[270px_minmax(0,1fr)_320px]">
-            <GlassCard strong className="min-h-[620px] p-4">
-              <div className="flex items-center justify-between">
-                <h2 className="text-[15px] font-bold">Interview Sessions</h2>
-                <span className="rounded-full bg-blue-100/80 px-2 py-0.5 text-[11px] font-bold text-[#2563EB]">
-                  {overview?.interviews.length ?? 0}
-                </span>
-              </div>
-              <div className="mt-3 flex items-center gap-2 rounded-xl border border-white/90 bg-white/75 px-3 py-2">
-                <Search className="h-4 w-4 text-[#8190B0]" />
-                <input
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
-                  placeholder="Search sessions…"
-                  aria-label="Search interviews"
-                  className="min-w-0 flex-1 bg-transparent text-[12.5px] outline-none placeholder:text-[#8996B2]"
-                />
-              </div>
-              <div className="mt-3 flex gap-1 overflow-x-auto pb-1">
-                {(["ALL", "ACTIVE", "PAUSED", "COMPLETED"] as SessionFilter[]).map((filter) => (
-                  <button
-                    type="button"
-                    key={filter}
-                    onClick={() => setSessionFilter(filter)}
-                    className={`rounded-full px-2.5 py-1 text-[10.5px] font-semibold ${sessionFilter === filter ? "bg-[#2563EB] text-white" : "bg-white/70 text-[#526080]"}`}
-                  >
-                    {filter === "ALL" ? "All" : statusLabel(filter)}
-                  </button>
-                ))}
-              </div>
-              <div className="mt-2 flex gap-1 overflow-x-auto pb-1">
-                {(["ALL", "WEBSITE", "TELEGRAM"] as ChannelFilter[]).map((value) => (
-                  <button
-                    type="button"
-                    key={value}
-                    onClick={() => setChannelFilter(value)}
-                    className={`rounded-full px-2.5 py-1 text-[10.5px] font-semibold ${channelFilter === value ? "bg-[#7047EB] text-white" : "bg-white/70 text-[#526080]"}`}
-                  >
-                    {value === "ALL" ? "All channels" : statusLabel(value)}
-                  </button>
-                ))}
-              </div>
-              <div className="mt-3 space-y-2">
-                {sessions.length === 0 ? (
-                  <div className="rounded-2xl border border-dashed border-white/95 bg-white/45 p-5 text-center">
-                    <MessageCircle className="mx-auto h-6 w-6 text-[#9AA8C5]" />
-                    <p className="mt-2 text-xs font-semibold text-[#526080]">No persisted sessions</p>
-                    <p className="mt-1 text-[11px] text-[#8190B0]">Start an interview when a client link is ready.</p>
-                  </div>
-                ) : (
-                  sessions.map((item) => (
+          <ConversationWorkspace
+            leftTitle="Sessions"
+            messagesEndKey={turns.length}
+            leftPanel={
+              <div className="space-y-2.5">
+                <div className="flex items-center gap-2 rounded-[10px] border border-white/90 bg-white/80 px-2.5 py-1.5">
+                  <Search className="h-3.5 w-3.5 text-[#64748B]" />
+                  <input
+                    value={search}
+                    onChange={(event) => setSearch(event.target.value)}
+                    placeholder="Search sessions…"
+                    aria-label="Search interviews"
+                    className="min-w-0 flex-1 bg-transparent text-[12px] outline-none placeholder:text-[#64748B]/75"
+                  />
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {(["ALL", "ACTIVE", "PAUSED", "COMPLETED"] as SessionFilter[]).map((filter) => (
                     <button
                       type="button"
-                      key={item.id}
-                      onClick={() => void handleSelectSession(item.id)}
-                      className={`w-full rounded-2xl border p-3 text-left transition ${session?.id === item.id ? "border-[#7047EB] bg-indigo-50/75 shadow-sm" : "border-white/90 bg-white/60 hover:bg-white/85"}`}
+                      key={filter}
+                      onClick={() => setSessionFilter(filter)}
+                      className={`cursor-pointer rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${
+                        sessionFilter === filter ? "bg-[#4F46E5] text-white" : "bg-white/75 text-[#64748B]"
+                      }`}
                     >
-                      <div className="flex items-start justify-between gap-2">
-                        <span className="flex items-center gap-2 text-[12.5px] font-semibold">
-                          <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-blue-50 text-[#2563EB]">
-                            <Bot className="h-4 w-4" />
-                          </span>
-                          Session {item.id.slice(0, 8)} · {statusLabel(item.channel)}
-                        </span>
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${statusTone(item.status)}`}
-                        >
-                          {statusLabel(item.status)}
-                        </span>
-                      </div>
-                      <p className="mt-2 text-[11px] text-[#8190B0]">Updated {formatDate(item.updatedAt)}</p>
+                      {filter === "ALL" ? "All" : statusLabel(filter)}
                     </button>
-                  ))
-                )}
-              </div>
-            </GlassCard>
-            <GlassCard strong className="min-h-[620px] overflow-hidden">
-              <div className="border-b border-white/80 px-5 py-4">
-                <div className="flex items-center justify-between gap-3">
-                  <div>
-                    <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#8190B0]">
-                      AI client interview
-                    </p>
-                    <h2 className="mt-1 text-lg font-bold">
-                      {session ? statusLabel(session.status) : "Waiting for a session"}
-                    </h2>
-                  </div>
-                  {session ? (
-                    <span
-                      className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${statusTone(session.status)}`}
-                    >
-                      {statusLabel(session.status)}
-                    </span>
-                  ) : null}
+                  ))}
                 </div>
-                <p className="mt-1 text-xs text-[#526080]">
-                  Read-only developer monitoring · Last updated {formatDate(session?.updatedAt)}
-                </p>
-              </div>
-              <div className="max-h-[530px] min-h-[430px] space-y-4 overflow-y-auto p-5">
-                {!session ? (
-                  <div className="flex min-h-[380px] flex-col items-center justify-center text-center">
-                    <Sparkles className="h-8 w-8 text-[#7047EB]" />
-                    <p className="mt-3 text-sm font-semibold text-[#10152E]">No interview has started</p>
-                    <p className="mt-1 max-w-sm text-xs leading-relaxed text-[#526080]">
-                      Create an interview session, then share the secure intake link with the client. Their answers will
-                      appear here automatically.
-                    </p>
-                  </div>
-                ) : turns.length === 0 ? (
-                  <div className="flex min-h-[360px] items-center justify-center text-sm text-[#526080]">
-                    The interview is ready; the first client response has not been persisted yet.
-                  </div>
-                ) : (
-                  turns.map((turn) => (
-                    <div
-                      key={turn.id}
-                      className={`flex gap-2.5 ${turn.role === "CLIENT" ? "justify-end" : "justify-start"}`}
+                <div className="flex flex-wrap gap-1">
+                  {(["ALL", "WEBSITE", "TELEGRAM"] as ChannelFilter[]).map((value) => (
+                    <button
+                      type="button"
+                      key={value}
+                      onClick={() => setChannelFilter(value)}
+                      className={`cursor-pointer rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${
+                        channelFilter === value ? "bg-[#2563EB] text-white" : "bg-white/75 text-[#64748B]"
+                      }`}
                     >
-                      <span
-                        className={`mt-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full ${turn.role === "CLIENT" ? "bg-blue-100 text-[#2563EB]" : "bg-indigo-100 text-[#7047EB]"}`}
-                      >
-                        {turn.role === "CLIENT" ? (
-                          <UserRound className="h-3.5 w-3.5" />
-                        ) : (
-                          <Bot className="h-3.5 w-3.5" />
-                        )}
-                      </span>
-                      <div
-                        className={`max-w-[82%] rounded-2xl px-3.5 py-3 ${turn.role === "CLIENT" ? "bg-blue-50/90" : "bg-white/80"}`}
-                      >
-                        <div className="flex items-center justify-between gap-3">
-                          <span className="text-[11px] font-bold text-[#10152E]">
-                            {turn.role === "CLIENT" ? "Client" : "CLARIVO AI"}
-                          </span>
-                          <time className="text-[10px] text-[#8190B0]">{formatDate(turn.createdAt)}</time>
-                        </div>
-                        <p className="mt-1 text-[13px] leading-relaxed text-[#34405F]">{turn.content}</p>
-                      </div>
+                      {value === "ALL" ? "All channels" : statusLabel(value)}
+                    </button>
+                  ))}
+                </div>
+                <div className="space-y-1.5 pt-1">
+                  {sessions.length === 0 ? (
+                    <div className="rounded-[12px] border border-dashed border-[#CBD5E1] bg-white/50 p-4 text-center">
+                      <MessageCircle className="mx-auto h-5 w-5 text-[#64748B]" />
+                      <p className="mt-1.5 text-[12px] font-semibold text-[#0F172A]">No sessions yet</p>
+                      <p className="mt-0.5 text-[11px] text-[#64748B]">Start a new interview or share a client link.</p>
                     </div>
-                  ))
-                )}
-              </div>
-              {session ? (
-                <div className="border-t border-white/80 px-5 py-3 text-xs text-[#526080]">
-                  {session.currentQuestion ? (
-                    <>
-                      <span className="font-semibold text-[#10152E]">Current client prompt:</span>{" "}
-                      {session.currentQuestion.question}
-                    </>
                   ) : (
-                    "The AI interview engine will update this panel as the client responds."
+                    sessions.map((item, idx) => (
+                      <button
+                        type="button"
+                        key={item.id}
+                        onClick={() => void handleSelectSession(item.id)}
+                        className={`w-full cursor-pointer rounded-[12px] border p-2.5 text-left transition ${
+                          session?.id === item.id
+                            ? "border-[#4F46E5]/50 bg-[#EDE9FE]/70 shadow-2xs"
+                            : "border-white/90 bg-white/65 hover:bg-white/90"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate text-[12.5px] font-semibold text-[#0F172A]">
+                            Interview #{sessions.length - idx}
+                          </span>
+                          <span
+                            className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${statusTone(item.status)}`}
+                          >
+                            {statusLabel(item.status)}
+                          </span>
+                        </div>
+                        <div className="mt-1 flex items-center justify-between text-[11px] text-[#64748B]">
+                          <span>{statusLabel(item.channel)}</span>
+                          <span>{formatDate(item.updatedAt)}</span>
+                        </div>
+                      </button>
+                    ))
                   )}
                 </div>
-              ) : null}
-            </GlassCard>
-            <div className="space-y-4">
-              <GlassCard strong className="p-4">
-                <div className="flex items-center justify-between">
+              </div>
+            }
+            conversationHeader={
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
                   <div className="flex items-center gap-2">
-                    <Sparkles className="h-4 w-4 text-[#7047EB]" />
-                    <h2 className="text-[15px] font-bold">Live Analysis</h2>
+                    <h2 className="truncate text-[15px] font-bold text-[#0F172A]">
+                      {activeProject.name} — {session ? statusLabel(session.status) : "Waiting for Session"}
+                    </h2>
+                    {session ? (
+                      <PortalStatusPill tone={session.status === "COMPLETED" ? "emerald" : session.status === "PAUSED" ? "amber" : "blue"}>
+                        {statusLabel(session.status)}
+                      </PortalStatusPill>
+                    ) : null}
                   </div>
-                  <span className="rounded-full bg-emerald-100/80 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-700">
-                    {refreshing ? "Refreshing" : "Live"}
-                  </span>
+                  <p className="truncate text-[11.5px] text-[#64748B]">
+                    Read-only developer monitoring · Updated {formatDate(session?.updatedAt)}
+                  </p>
                 </div>
-                <p className="mt-1 text-xs text-[#526080]">Persisted evidence and decisions from this project.</p>
-                <section className="mt-4 border-t border-white/75 pt-3">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-[13px] font-bold">Discovered Requirements</h3>
-                    <span className="rounded-full bg-blue-100/80 px-2 py-0.5 text-[10px] font-bold text-[#2563EB]">
-                      {requirements.length}
-                    </span>
-                  </div>
-                  <div className="mt-2 space-y-2">
-                    {requirements.length === 0 ? (
-                      <p className="rounded-xl bg-white/55 p-3 text-[11px] text-[#8190B0]">
-                        No requirements persisted yet.
-                      </p>
-                    ) : (
-                      requirements.slice(0, 6).map((requirement) => (
-                        <div key={requirement.id} className="flex gap-2 text-[11.5px]">
-                          <span
-                            className={`mt-0.5 h-3.5 w-3.5 shrink-0 rounded-full ${requirement.classification === "CONFIRMED" ? "bg-emerald-500" : requirement.classification === "SUGGESTED" ? "bg-violet-400" : "bg-amber-400"}`}
-                          />
-                          <span className="text-[#34405F]">{requirement.description}</span>
+              </div>
+            }
+            conversationBody={
+              !session ? (
+                <div className="flex min-h-[320px] flex-col items-center justify-center text-center">
+                  <Sparkles className="h-8 w-8 text-[#4F46E5]" />
+                  <p className="mt-3 text-[14px] font-semibold text-[#0F172A]">No interview has started</p>
+                  <p className="mt-1 max-w-sm text-[12.5px] leading-relaxed text-[#64748B]">
+                    Create an interview session, then share the secure intake link with your client.
+                  </p>
+                </div>
+              ) : turns.length === 0 ? (
+                <div className="flex min-h-[320px] items-center justify-center text-[13.5px] text-[#64748B]">
+                  The interview is ready; waiting for the client&apos;s first response.
+                </div>
+              ) : (
+                <div className="space-y-3.5">
+                  {turns.map((turn) => (
+                    <div
+                      key={turn.id}
+                      className={`flex min-w-0 gap-2.5 ${turn.role === "CLIENT" ? "justify-end" : "justify-start"}`}
+                    >
+                      {turn.role !== "CLIENT" ? (
+                        <span className="mt-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#EDE9FE] text-[#4F46E5]">
+                          <Bot className="h-3.5 w-3.5" />
+                        </span>
+                      ) : null}
+                      <div
+                        className={`min-w-0 max-w-[82%] rounded-[14px] px-3.5 py-2.5 shadow-2xs ${
+                          turn.role === "CLIENT"
+                            ? "border border-[#BFDBFE]/80 bg-[#DBEAFE]/75 text-[#0F172A]"
+                            : "border border-white/95 bg-white/90 text-[#0F172A]"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="text-[11px] font-bold text-[#0F172A]">
+                            {turn.role === "CLIENT" ? "Client" : "CLARIVO AI"}
+                          </span>
+                          <time className="text-[10.5px] text-[#64748B]">{formatDate(turn.createdAt)}</time>
                         </div>
-                      ))
-                    )}
-                  </div>
-                </section>
-                <section className="mt-4 border-t border-white/75 pt-3">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-[13px] font-bold">Clarifications Needed</h3>
-                    <span className="rounded-full bg-amber-100/80 px-2 py-0.5 text-[10px] font-bold text-amber-800">
-                      {openClarifications.length}
-                    </span>
-                  </div>
-                  {openClarifications.length === 0 ? (
-                    <p className="mt-2 text-[11px] text-[#8190B0]">No unresolved clarifications.</p>
+                        <p className="mt-1 text-[14px] leading-relaxed break-words whitespace-pre-wrap text-[#1E293B]">
+                          {turn.content}
+                        </p>
+                      </div>
+                      {turn.role === "CLIENT" ? (
+                        <span className="mt-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#DBEAFE] text-[#2563EB]">
+                          <UserRound className="h-3.5 w-3.5" />
+                        </span>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              )
+            }
+            conversationFooter={
+              session ? (
+                <div className="text-[12px] text-[#64748B]">
+                  {session.currentQuestion ? (
+                    <p className="break-words">
+                      <span className="font-semibold text-[#0F172A]">Current client prompt:</span>{" "}
+                      {session.currentQuestion.question}
+                    </p>
                   ) : (
-                    <ul className="mt-2 space-y-2">
+                    <span>The AI interview engine updates this conversation live as the client responds.</span>
+                  )}
+                </div>
+              ) : undefined
+            }
+            rightTitle="Live Analysis"
+            rightPanel={
+              <div className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-[12px] text-[#64748B]">Persisted project signals</span>
+                  <PortalStatusPill tone="emerald" dot>
+                    {refreshing ? "Refreshing" : "Live"}
+                  </PortalStatusPill>
+                </div>
+
+                <section className="space-y-2 border-t border-white/80 pt-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-[12.5px] font-bold text-[#0F172A]">
+                      Requirements ({requirements.length})
+                    </h3>
+                    <Link
+                      href={`/dashboard/requirements?projectId=${encodeURIComponent(activeProject.id)}`}
+                      className="text-[11.5px] font-semibold text-[#4F46E5] hover:underline"
+                    >
+                      Open all →
+                    </Link>
+                  </div>
+                  {requirements.length === 0 ? (
+                    <p className="rounded-[10px] bg-white/60 p-2.5 text-[11.5px] text-[#64748B]">
+                      No requirements persisted yet.
+                    </p>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {requirements.slice(0, 6).map((requirement) => (
+                        <div
+                          key={requirement.id}
+                          className="flex items-start gap-2 rounded-[10px] border border-white/85 bg-white/65 p-2 text-[12px]"
+                        >
+                          <span
+                            className={`mt-1 h-2 w-2 shrink-0 rounded-full ${
+                              requirement.classification === "CONFIRMED"
+                                ? "bg-emerald-500"
+                                : requirement.classification === "SUGGESTED"
+                                  ? "bg-violet-500"
+                                  : "bg-amber-500"
+                            }`}
+                          />
+                          <span className="line-clamp-2 break-words text-[#334155]">{requirement.description}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+
+                <section className="space-y-2 border-t border-white/80 pt-3">
+                  <h3 className="text-[12.5px] font-bold text-[#0F172A]">
+                    Open Clarifications ({openClarifications.length})
+                  </h3>
+                  {openClarifications.length === 0 ? (
+                    <p className="text-[11.5px] text-[#64748B]">No unresolved clarifications.</p>
+                  ) : (
+                    <ul className="space-y-1.5">
                       {openClarifications.slice(0, 5).map((item) => (
-                        <li key={item.id} className="flex gap-2 text-[11.5px] text-[#34405F]">
-                          <span className="mt-0.5 h-3.5 w-3.5 rounded-full border-2 border-amber-400" />
+                        <li key={item.id} className="rounded-[10px] bg-amber-50/75 p-2 text-[11.5px] text-amber-900">
                           {item.question}
                         </li>
                       ))}
                     </ul>
                   )}
                 </section>
-              </GlassCard>
-              <GlassCard className="p-4">
-                <div className="flex items-center gap-2">
-                  <Link2 className="h-4 w-4 text-[#2563EB]" />
-                  <h2 className="text-[14px] font-bold">Secure client access</h2>
-                </div>
-                <p className="mt-1 text-[11px] leading-relaxed text-[#526080]">
-                  Create a capability-bound link for this project. It expires after 72 hours.
-                </p>
-                {intakeLink ? (
-                  <>
-                    <div className="mt-3 flex gap-2 rounded-xl bg-white/70 p-2">
-                      <input
-                        readOnly
-                        value={intakeLink.url}
-                        className="min-w-0 flex-1 bg-transparent text-[10px] text-[#526080] outline-none"
-                        aria-label="Client intake link"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => void handleCopy()}
-                        className="rounded-lg bg-blue-50 px-2 text-[#2563EB]"
-                        aria-label="Copy client link"
-                      >
-                        {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
-                      </button>
+
+                <section className="space-y-2 border-t border-white/80 pt-3">
+                  <div className="flex items-center gap-1.5">
+                    <Link2 className="h-3.5 w-3.5 text-[#2563EB]" />
+                    <h3 className="text-[12.5px] font-bold text-[#0F172A]">Client Intake Link</h3>
+                  </div>
+                  {intakeLink ? (
+                    <div className="space-y-1.5">
+                      <div className="flex gap-1.5 rounded-[10px] border border-white/90 bg-white/80 p-1.5">
+                        <input
+                          readOnly
+                          value={intakeLink.url}
+                          className="min-w-0 flex-1 bg-transparent text-[11px] text-[#475569] outline-none"
+                          aria-label="Client intake link"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => void handleCopy()}
+                          className="cursor-pointer rounded-md bg-[#DBEAFE] px-2 py-1 text-[#2563EB]"
+                          aria-label="Copy client link"
+                        >
+                          {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                        </button>
+                      </div>
+                      <p className="text-[10.5px] text-[#64748B]">Expires {formatDate(intakeLink.expiresAt)}</p>
                     </div>
-                    <p className="mt-2 text-[10.5px] text-[#8190B0]">Expires {formatDate(intakeLink.expiresAt)}</p>
-                  </>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => void handleCreateLink()}
-                    disabled={linking}
-                    className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-blue-200 bg-blue-50/75 px-3 py-2 text-xs font-semibold text-[#2563EB] disabled:opacity-60"
-                  >
-                    <Link2 className="h-4 w-4" />
-                    {linking ? "Creating secure link…" : "Create client link"}
-                  </button>
-                )}
-              </GlassCard>
-              <GlassCard className="p-4">
-                <div className="flex items-center gap-2">
-                  <FileText className="h-4 w-4 text-[#7047EB]" />
-                  <h2 className="text-[14px] font-bold">Automatic report</h2>
-                </div>
-                <p className="mt-1 text-[11px] text-[#526080]">
-                  Reports are generated by the backend when interview completion qualifies.
-                </p>
-                <div className="mt-3 flex items-center justify-between rounded-xl bg-white/65 px-3 py-2">
-                  <span className="text-xs font-semibold text-[#34405F]">
-                    {report?.status ? statusLabel(report.status) : "Not started"}
-                  </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => void handleCreateLink()}
+                      disabled={linking}
+                      className="inline-flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-[10px] border border-[#BFDBFE] bg-[#DBEAFE]/70 px-3 py-2 text-[12px] font-semibold text-[#1D4ED8] hover:bg-[#DBEAFE] disabled:opacity-60"
+                    >
+                      <Link2 className="h-3.5 w-3.5" />
+                      {linking ? "Creating link…" : "Create Client Link"}
+                    </button>
+                  )}
+                </section>
+
+                <section className="space-y-2 border-t border-white/80 pt-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[12px] font-bold text-[#0F172A]">Automatic Report</span>
+                    <span className="text-[11.5px] font-semibold text-[#475569]">
+                      {report?.status ? statusLabel(report.status) : "Not started"}
+                    </span>
+                  </div>
                   {report?.status === "SUCCEEDED" ? (
                     <Link
                       href={`/dashboard/reports?projectId=${encodeURIComponent(activeProject.id)}`}
-                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#2563EB]"
+                      className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#4F46E5] hover:underline"
                     >
-                      View report <ExternalLink className="h-3 w-3" />
+                      View AI Report <ExternalLink className="h-3 w-3" />
                     </Link>
                   ) : report?.status === "FAILED_RETRYABLE" && report.job ? (
                     <button
@@ -727,20 +747,15 @@ export function ClientInterviewsClient() {
                         );
                         await loadProject(activeProject.id, undefined, true);
                       }}
-                      className="text-[11px] font-semibold text-[#2563EB]"
+                      className="cursor-pointer text-[12px] font-semibold text-[#2563EB] hover:underline"
                     >
-                      Retry
+                      Retry report generation
                     </button>
                   ) : null}
-                </div>
-                {report?.job?.errorCode ? (
-                  <p className="mt-2 text-[10.5px] text-rose-700">
-                    Report generation needs attention ({report.job.errorCode}).
-                  </p>
-                ) : null}
-              </GlassCard>
-            </div>
-          </div>
+                </section>
+              </div>
+            }
+          />
         )}
       </div>
     </DashboardShell>

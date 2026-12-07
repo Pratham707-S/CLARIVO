@@ -57,10 +57,19 @@ function makeIdempotencyKey(prefix: string): string {
 }
 
 type AgreementView = Awaited<ReturnType<typeof clarivoApi.projects.agreement>>["agreement"];
+type BriefTab =
+  | "overview"
+  | "scope"
+  | "requirements"
+  | "technical-plan"
+  | "delivery"
+  | "evidence"
+  | "snapshot";
 
 export function BriefWorkspaceClient() {
   const router = useRouter();
   const data = useDeveloperProjectData();
+  const [activeTab, setActiveTab] = useState<BriefTab>("overview");
   const [brief, setBrief] = useState<ProjectBriefDraft | null>(null);
   const [requirements, setRequirements] = useState<ProjectRequirementItem[]>([]);
   const [clarifications, setClarifications] = useState<ProjectClarificationItem[]>([]);
@@ -327,58 +336,111 @@ export function BriefWorkspaceClient() {
           <>
             <GlassCard
               strong
-              className="flex flex-col justify-between gap-4 border-indigo-200/80 p-6 sm:flex-row sm:items-center"
+              className="flex flex-col justify-between gap-4 border-indigo-200/80 p-5 sm:flex-row sm:items-center"
             >
               <div>
-                <p className="text-xs font-bold uppercase tracking-[0.16em] text-[#7047EB]">
+                <p className="text-xs font-bold uppercase tracking-[0.16em] text-[#4F46E5]">
                   Version {brief.version} · {brief.manuallyEdited ? "Manually edited" : "AI-generated draft"}
                 </p>
-                <h2 className="mt-1 text-2xl font-bold text-[#10152E]">{data.project?.name}</h2>
-                <p className="mt-1 max-w-3xl text-sm text-[#526080]">{objective}</p>
+                <h2 className="mt-1 text-xl font-bold text-[#0F172A] sm:text-2xl">{data.project?.name}</h2>
+                <p className="mt-1 max-w-3xl text-[13px] text-[#64748B]">{objective}</p>
               </div>
-              <span
-                className={`rounded-full px-3 py-1.5 text-xs font-bold ${readiness?.status === "READY" ? "bg-emerald-50 text-emerald-700" : readiness?.status === "BLOCKED" ? "bg-rose-50 text-rose-700" : "bg-amber-50 text-amber-700"}`}
-              >
-                {status}
-              </span>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span
+                  className={`rounded-full px-3 py-1.5 text-xs font-bold ${readiness?.status === "READY" ? "bg-emerald-50 text-emerald-700" : readiness?.status === "BLOCKED" ? "bg-rose-50 text-rose-700" : "bg-amber-50 text-amber-700"}`}
+                >
+                  {status}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("snapshot")}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[linear-gradient(135deg,#2563EB_0%,#7047EB_100%)] px-3.5 py-2 text-xs font-semibold text-white shadow-sm hover:brightness-105"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  <span>{latestSnapshot ? `Snapshot v${latestSnapshot.version}` : "Snapshot & Agreement"}</span>
+                </button>
+              </div>
             </GlassCard>
-            <div className="grid gap-4 xl:grid-cols-[minmax(0,1.35fr)_minmax(320px,0.75fr)]">
-              <div className="space-y-4">
-                <BriefSection title="Scope overview">
+
+            {/* 7-Tab Brief Document Navigation */}
+            <div className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-white/95 bg-white/75 p-2 shadow-2xs backdrop-blur-md">
+              {(
+                [
+                  ["overview", "Overview"],
+                  ["scope", "Scope"],
+                  ["requirements", `Requirements (${requirements.length})`],
+                  ["technical-plan", "Technical Plan"],
+                  ["delivery", "Delivery & Acceptance"],
+                  ["evidence", `Evidence (${(data.project?.messages ?? []).length})`],
+                  ["snapshot", "Snapshot & Agreement"],
+                ] as const
+              ).map(([tabId, labelText]) => {
+                const active = activeTab === tabId;
+                return (
+                  <button
+                    key={tabId}
+                    type="button"
+                    onClick={() => setActiveTab(tabId)}
+                    className={`cursor-pointer rounded-xl px-3 py-1.5 text-[12.5px] font-semibold transition ${
+                      active
+                        ? "bg-[linear-gradient(135deg,#2563EB_0%,#7047EB_100%)] text-white shadow-2xs"
+                        : "text-[#64748B] hover:bg-white hover:text-[#0F172A]"
+                    }`}
+                  >
+                    {labelText}
+                  </button>
+                );
+              })}
+            </div>
+
+            {activeTab === "overview" ? (
+              <div className="grid gap-4 md:grid-cols-2">
+                <BriefSection title="Project Objective">
+                  <p className="text-sm leading-relaxed text-[#334155]">{objective}</p>
+                  <div className="mt-4 grid grid-cols-2 gap-3">
+                    <Fact label="Readiness" value={status} />
+                    <Fact label="Requirements" value={`${grouped.CONFIRMED.length} confirmed / ${requirements.length} total`} />
+                  </div>
+                </BriefSection>
+                <BriefSection title="Risks & Open Questions">
+                  <ItemList
+                    items={[
+                      ...clarifications.filter((c) => c.status === "OPEN").map((item) => item.question),
+                      ...conflicts.filter((item) => item.status === "OPEN").map((item) => item.description),
+                      ...(readiness?.recommendedActions ?? []),
+                    ]}
+                    empty="No unresolved questions are recorded."
+                  />
+                </BriefSection>
+              </div>
+            ) : null}
+
+            {activeTab === "scope" ? (
+              <div className="grid gap-4 md:grid-cols-2">
+                <BriefSection title="Scope Boundaries & Constraints">
                   <TwoColumn title="In scope" items={scope} />
                   <TwoColumn title="Constraints" items={constraints} />
                 </BriefSection>
-                <BriefSection title="Target users and audience">
+                <BriefSection title="Target Users & Audience">
                   <ItemList items={audience} empty="The client audience is not recorded yet." />
                 </BriefSection>
-                <BriefSection title="Functional requirements">
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <RequirementGroup title="Confirmed" items={grouped.CONFIRMED} tone="emerald" />
-                    <RequirementGroup title="Needs clarification" items={grouped.UNCLEAR} tone="amber" />
-                    <RequirementGroup title="Missing" items={grouped.MISSING} tone="blue" />
-                    <RequirementGroup title="AI suggested" items={grouped.SUGGESTED} tone="violet" />
-                  </div>
-                </BriefSection>
-                <BriefSection title="Delivery and planning">
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <Fact
-                      label="Deliverables"
-                      value={deliverables.length ? deliverables.join(" · ") : "Not recorded"}
-                    />
-                    <Fact
-                      label="Brief source"
-                      value={brief.analysisRunId ? "Persisted analysis run" : "Project brief"}
-                    />
-                    <Fact
-                      label="Last updated"
-                      value={brief.updatedAt ? new Date(brief.updatedAt).toLocaleString() : "Not recorded"}
-                    />
-                    <Fact label="Readiness" value={status} />
-                  </div>
-                </BriefSection>
               </div>
-              <div className="space-y-4">
-                <BriefSection title="Technical plan snapshot">
+            ) : null}
+
+            {activeTab === "requirements" ? (
+              <BriefSection title="Functional Requirements">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <RequirementGroup title="Confirmed" items={grouped.CONFIRMED} tone="emerald" />
+                  <RequirementGroup title="Needs clarification" items={grouped.UNCLEAR} tone="amber" />
+                  <RequirementGroup title="Missing" items={grouped.MISSING} tone="blue" />
+                  <RequirementGroup title="AI suggested" items={grouped.SUGGESTED} tone="violet" />
+                </div>
+              </BriefSection>
+            ) : null}
+
+            {activeTab === "technical-plan" ? (
+              <BriefSection title="Technical Plan Snapshot">
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                   <Fact
                     label="Frontend"
                     value={technicalPlan?.recommendations.frontend.recommendation ?? "No technical plan generated"}
@@ -401,170 +463,186 @@ export function BriefWorkspaceClient() {
                       technicalPlan?.recommendations.integrations.map((item) => item.name).join(", ") || "Not recorded"
                     }
                   />
-                </BriefSection>
-                <BriefSection title="Risks and open questions">
-                  <ItemList
-                    items={[
-                      ...clarifications.map((item) => item.question),
-                      ...conflicts.filter((item) => item.status === "OPEN").map((item) => item.description),
-                      ...(readiness?.recommendedActions ?? []),
-                    ]}
-                    empty="No unresolved questions are recorded."
+                </div>
+              </BriefSection>
+            ) : null}
+
+            {activeTab === "delivery" ? (
+              <BriefSection title="Delivery & Acceptance">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Fact
+                    label="Deliverables"
+                    value={deliverables.length ? deliverables.join(" · ") : "Not recorded"}
                   />
-                </BriefSection>
-                <BriefSection title="Source context">
-                  <ItemList
-                    items={(data.project?.messages ?? [])
-                      .slice(-5)
-                      .map((message) => `${message.channel}: ${message.content}`)}
-                    empty="No source messages are recorded."
+                  <Fact
+                    label="Brief source"
+                    value={brief.analysisRunId ? "Persisted analysis run" : "Project brief"}
                   />
-                </BriefSection>
-                <GlassCard className="border-indigo-200/80 p-5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 text-sm font-bold text-[#10152E]">
-                      <ShieldCheck className="h-5 w-5 text-[#7047EB]" /> Snapshot &amp; Agreement
-                    </div>
-                    {latestSnapshot ? (
-                      <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-bold text-[#7047EB]">
-                        v{latestSnapshot.version}
-                      </span>
-                    ) : null}
+                  <Fact
+                    label="Last updated"
+                    value={brief.updatedAt ? new Date(brief.updatedAt).toLocaleString() : "Not recorded"}
+                  />
+                  <Fact label="Readiness" value={status} />
+                </div>
+              </BriefSection>
+            ) : null}
+
+            {activeTab === "evidence" ? (
+              <BriefSection title="Source Context & Evidence">
+                <ItemList
+                  items={(data.project?.messages ?? [])
+                    .slice(-10)
+                    .map((message) => `${message.channel}: ${message.content}`)}
+                  empty="No source messages are recorded."
+                />
+              </BriefSection>
+            ) : null}
+
+            {activeTab === "snapshot" ? (
+              <GlassCard className="border-indigo-200/80 p-5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-sm font-bold text-[#0F172A]">
+                    <ShieldCheck className="h-5 w-5 text-[#4F46E5]" /> Snapshot &amp; Agreement
                   </div>
-                  <p className="mt-2 text-xs text-[#526080]">
-                    {latestSnapshot
-                      ? `Snapshot v${latestSnapshot.version} (${latestSnapshot.contentHash.slice(0, 12)}…) is shared. Creating a new snapshot after scope changes invalidates outdated approvals.`
-                      : "Create an immutable brief snapshot to share this scope with your client for two-party agreement."}
-                  </p>
-
-                  {blockingChecks.length > 0 ? (
-                    <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50/75 p-3">
-                      <p className="flex items-center gap-1.5 text-xs font-bold text-rose-900">
-                        <AlertTriangle className="h-3.5 w-3.5 text-rose-600" />
-                        {blockingChecks.length} unresolved blocker{blockingChecks.length === 1 ? "" : "s"}
-                      </p>
-                      <ul className="mt-1.5 space-y-1 text-[11.5px] text-rose-800">
-                        {blockingChecks.map((check) => (
-                          <li key={check.code}>• {check.details}</li>
-                        ))}
-                      </ul>
-                      <div className="mt-2 flex flex-wrap gap-2 text-[11.5px] font-bold">
-                        <Link
-                          href={`/dashboard/requirements?projectId=${encodeURIComponent(data.selectedProjectId ?? "")}`}
-                          className="text-[#7047EB] hover:underline"
-                        >
-                          Review Requirements →
-                        </Link>
-                        <Link
-                          href={`/dashboard/readiness?projectId=${encodeURIComponent(data.selectedProjectId ?? "")}`}
-                          className="text-[#2563EB] hover:underline"
-                        >
-                          Open Readiness →
-                        </Link>
-                      </div>
-                    </div>
+                  {latestSnapshot ? (
+                    <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-bold text-[#4F46E5]">
+                      v{latestSnapshot.version}
+                    </span>
                   ) : null}
+                </div>
+                <p className="mt-2 text-xs text-[#64748B]">
+                  {latestSnapshot
+                    ? `Snapshot v${latestSnapshot.version} (${latestSnapshot.contentHash.slice(0, 12)}…) is shared. Creating a new snapshot after scope changes invalidates outdated approvals.`
+                    : "Create an immutable brief snapshot to share this scope with your client for two-party agreement."}
+                </p>
 
-                  <div className="mt-3 flex flex-wrap gap-2">
+                {blockingChecks.length > 0 ? (
+                  <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50/75 p-3">
+                    <p className="flex items-center gap-1.5 text-xs font-bold text-rose-900">
+                      <AlertTriangle className="h-3.5 w-3.5 text-rose-600" />
+                      {blockingChecks.length} unresolved blocker{blockingChecks.length === 1 ? "" : "s"}
+                    </p>
+                    <ul className="mt-1.5 space-y-1 text-[11.5px] text-rose-800">
+                      {blockingChecks.map((check) => (
+                        <li key={check.code}>• {check.details}</li>
+                      ))}
+                    </ul>
+                    <div className="mt-2 flex flex-wrap gap-2 text-[11.5px] font-bold">
+                      <Link
+                        href={`/dashboard/requirements?projectId=${encodeURIComponent(data.selectedProjectId ?? "")}`}
+                        className="text-[#4F46E5] hover:underline"
+                      >
+                        Review Requirements →
+                      </Link>
+                      <Link
+                        href={`/dashboard/readiness?projectId=${encodeURIComponent(data.selectedProjectId ?? "")}`}
+                        className="text-[#2563EB] hover:underline"
+                      >
+                        Open Readiness →
+                      </Link>
+                    </div>
+                  </div>
+                ) : null}
+
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={creatingSnapshot}
+                    onClick={() => void handleCreateAndShareSnapshot()}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[linear-gradient(135deg,#2563EB_0%,#7047EB_100%)] px-3.5 py-2 text-xs font-semibold text-white shadow-sm hover:brightness-105 disabled:opacity-50"
+                  >
+                    {creatingSnapshot ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Send className="h-3.5 w-3.5" />
+                    )}
+                    <span>{latestSnapshot ? "Create & Share New Snapshot" : "Create & Share Snapshot"}</span>
+                  </button>
+                  {isDemoDeveloper && data.selectedProjectId ? (
                     <button
                       type="button"
-                      disabled={creatingSnapshot}
-                      onClick={() => void handleCreateAndShareSnapshot()}
-                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[linear-gradient(135deg,#2563EB_0%,#7047EB_100%)] px-3.5 py-2 text-xs font-semibold text-white shadow-sm hover:brightness-105 disabled:opacity-50"
+                      disabled={switchingClient}
+                      onClick={() => void handleOpenDemoClientAgreement()}
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-indigo-200 bg-white px-3 py-2 text-xs font-semibold text-[#5b21b6] hover:bg-indigo-50 disabled:opacity-50"
                     >
-                      {creatingSnapshot ? (
+                      {switchingClient ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
                       ) : (
-                        <Send className="h-3.5 w-3.5" />
+                        <ExternalLink className="h-3.5 w-3.5" />
                       )}
-                      <span>{latestSnapshot ? "Create & Share New Snapshot" : "Create & Share Snapshot"}</span>
+                      <span>Open Demo Client Agreement</span>
                     </button>
-                    {isDemoDeveloper && data.selectedProjectId ? (
-                      <button
-                        type="button"
-                        disabled={switchingClient}
-                        onClick={() => void handleOpenDemoClientAgreement()}
-                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-indigo-200 bg-white px-3 py-2 text-xs font-semibold text-[#5b21b6] hover:bg-indigo-50 disabled:opacity-50"
-                      >
-                        {switchingClient ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <ExternalLink className="h-3.5 w-3.5" />
-                        )}
-                        <span>Open Demo Client Agreement</span>
-                      </button>
-                    ) : null}
-                  </div>
+                  ) : null}
+                </div>
 
-                  {latestSnapshot && agreement ? (
-                    <div className="mt-4 space-y-2.5 border-t border-indigo-100/80 pt-3">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-semibold text-[#526080]">Agreement status</span>
-                        <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 font-bold text-[#10152E]">
-                          <Layers className="h-3 w-3 text-[#7047EB]" />
-                          {agreement.status}
-                        </span>
+                {latestSnapshot && agreement ? (
+                  <div className="mt-4 space-y-2.5 border-t border-indigo-100/80 pt-3">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold text-[#64748B]">Agreement status</span>
+                      <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 font-bold text-[#0F172A]">
+                        <Layers className="h-3 w-3 text-[#4F46E5]" />
+                        {agreement.status}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 text-[11.5px]">
+                      <div className="rounded-lg bg-white/80 p-2">
+                        <p className="text-[#64748B]">Developer</p>
+                        <p className="font-bold text-[#0F172A]">{latestDeveloperDecision?.decision ?? "PENDING"}</p>
                       </div>
-                      <div className="grid grid-cols-2 gap-2 text-[11.5px]">
-                        <div className="rounded-lg bg-white/80 p-2">
-                          <p className="text-[#526080]">Developer</p>
-                          <p className="font-bold text-[#10152E]">{latestDeveloperDecision?.decision ?? "PENDING"}</p>
-                        </div>
-                        <div className="rounded-lg bg-white/80 p-2">
-                          <p className="text-[#526080]">Client</p>
-                          <p className="font-bold text-[#10152E]">{latestClientDecision?.decision ?? "PENDING"}</p>
-                        </div>
-                      </div>
-                      <div className="space-y-2 pt-1">
-                        <input
-                          type="text"
-                          value={rejectionReason}
-                          onChange={(e) => setRejectionReason(e.target.value)}
-                          placeholder="Reason (required if requesting changes)..."
-                          className="w-full rounded-lg border border-indigo-100 bg-white/90 px-2.5 py-1.5 text-xs text-[#10152E] focus:border-[#7047EB] focus:outline-none"
-                        />
-                        <div className="flex gap-2">
-                          <button
-                            type="button"
-                            disabled={submittingApproval || readiness?.status === "BLOCKED"}
-                            title={
-                              readiness?.status === "BLOCKED"
-                                ? "Resolve blocking readiness issues before approving."
-                                : undefined
-                            }
-                            onClick={() => void handleDeveloperDecision("APPROVED")}
-                            className="inline-flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
-                          >
-                            <CheckCircle2 className="h-3.5 w-3.5" />
-                            <span>Approve Snapshot</span>
-                          </button>
-                          <button
-                            type="button"
-                            disabled={submittingApproval}
-                            onClick={() => void handleDeveloperDecision("REJECTED")}
-                            className="inline-flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
-                          >
-                            <XCircle className="h-3.5 w-3.5" />
-                            <span>Request Changes</span>
-                          </button>
-                        </div>
+                      <div className="rounded-lg bg-white/80 p-2">
+                        <p className="text-[#64748B]">Client</p>
+                        <p className="font-bold text-[#0F172A]">{latestClientDecision?.decision ?? "PENDING"}</p>
                       </div>
                     </div>
-                  ) : null}
+                    <div className="space-y-2 pt-1">
+                      <input
+                        type="text"
+                        value={rejectionReason}
+                        onChange={(e) => setRejectionReason(e.target.value)}
+                        placeholder="Reason (required if requesting changes)..."
+                        className="w-full rounded-lg border border-indigo-100 bg-white/90 px-2.5 py-1.5 text-xs text-[#0F172A] focus:border-[#4F46E5] focus:outline-none"
+                      />
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          disabled={submittingApproval || readiness?.status === "BLOCKED"}
+                          title={
+                            readiness?.status === "BLOCKED"
+                              ? "Resolve blocking readiness issues before approving."
+                              : undefined
+                          }
+                          onClick={() => void handleDeveloperDecision("APPROVED")}
+                          className="inline-flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          <span>Approve Snapshot</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={submittingApproval}
+                          onClick={() => void handleDeveloperDecision("REJECTED")}
+                          className="inline-flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                        >
+                          <XCircle className="h-3.5 w-3.5" />
+                          <span>Request Changes</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ) : null}
 
-                  {actionError ? (
-                    <p className="mt-2.5 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs text-rose-800">
-                      {actionError}
-                    </p>
-                  ) : null}
-                  {actionSuccess ? (
-                    <p className="mt-2.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs text-emerald-800">
-                      {actionSuccess}
-                    </p>
-                  ) : null}
-                </GlassCard>
-              </div>
-            </div>
+                {actionError ? (
+                  <p className="mt-2.5 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs text-rose-800">
+                    {actionError}
+                  </p>
+                ) : null}
+                {actionSuccess ? (
+                  <p className="mt-2.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs text-emerald-800">
+                    {actionSuccess}
+                  </p>
+                ) : null}
+              </GlassCard>
+            ) : null}
           </>
         )}
       </div>

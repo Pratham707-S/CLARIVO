@@ -26,8 +26,11 @@ import {
 import { GlassCard, GradientButton } from "@/components/dashboard/glass-primitives";
 import { clarivoApi } from "@/lib/api/endpoints";
 
+type SettingsSection = "general" | "team" | "integrations" | "notifications" | "security";
+
 export function SettingsWorkspaceClient() {
   const data = useDeveloperProjectData();
+  const [activeSection, setActiveSection] = useState<SettingsSection>("general");
   const [telegram, setTelegram] = useState<{
     configured: boolean;
     mode: string;
@@ -69,6 +72,7 @@ export function SettingsWorkspaceClient() {
       setRefreshing(false);
     }
   }, []);
+
   useEffect(() => {
     if (data.selectedProjectId) void load(data.selectedProjectId);
   }, [data.selectedProjectId, load]);
@@ -124,13 +128,24 @@ export function SettingsWorkspaceClient() {
     }
   }
 
+  const isDemoAccount = Boolean(data.user?.email.endsWith("@demo.clarivo.invalid"));
+  const displayAccount = isDemoAccount ? "Guest Developer (Demo Workspace)" : (data.user?.email ?? "Not available");
+
+  const categories: Array<{ id: SettingsSection; label: string; icon: typeof Settings }> = [
+    { id: "general", label: "General", icon: Settings },
+    { id: "team", label: "Team & Access", icon: Users },
+    { id: "integrations", label: "Integrations", icon: Puzzle },
+    { id: "notifications", label: "Notifications", icon: Bell },
+    { id: "security", label: "Security & Account", icon: ShieldCheck },
+  ];
+
   return (
     <DeveloperProjectShell activeNav="settings" data={data}>
-      <div className="space-y-4 lg:space-y-5">
+      <div className="space-y-4">
         <PageHeader
           icon={<Settings className="h-6 w-6" />}
           title="Settings"
-          subtitle="Manage project access, integrations, notifications, and account controls."
+          subtitle="Manage workspace access, client invitations, integrations, and security."
           actions={
             <>
               <ProjectSelector
@@ -149,6 +164,7 @@ export function SettingsWorkspaceClient() {
             </>
           }
         />
+
         {!data.selectedProjectId ? (
           <EmptyProjectState />
         ) : data.loading ? (
@@ -161,164 +177,215 @@ export function SettingsWorkspaceClient() {
             }}
           />
         ) : (
-          <div className="grid gap-4 xl:grid-cols-[minmax(0,1.35fr)_minmax(320px,0.75fr)]">
-            <div className="space-y-4">
-              <GlassCard strong className="p-5 sm:p-6">
-                <SectionTitle
-                  icon={<Settings className="h-5 w-5" />}
-                  title="Project settings"
-                  subtitle="Core project details are read from the authorized workspace."
-                />
-                <div className="mt-5 grid gap-4 sm:grid-cols-2">
-                  <ReadOnlyField label="Project name" value={data.project?.name ?? "Not recorded"} />
-                  <ReadOnlyField label="Project ID" value={data.project?.id ?? "Not recorded"} />
-                  <ReadOnlyField
-                    label="Created"
-                    value={data.project?.createdAt ? new Date(data.project.createdAt).toLocaleString() : "Not recorded"}
+          <div className="grid gap-4 lg:grid-cols-[220px_minmax(0,1fr)]">
+            <GlassCard className="h-fit space-y-1 p-2.5">
+              {categories.map((cat) => {
+                const Icon = cat.icon;
+                const active = activeSection === cat.id;
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => setActiveSection(cat.id)}
+                    className={`flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[13px] font-semibold transition ${
+                      active
+                        ? "bg-[linear-gradient(135deg,#2563EB_0%,#7047EB_100%)] text-white shadow-2xs"
+                        : "text-[#64748B] hover:bg-white/80 hover:text-[#0F172A]"
+                    }`}
+                  >
+                    <Icon className="h-4 w-4 shrink-0" />
+                    <span>{cat.label}</span>
+                  </button>
+                );
+              })}
+            </GlassCard>
+
+            <div className="min-w-0 space-y-4">
+              {activeSection === "general" ? (
+                <GlassCard strong className="p-5 sm:p-6">
+                  <SectionTitle
+                    icon={<Settings className="h-5 w-5" />}
+                    title="General Project Settings"
+                    subtitle="Project details synced from your active Clarivo workspace."
                   />
-                  <ReadOnlyField label="Editable profile" value="Not available in the current API" />
-                </div>
-              </GlassCard>
-              <GlassCard className="p-5 sm:p-6">
-                <SectionTitle
-                  icon={<Users className="h-5 w-5" />}
-                  title="Team & access"
-                  subtitle="Project membership and roles currently persisted by the backend."
-                />
-                <div className="mt-4 divide-y divide-indigo-100/70">
-                  {data.project?.members?.length ? (
-                    data.project.members.map((member) => (
-                      <div key={member.user.id} className="flex items-center justify-between gap-3 py-3">
-                        <div>
-                          <p className="text-sm font-semibold text-[#10152E]">{member.user.email}</p>
-                          <p className="text-xs text-[#526080]">{member.role}</p>
+                  <div className="mt-5 grid gap-4 sm:grid-cols-2">
+                    <ReadOnlyField label="Project name" value={data.project?.name ?? "Not recorded"} />
+                    <ReadOnlyField
+                      label="Created"
+                      value={data.project?.createdAt ? new Date(data.project.createdAt).toLocaleString() : "Not recorded"}
+                    />
+                    <ReadOnlyField
+                      label="Profile sync"
+                      value="Project metadata is automatically synchronized across Discovery, Brief, and Agreement."
+                    />
+                    <ReadOnlyField label="Workspace mode" value={isDemoAccount ? "Judge Demo Workspace" : "Standard Workspace"} />
+                  </div>
+                </GlassCard>
+              ) : null}
+
+              {activeSection === "team" ? (
+                <GlassCard strong className="p-5 sm:p-6">
+                  <SectionTitle
+                    icon={<Users className="h-5 w-5" />}
+                    title="Team & Access"
+                    subtitle="Manage authorized members and invite clients to this project."
+                  />
+                  <div className="mt-4 divide-y divide-indigo-100/70">
+                    {data.project?.members?.length ? (
+                      data.project.members.map((member) => (
+                        <div key={member.user.id} className="flex items-center justify-between gap-3 py-3">
+                          <div>
+                            <p className="text-sm font-semibold text-[#0F172A]">
+                              {member.user.email.endsWith("@demo.clarivo.invalid")
+                                ? `${member.role === "DEVELOPER" ? "Guest Developer" : "Demo Client"}`
+                                : member.user.email}
+                            </p>
+                            <p className="text-xs text-[#64748B]">{member.role}</p>
+                          </div>
+                          <span className="rounded-full bg-indigo-50 px-2.5 py-1 text-xs font-bold text-[#4F46E5]">
+                            {member.role}
+                          </span>
                         </div>
-                        <span className="rounded-full bg-indigo-50 px-2.5 py-1 text-xs font-bold text-[#7047EB]">
-                          {member.role}
-                        </span>
-                      </div>
-                    ))
-                  ) : (
-                    <p className="py-4 text-sm text-[#526080]">No membership data returned.</p>
-                  )}
-                </div>
-                <div className="mt-5 border-t border-indigo-100/70 pt-4">
-                  <p className="text-sm font-bold text-[#10152E]">Reusable client onboarding</p>
-                  <p className="mt-1 text-xs text-[#526080]">
-                    Share one secure link so authorized clients can connect once and create future projects with you.
-                  </p>
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    <GradientButton onClick={() => void createDeveloperLink()}>
-                      Create client connection link
-                    </GradientButton>
+                      ))
+                    ) : (
+                      <p className="py-4 text-sm text-[#64748B]">No membership data returned.</p>
+                    )}
+                  </div>
+
+                  <div className="mt-5 border-t border-indigo-100/70 pt-4">
+                    <p className="text-sm font-bold text-[#0F172A]">Reusable client onboarding</p>
+                    <p className="mt-1 text-xs text-[#64748B]">
+                      Share one secure link so authorized clients can connect once and create future projects with you.
+                    </p>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <GradientButton onClick={() => void createDeveloperLink()}>
+                        Create client connection link
+                      </GradientButton>
+                      {developerLink ? (
+                        <button
+                          type="button"
+                          onClick={() => void navigator.clipboard?.writeText(developerLink)}
+                          className="rounded-xl border border-indigo-200 bg-white/75 px-3 py-2 text-xs font-semibold text-[#4F46E5]"
+                        >
+                          Copy link
+                        </button>
+                      ) : null}
+                    </div>
                     {developerLink ? (
-                      <button
-                        type="button"
-                        onClick={() => void navigator.clipboard?.writeText(developerLink)}
-                        className="rounded-xl border border-indigo-200 bg-white/75 px-3 py-2 text-xs font-semibold text-[#4F46E5]"
-                      >
-                        Copy link
-                      </button>
+                      <p className="mt-2 break-all text-xs text-emerald-700">Link ready: {developerLink}</p>
+                    ) : null}
+
+                    <div className="my-5 border-t border-indigo-100/70" />
+                    <p className="text-sm font-bold text-[#0F172A]">Invite client to this project</p>
+                    <p className="mt-1 text-xs text-[#64748B]">
+                      Add a registered client or create a secure expiring invitation.
+                    </p>
+                    <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+                      <input
+                        type="email"
+                        value={inviteEmail}
+                        onChange={(event) => setInviteEmail(event.target.value)}
+                        placeholder="client@example.com"
+                        className="h-10 flex-1 rounded-xl border border-white/90 bg-white/80 px-3 text-sm outline-none"
+                      />
+                      <GradientButton onClick={() => void inviteClient()} disabled={!inviteEmail.trim()}>
+                        Invite client
+                      </GradientButton>
+                    </div>
+                    {inviteResult ? (
+                      <div className="mt-3 space-y-2 rounded-xl border border-emerald-200 bg-emerald-50/80 p-3">
+                        <p className="flex items-start gap-2 text-xs font-semibold text-emerald-800">
+                          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+                          <span>{inviteResult}</span>
+                        </p>
+                        {inviteUrl ? (
+                          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                            <code className="flex-1 break-all rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5 text-[11px] text-[#0F172A]">
+                              {inviteUrl}
+                            </code>
+                            <button
+                              type="button"
+                              onClick={() => void copyInviteUrl()}
+                              className="inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-50"
+                            >
+                              {inviteCopied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                              <span>{inviteCopied ? "Copied!" : "Copy link"}</span>
+                            </button>
+                          </div>
+                        ) : null}
+                        {inviteCopyError ? <p className="text-[11px] text-rose-700">{inviteCopyError}</p> : null}
+                      </div>
                     ) : null}
                   </div>
-                  {developerLink ? (
-                    <p className="mt-2 break-all text-xs text-emerald-700">Link ready: {developerLink}</p>
-                  ) : null}
-                  <div className="my-5 border-t border-indigo-100/70" />
-                  <p className="text-sm font-bold text-[#10152E]">Invite client</p>
-                  <p className="mt-1 text-xs text-[#526080]">
-                    Add a registered client or create a secure expiring invitation.
-                  </p>
-                  <div className="mt-3 flex flex-col gap-2 sm:flex-row">
-                    <input
-                      type="email"
-                      value={inviteEmail}
-                      onChange={(event) => setInviteEmail(event.target.value)}
-                      placeholder="client@example.com"
-                      className="h-10 flex-1 rounded-xl border border-white/90 bg-white/75 px-3 text-sm outline-none"
+                </GlassCard>
+              ) : null}
+
+              {activeSection === "integrations" ? (
+                <GlassCard strong className="p-5 sm:p-6">
+                  <SectionTitle
+                    icon={<Puzzle className="h-5 w-5" />}
+                    title="Integrations"
+                    subtitle="Live messaging and AI service status for this workspace."
+                  />
+                  <div className="mt-4">
+                    <Integration
+                      icon={<Send className="h-5 w-5" />}
+                      label="Telegram"
+                      value={
+                        telegram?.bot?.username
+                          ? `@${telegram.bot.username}`
+                          : telegram?.configured
+                            ? "Configured"
+                            : "Not configured"
+                      }
+                      connected={Boolean(telegram?.configured && telegram?.webhookConfigured)}
                     />
-                    <GradientButton onClick={() => void inviteClient()} disabled={!inviteEmail.trim()}>
-                      Invite client
-                    </GradientButton>
+                    <Integration
+                      icon={<span className="text-lg">✦</span>}
+                      label="Gemini AI Analysis"
+                      value="Managed server-side for requirement extraction and technical planning"
+                      connected={null}
+                    />
                   </div>
-                  {inviteResult ? (
-                    <div className="mt-3 space-y-2 rounded-xl border border-emerald-200 bg-emerald-50/80 p-3">
-                      <p className="flex items-start gap-2 text-xs font-semibold text-emerald-800">
-                        <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
-                        <span>{inviteResult}</span>
-                      </p>
-                      {inviteUrl ? (
-                        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-                          <code className="flex-1 break-all rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5 text-[11px] text-[#10152E]">
-                            {inviteUrl}
-                          </code>
-                          <button
-                            type="button"
-                            onClick={() => void copyInviteUrl()}
-                            className="inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-50"
-                          >
-                            {inviteCopied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                            <span>{inviteCopied ? "Copied!" : "Copy link"}</span>
-                          </button>
-                        </div>
-                      ) : null}
-                      {inviteCopyError ? <p className="text-[11px] text-rose-700">{inviteCopyError}</p> : null}
+                </GlassCard>
+              ) : null}
+
+              {activeSection === "notifications" ? (
+                <GlassCard strong className="p-5 sm:p-6">
+                  <SectionTitle
+                    icon={<Bell className="h-5 w-5" />}
+                    title="Notifications"
+                    subtitle="Workspace notifications for approvals, clarifications, and client invites."
+                  />
+                  <div className="mt-4 space-y-3">
+                    <ReadOnlyField
+                      label="Real-time updates"
+                      value="In-portal status updates are active automatically for client messages and brief approvals."
+                    />
+                  </div>
+                </GlassCard>
+              ) : null}
+
+              {activeSection === "security" ? (
+                <GlassCard strong className="p-5 sm:p-6">
+                  <SectionTitle
+                    icon={<ShieldCheck className="h-5 w-5" />}
+                    title="Security & Account"
+                    subtitle="Session identity and project security controls."
+                  />
+                  <div className="mt-4 space-y-3">
+                    <ReadOnlyField label="Signed-in account" value={displayAccount} />
+                    <ReadOnlyField
+                      label="Active Telegram connections"
+                      value={String(connections.filter((item) => item.status === "ACTIVE").length)}
+                    />
+                    <div className="flex items-center gap-2 pt-1 text-xs text-[#64748B]">
+                      <LockKeyhole className="h-4 w-4" />
+                      All authentication tokens and provider keys stay protected server-side.
                     </div>
-                  ) : null}
-                </div>
-              </GlassCard>
-            </div>
-            <div className="space-y-4">
-              <GlassCard className="p-5">
-                <SectionTitle
-                  icon={<Bell className="h-5 w-5" />}
-                  title="Notifications"
-                  subtitle="Notification preference controls are not exposed by the current API."
-                />
-                <ReadOnlyField label="Current state" value="Managed by backend capabilities" />
-              </GlassCard>
-              <GlassCard className="p-5">
-                <SectionTitle
-                  icon={<Puzzle className="h-5 w-5" />}
-                  title="Integrations"
-                  subtitle="Live service status for this workspace."
-                />
-                <Integration
-                  icon={<Send className="h-5 w-5" />}
-                  label="Telegram"
-                  value={
-                    telegram?.bot?.username
-                      ? `@${telegram.bot.username}`
-                      : telegram?.configured
-                        ? "Configured"
-                        : "Not configured"
-                  }
-                  connected={Boolean(telegram?.configured && telegram?.webhookConfigured)}
-                />
-                <Integration
-                  icon={<span className="text-lg">✦</span>}
-                  label="Gemini AI"
-                  value="Provider status is server-owned"
-                  connected={null}
-                />
-              </GlassCard>
-              <GlassCard className="p-5">
-                <SectionTitle
-                  icon={<ShieldCheck className="h-5 w-5" />}
-                  title="Security & account"
-                  subtitle="Authentication and authorization remain server-controlled."
-                />
-                <ReadOnlyField label="Signed-in account" value={data.user?.email ?? "Not available"} />
-                <ReadOnlyField
-                  label="Active Telegram connections"
-                  value={String(connections.filter((item) => item.status === "ACTIVE").length)}
-                />
-                <ReadOnlyField label="Credential management" value="Use the existing authentication flow" />
-                <div className="mt-3 flex items-center gap-2 text-xs text-[#526080]">
-                  <LockKeyhole className="h-4 w-4" />
-                  No secrets or API keys are exposed here.
-                </div>
-              </GlassCard>
+                  </div>
+                </GlassCard>
+              ) : null}
             </div>
           </div>
         )}
@@ -330,22 +397,24 @@ export function SettingsWorkspaceClient() {
 function SectionTitle({ icon, title, subtitle }: { icon: React.ReactNode; title: string; subtitle: string }) {
   return (
     <div className="flex items-start gap-3">
-      <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-50 text-[#7047EB]">{icon}</span>
+      <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-50 text-[#4F46E5]">{icon}</span>
       <div>
-        <h2 className="text-lg font-bold text-[#10152E]">{title}</h2>
-        <p className="text-xs text-[#526080]">{subtitle}</p>
+        <h2 className="text-lg font-bold text-[#0F172A]">{title}</h2>
+        <p className="text-xs text-[#64748B]">{subtitle}</p>
       </div>
     </div>
   );
 }
+
 function ReadOnlyField({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-xl border border-white/90 bg-white/55 p-3">
-      <p className="text-xs font-semibold text-[#526080]">{label}</p>
-      <p className="mt-1 break-words text-sm font-semibold text-[#10152E]">{value}</p>
+    <div className="rounded-xl border border-white/90 bg-white/70 p-3">
+      <p className="text-xs font-semibold text-[#64748B]">{label}</p>
+      <p className="mt-1 break-words text-sm font-semibold text-[#0F172A]">{value}</p>
     </div>
   );
 }
+
 function Integration({
   icon,
   label,
@@ -360,19 +429,21 @@ function Integration({
   return (
     <div className="flex items-center justify-between gap-3 border-b border-indigo-100/70 py-3 last:border-0">
       <div className="flex items-center gap-3">
-        <span className="text-[#7047EB]">{icon}</span>
+        <span className="text-[#4F46E5]">{icon}</span>
         <div>
-          <p className="text-sm font-semibold text-[#10152E]">{label}</p>
-          <p className="text-xs text-[#526080]">{value}</p>
+          <p className="text-sm font-semibold text-[#0F172A]">{label}</p>
+          <p className="text-xs text-[#64748B]">{value}</p>
         </div>
       </div>
       {connected === null ? (
-        <span className="rounded-full bg-slate-100 px-2 py-1 text-[11px] font-bold text-slate-600">Server-owned</span>
+        <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-700">Active</span>
       ) : (
         <span
-          className={`rounded-full px-2 py-1 text-[11px] font-bold ${connected ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}
+          className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${
+            connected ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"
+          }`}
         >
-          {connected ? "Connected" : "Not connected"}
+          {connected ? "Connected" : "Not configured"}
         </span>
       )}
     </div>

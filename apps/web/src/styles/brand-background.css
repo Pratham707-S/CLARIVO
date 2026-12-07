@@ -1,0 +1,57 @@
+/* ==========================================================================
+   CLARIVO BrandBackground Styles
+   Recreated from the clean CLARIVO background reference:
+   - Icy-white & soft periwinkle canvas
+   - Sweeping translucent silk ribbons converging at an upper-center luminous cusp
+   - Soft cyan-aqua & periwinkle-violet fan beneath the cusp
+   - Clean open icy-white center and subtle bottom corner ribbons
+   ========================================================================== */
+
+.clarivo-bg-root {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  background: linear-gradient(180deg, #eceffe 0%, #f4f7ff 32%, #f8faff 68%, #eef2ff 100%);
+}
+
+.clarivo-bg-root--fixed {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-background);
+}
+
+.clarivo-bg-root--contained {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+}
+
+.clarivo-bg-waves {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+/* Soft luminous radial bloom at the upper-center convergence cusp */
+.clarivo-bg-cusp-glow {
+  position: absolute;
+  top: 7%;
+  left: 50%;
+  width: 48vw;
+  height: 24vh;
+  min-width: 260px;
+  min-height: 160px;
+  transform: translateX(-50%);
+  background: radial-gradient(
+    ellipse at 50% 50%,
+    rgba(255, 255, 255, 0.72) 0%,
+    rgba(103, 232, 249, 0.24) 28%,
+    rgba(96, 165, 250, 0.12) 52%,
+    transparent 76%
+  );
+  filter: blur(32px);
+}

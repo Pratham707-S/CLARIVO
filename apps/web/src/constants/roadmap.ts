@@ -1,0 +1,72 @@
+import type { RoadmapComponentItem } from "@/types";
+
+export const HOMEPAGE_ROADMAP: readonly RoadmapComponentItem[] = [
+  {
+    id: "navbar",
+    order: 1,
+    name: "Navbar",
+    description: "Glassmorphic top navigation with brand mark, primary links, and CTA.",
+    status: "Testing",
+    playgroundRoute: "/playground/navbar",
+  },
+  {
+    id: "hero",
+    order: 2,
+    name: "Hero Section",
+    description: "Primary value proposition, subtle glowing accents, and entry prompt.",
+    status: "Testing",
+    playgroundRoute: "/playground/hero",
+  },
+  {
+    id: "problem",
+    order: 3,
+    name: "Problem Storytelling Section",
+    description: "Scroll-driven narrative illustrating ambiguous client requests and scope drift.",
+    status: "Testing",
+    playgroundRoute: "/playground/problem",
+  },
+  {
+    id: "solution",
+    order: 4,
+    name: "Solution Reveal Section",
+    description: "Masked transition revealing CLARIVO evidence-gated requirement structuring.",
+    status: "Planned",
+  },
+  {
+    id: "feature-cards",
+    order: 5,
+    name: "Premium Features (Card Swap)",
+    description: "Asymmetric editorial section with interactive React Bits CardSwap stack of 10 CLARIVO capabilities.",
+    status: "Testing",
+    playgroundRoute: "/playground/features",
+    animationReference: "https://reactbits.dev/components/card-swap",
+  },
+  {
+    id: "workflow",
+    order: 6,
+    name: "How It Works",
+    description: "Step-by-step walkthrough from raw message to readiness check and brief.",
+    status: "Planned",
+  },
+  {
+    id: "product-demo",
+    order: 7,
+    name: "Interactive Product Demonstration",
+    description: "Live interactive preview backed by the guest analysis contract.",
+    status: "Planned",
+  },
+  {
+    id: "cta",
+    order: 8,
+    name: "Final CTA",
+    description: "Closing conversion block with soft glow and direct workspace entry.",
+    status: "Planned",
+  },
+  {
+    id: "footer",
+    order: 9,
+    name: "Footer",
+    description: "Structured navigation, legal links, and brand anchor.",
+    status: "Planned",
+  },
+] as const;

@@ -1,0 +1,4 @@
+{
+  "framework": "nextjs",
+  "buildCommand": "cd ../.. && pnpm --filter @clarivo/contracts build && pnpm --filter @clarivo/web build"
+}

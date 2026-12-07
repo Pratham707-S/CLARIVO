@@ -1,0 +1,494 @@
+"use client";
+
+import { useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { motion, useReducedMotion } from "framer-motion";
+import {
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  Clock,
+  Code2,
+  Download,
+  FileText,
+  Handshake,
+  Layers,
+  ListChecks,
+  Loader2,
+  ShieldCheck,
+  User,
+  XCircle,
+} from "lucide-react";
+import { ClientShell } from "@/components/client/ClientShell";
+import { GlassCard, GradientButton } from "@/components/dashboard/glass-primitives";
+import { useClientPortalData } from "@/hooks/use-client-portal";
+import { clientAuthenticatedApi } from "@/lib/api/client-portal";
+import { clarivoApi } from "@/lib/api/endpoints";
+import { ClarivoApiError } from "@/lib/api/errors";
+import { cn } from "@/lib/utils/cn";
+
+function decisionLabel(decision?: string | null): string {
+  if (decision === "APPROVED") return "Approved";
+  if (decision === "REJECTED") return "Changes requested";
+  return "Waiting for review";
+}
+
+function agreementStatusLabel(status?: string | null): string {
+  if (status === "APPROVED") return "Ready to move forward";
+  if (status === "REJECTED" || status === "INVALIDATED") return "Needs an updated plan";
+  if (status === "PARTIALLY_APPROVED") return "Waiting for one more review";
+  return "Ready for your review";
+}
+
+export default function ClientAgreementPage() {
+  const router = useRouter();
+  const prefersReducedMotion = useReducedMotion();
+  const { loading, user, projects, selectedProjectId, setSelectedProjectId, clientView, actions, intakeSession, refresh } =
+    useClientPortalData();
+
+  const [reason, setReason] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [switchingDeveloper, setSwitchingDeveloper] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const isDemoClient = Boolean(user?.email.startsWith("judge-client-") && user?.email.endsWith("@demo.clarivo.invalid"));
+
+  const activeProjectName = clientView?.project?.name ?? intakeSession?.projectName ?? "Your Project";
+  const activeStatus = clientView?.session?.status ?? intakeSession?.session?.status ?? null;
+  const snapshot = clientView?.latestSharedSnapshot ?? null;
+  const agreement = clientView?.agreement ?? null;
+  const requirements = clientView?.requirements ?? intakeSession?.requirements ?? [];
+  const clarifications = clientView?.clarifications ?? [];
+  const brief = clientView?.brief ?? null;
+
+  const confirmedCount = requirements.filter((r) => r.classification === "CONFIRMED").length;
+
+  const latestClientDecision = agreement?.decisions.find((d) => d.party === "CLIENT") ?? null;
+  const latestDeveloperDecision = agreement?.decisions.find((d) => d.party === "DEVELOPER") ?? null;
+
+  const lifecycleStep = agreement?.status === "APPROVED" ? 4 : snapshot ? 2 : brief ? 1 : 0;
+
+  const checklist = [
+    { label: "Important project details confirmed", passed: confirmedCount > 0 },
+    { label: "Project plan prepared", passed: Boolean(brief) },
+    { label: "A fixed plan shared for review", passed: Boolean(snapshot) },
+    {
+      label: "Client & developer approvals recorded",
+      passed: latestClientDecision?.decision === "APPROVED" && latestDeveloperDecision?.decision === "APPROVED",
+    },
+  ];
+  const passedChecks = checklist.filter((c) => c.passed).length;
+
+  const blockers: string[] = [];
+  if (clarifications.length > 0) {
+    blockers.push(`${clarifications.length} question(s) still need your answer.`);
+  }
+  if (snapshot && latestClientDecision?.decision !== "APPROVED") {
+    blockers.push("Your review has not been recorded for the current plan.");
+  }
+  if (snapshot && latestDeveloperDecision?.decision !== "APPROVED") {
+    blockers.push("Your developer is still reviewing the current plan.");
+  }
+  if (agreement?.status === "REJECTED" || agreement?.status === "INVALIDATED") {
+    blockers.push("The plan changed, so a new version needs review.");
+  }
+
+  function handleDownloadSnapshot() {
+    if (!snapshot) return;
+    const blob = new Blob([JSON.stringify({ project: activeProjectName, snapshot, agreement }, null, 2)], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${activeProjectName.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-agreement-v${snapshot.version}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  async function handleDecision(decision: "APPROVED" | "REJECTED") {
+    if (!selectedProjectId || !snapshot) return;
+    setSubmitting(true);
+    setError(null);
+
+    try {
+      await clientAuthenticatedApi.submitClientApproval(selectedProjectId, snapshot.id, {
+        snapshotVersion: snapshot.version,
+        decision,
+        ...(reason.trim() ? { reason: reason.trim() } : {}),
+      });
+      setReason("");
+      await refresh();
+    } catch (err) {
+      setError(err instanceof ClarivoApiError ? err.message : "Could not record your agreement decision.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleReturnToDemoDeveloper() {
+    if (!selectedProjectId) return;
+    setSwitchingDeveloper(true);
+    setError(null);
+    try {
+      await clarivoApi.projects.demoDeveloperSession(selectedProjectId);
+      router.push(`/dashboard/brief?projectId=${encodeURIComponent(selectedProjectId)}`);
+    } catch (err) {
+      setError(err instanceof ClarivoApiError ? err.message : "Could not switch back to demo developer.");
+      setSwitchingDeveloper(false);
+    }
+  }
+
+  const bannerTitle =
+    agreement?.status === "APPROVED"
+      ? "Agreement Finalized"
+      : latestClientDecision?.decision === "APPROVED" && latestDeveloperDecision?.decision !== "APPROVED"
+        ? "Awaiting Developer Approval"
+        : snapshot
+          ? "Awaiting Your Scope Review"
+          : "No Shared Snapshot Yet";
+
+  return (
+    <ClientShell
+      title="Project Agreement"
+      subtitle="Align expectations and finalize your project scope."
+      projectName={activeProjectName}
+      interviewStatus={activeStatus}
+      actionCount={actions.length}
+      projects={projects}
+      selectedProjectId={selectedProjectId}
+      onSelectProject={setSelectedProjectId}
+      headerRight={
+        snapshot ? (
+          <button
+            type="button"
+            onClick={handleDownloadSnapshot}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-[10px] border border-white/90 bg-white/85 px-3 py-1.5 text-[12.5px] font-semibold text-[#334155] shadow-xs transition hover:bg-white"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Download</span>
+          </button>
+        ) : null
+      }
+    >
+      <div className="mx-auto max-w-6xl space-y-5">
+        {loading ? (
+          <GlassCard className="h-64 animate-pulse p-6">
+            <div className="h-5 w-44 rounded bg-slate-200/75" />
+            <div className="mt-4 h-24 w-full rounded-xl bg-slate-200/60" />
+          </GlassCard>
+        ) : !snapshot ? (
+          <GlassCard strong className="p-8 text-center">
+            <ShieldCheck className="mx-auto h-9 w-9 text-[#7C3AED]" />
+            <h2 className="mt-3 text-[19px] font-bold text-[#0f172a]">No Shared Snapshot Yet</h2>
+            <p className="mx-auto mt-2 max-w-md text-[13.5px] leading-relaxed text-[#475569]">
+              Once your developer reviews the AI-generated report and shares an immutable brief snapshot, you can review
+              and approve or request changes here.
+            </p>
+          </GlassCard>
+        ) : (
+          <>
+            {/* Status Hero Banner */}
+            <motion.section
+              initial={prefersReducedMotion ? false : { opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.35 }}
+              className="flex flex-col justify-between gap-4 rounded-[22px] border border-white/95 bg-[linear-gradient(135deg,rgba(245,243,255,0.94)_0%,rgba(238,242,255,0.88)_55%,rgba(221,214,254,0.72)_100%)] p-6 shadow-[0_20px_50px_-20px_rgba(91,33,182,0.22),inset_0_1px_0_rgba(255,255,255,0.95)] sm:flex-row sm:items-center"
+            >
+              <div className="flex items-start gap-4">
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[linear-gradient(135deg,#2563EB_0%,#7C3AED_100%)] text-white shadow-[0_10px_24px_-8px_rgba(124,58,237,0.5)]">
+                  <Handshake className="h-6 w-6" />
+                </div>
+                <div>
+                  <h2 className="text-[19px] font-extrabold text-[#0f172a]">{bannerTitle}</h2>
+                  <p className="mt-0.5 text-[13px] text-[#475569]">
+                    The agreement is finalized once both the client and developer approve the same snapshot version (v
+                    {snapshot.version}).
+                  </p>
+                </div>
+              </div>
+
+              <span className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-full border border-amber-200 bg-amber-50 px-3.5 py-1 text-[12px] font-bold text-amber-800 sm:self-center">
+                <Clock className="h-3.5 w-3.5" />
+                <span>{agreementStatusLabel(agreement?.status)}</span>
+              </span>
+            </motion.section>
+
+            {/* Lifecycle Stepper */}
+            <GlassCard className="p-5">
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                {["Project Brief", "Scope Review", "Approval", "Agreement"].map((label, idx) => {
+                  const done = idx < lifecycleStep;
+                  const current = idx === lifecycleStep;
+                  return (
+                    <div key={label} className="flex items-center gap-2.5">
+                      <span
+                        className={cn(
+                          "flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-bold",
+                          done
+                            ? "bg-[#7C3AED] text-white"
+                            : current
+                              ? "bg-[linear-gradient(135deg,#2563EB_0%,#7C3AED_100%)] text-white ring-4 ring-[#7C3AED]/20"
+                              : "border border-slate-300 bg-white text-slate-400",
+                        )}
+                      >
+                        {done ? <Check className="h-3.5 w-3.5" /> : idx + 1}
+                      </span>
+                      <div>
+                        <p className="text-[12.5px] font-bold text-[#0f172a]">{label}</p>
+                        <p className="text-[11px] text-[#64748b]">
+                          {done ? "Completed" : current ? "In Progress" : "Not Started"}
+                        </p>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </GlassCard>
+
+            {/* Two-Party Approval Cards */}
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <GlassCard
+                className={cn(
+                  "flex items-center justify-between gap-3 p-5",
+                  latestClientDecision?.decision === "APPROVED" ? "border-emerald-200 bg-emerald-50/45" : "",
+                )}
+              >
+                <div className="flex items-center gap-3">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#f3efff] text-[#7C3AED]">
+                    <User className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-[14.5px] font-bold text-[#0f172a]">Client Approval</h3>
+                    <p className="text-[12px] text-[#64748b]">
+                      {latestClientDecision
+                        ? `${decisionLabel(latestClientDecision.decision)} on ${new Date(latestClientDecision.createdAt).toLocaleString()}`
+                        : "Awaiting your review and decision"}
+                    </p>
+                  </div>
+                </div>
+                <span
+                  className={cn(
+                    "rounded-full border px-3 py-1 text-[11.5px] font-bold",
+                    latestClientDecision?.decision === "APPROVED"
+                      ? "border-emerald-200 bg-emerald-100 text-emerald-800"
+                      : latestClientDecision?.decision === "REJECTED"
+                        ? "border-rose-200 bg-rose-100 text-rose-800"
+                        : "border-amber-200 bg-amber-50 text-amber-800",
+                  )}
+                >
+                  {decisionLabel(latestClientDecision?.decision)}
+                </span>
+              </GlassCard>
+
+              <GlassCard
+                className={cn(
+                  "flex items-center justify-between gap-3 p-5",
+                  latestDeveloperDecision?.decision === "APPROVED" ? "border-emerald-200 bg-emerald-50/45" : "",
+                )}
+              >
+                <div className="flex items-center gap-3">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-full bg-blue-50 text-[#2563EB]">
+                    <Code2 className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-[14.5px] font-bold text-[#0f172a]">Developer Approval</h3>
+                    <p className="text-[12px] text-[#64748b]">
+                      {latestDeveloperDecision
+                        ? `${decisionLabel(latestDeveloperDecision.decision)} on ${new Date(latestDeveloperDecision.createdAt).toLocaleString()}`
+                        : "Awaiting developer review and approval"}
+                    </p>
+                  </div>
+                </div>
+                <span
+                  className={cn(
+                    "rounded-full border px-3 py-1 text-[11.5px] font-bold",
+                    latestDeveloperDecision?.decision === "APPROVED"
+                      ? "border-emerald-200 bg-emerald-100 text-emerald-800"
+                      : latestDeveloperDecision?.decision === "REJECTED"
+                        ? "border-rose-200 bg-rose-100 text-rose-800"
+                        : "border-amber-200 bg-amber-50 text-amber-800",
+                  )}
+                >
+                  {decisionLabel(latestDeveloperDecision?.decision)}
+                </span>
+              </GlassCard>
+            </div>
+
+            {/* Details + Checklist & Blockers */}
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+              <GlassCard className="p-5">
+                <div className="flex items-center justify-between">
+                  <h3 className="flex items-center gap-2 text-[15px] font-bold text-[#0f172a]">
+                    <FileText className="h-4.5 w-4.5 text-[#7C3AED]" />
+                    <span>Agreement Details</span>
+                  </h3>
+                  <span className="text-[12px] font-semibold text-[#64748b]">Version {snapshot.version}</span>
+                </div>
+                <dl className="mt-4 space-y-3 text-[13px]">
+                  <div className="flex justify-between gap-4 border-b border-white/80 pb-2">
+                    <dt className="text-[#64748b]">Project</dt>
+                    <dd className="font-semibold text-[#0f172a]">{activeProjectName}</dd>
+                  </div>
+                  <div className="flex justify-between gap-4 border-b border-white/80 pb-2">
+                    <dt className="text-[#64748b]">Confirmed Scope</dt>
+                    <dd className="font-semibold text-[#0f172a]">{confirmedCount} confirmed requirements</dd>
+                  </div>
+                  <div className="flex justify-between gap-4 border-b border-white/80 pb-2">
+                    <dt className="text-[#64748b]">Deliverables</dt>
+                    <dd className="text-right font-medium text-[#334155]">
+                      {brief?.deliverables?.length ? brief.deliverables.join(", ") : "Not specified"}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between gap-4">
+                    <dt className="text-[#64748b]">Constraints</dt>
+                    <dd className="text-right font-medium text-[#334155]">
+                      {brief?.nonFunctionalRequirements?.length
+                        ? brief.nonFunctionalRequirements.join(", ")
+                        : "Not specified"}
+                    </dd>
+                  </div>
+                </dl>
+              </GlassCard>
+
+              <div className="space-y-4">
+                <GlassCard className="p-5">
+                  <div className="flex items-center justify-between">
+                    <h3 className="flex items-center gap-2 text-[15px] font-bold text-[#0f172a]">
+                      <ListChecks className="h-4.5 w-4.5 text-[#7C3AED]" />
+                      <span>Readiness Checklist</span>
+                    </h3>
+                    <span className="text-[12px] font-semibold text-[#64748b]">
+                      {passedChecks} of {checklist.length} completed
+                    </span>
+                  </div>
+                  <ul className="mt-3 space-y-2 text-[13px]">
+                    {checklist.map((item) => (
+                      <li key={item.label} className="flex items-center gap-2.5">
+                        <span
+                          className={cn(
+                            "flex h-4.5 w-4.5 items-center justify-center rounded-full",
+                            item.passed ? "bg-emerald-500 text-white" : "border border-slate-300 bg-white",
+                          )}
+                        >
+                          {item.passed ? <Check className="h-3 w-3" /> : null}
+                        </span>
+                        <span className={item.passed ? "text-[#0f172a]" : "text-[#64748b]"}>{item.label}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </GlassCard>
+
+                {blockers.length > 0 ? (
+                  <GlassCard className="border-rose-200/80 bg-rose-50/55 p-5">
+                    <div className="flex items-center justify-between">
+                      <h3 className="flex items-center gap-2 text-[14.5px] font-bold text-rose-900">
+                        <AlertTriangle className="h-4.5 w-4.5 text-rose-600" />
+                        <span>Blocking Issues</span>
+                      </h3>
+                      <span className="rounded-full bg-rose-100 px-2.5 py-0.5 text-[11px] font-bold text-rose-800">
+                        {blockers.length}
+                      </span>
+                    </div>
+                    <ul className="mt-2.5 space-y-1.5 text-[12.5px] text-rose-900">
+                      {blockers.map((b) => (
+                        <li key={b} className="flex items-start gap-2">
+                          <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-rose-600" />
+                          <span>{b}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </GlassCard>
+                ) : null}
+              </div>
+            </div>
+
+            {/* Snapshot Action Bar */}
+            <GlassCard strong className="p-6">
+              <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#f3efff] text-[#7C3AED]">
+                    <Layers className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-[14.5px] font-bold text-[#0f172a]">Agreement Snapshot v{snapshot.version}</h3>
+                    <p className="font-mono text-[11.5px] text-[#64748b]">Hash: {snapshot.contentHash.slice(0, 16)}…</p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-2.5">
+                  {isDemoClient && selectedProjectId ? (
+                    <button
+                      type="button"
+                      disabled={switchingDeveloper}
+                      onClick={() => void handleReturnToDemoDeveloper()}
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-[10px] border border-indigo-200 bg-white px-3.5 py-2 text-[12.5px] font-semibold text-[#5b21b6] hover:bg-indigo-50 disabled:opacity-50"
+                    >
+                      {switchingDeveloper ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                      <span>Switch to Demo Developer</span>
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    disabled={submitting || !user}
+                    onClick={() => void handleDecision("REJECTED")}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-[10px] border border-rose-200 bg-white px-4 py-2 text-[13px] font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                  >
+                    <XCircle className="h-4 w-4" />
+                    <span>Request Changes</span>
+                  </button>
+                  <GradientButton disabled={submitting || !user} onClick={() => void handleDecision("APPROVED")}>
+                    {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
+                    <span>Approve Agreement</span>
+                  </GradientButton>
+                </div>
+              </div>
+
+              {!user ? (
+                <div className="mt-3 flex flex-col justify-between gap-3 rounded-[10px] border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-[12.5px] text-amber-900 sm:flex-row sm:items-center">
+                  <span>
+                    Official agreement sign-off requires a registered client account linked to this project.
+                  </span>
+                  <div className="flex shrink-0 gap-2">
+                    <Link
+                      href={`/login?next=${encodeURIComponent(`/client/agreement${selectedProjectId ? `?projectId=${selectedProjectId}` : ""}`)}&claimIntake=1`}
+                      className="rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-[12px] font-semibold text-[#0f172a] hover:bg-amber-100/50"
+                    >
+                      Sign In
+                    </Link>
+                    <Link
+                      href={`/signup?next=${encodeURIComponent(`/client/agreement${selectedProjectId ? `?projectId=${selectedProjectId}` : ""}`)}&claimIntake=1`}
+                      className="rounded-lg bg-[#7C3AED] px-3 py-1.5 text-[12px] font-semibold text-white hover:brightness-105"
+                    >
+                      Create Account
+                    </Link>
+                  </div>
+                </div>
+              ) : null}
+
+              {error ? (
+                <div className="mt-3 rounded-[10px] border border-rose-200 bg-rose-50 px-3.5 py-2 text-[12.5px] text-rose-900">
+                  {error}
+                </div>
+              ) : null}
+
+              <div className="mt-4">
+                <label htmlFor="agreement-notes" className="block text-[12px] font-semibold text-[#475569]">
+                  Optional comment or change request note
+                </label>
+                <textarea
+                  id="agreement-notes"
+                  rows={2}
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value)}
+                  placeholder="Add approval notes or requested scope adjustments..."
+                  className="mt-1.5 w-full rounded-[12px] border border-white/90 bg-white/85 px-3.5 py-2 text-[13px] text-[#0f172a] focus:border-[#7C3AED] focus:outline-none"
+                />
+              </div>
+            </GlassCard>
+          </>
+        )}
+      </div>
+    </ClientShell>
+  );
+}

@@ -1,0 +1,323 @@
+import { Router } from "express";
+import type { PrismaClient } from "@prisma/client";
+import { z } from "zod";
+import {
+  CompleteInterviewSchema,
+  CreateIntakeLinkSchema,
+  PublicIntakeMessageSchema,
+  PublicIntakeStartSchema,
+  SkipInterviewQuestionSchema,
+} from "@clarivo/contracts";
+import {
+  answerPublicIntakeClarification,
+  claimPublicIntakeSession,
+  createIntakeLink,
+  createPublicIntakeTelegramLinkFromSession,
+  createPublicIntakeTelegramLinkFromToken,
+  completePublicIntake,
+  getPublicIntakeClientView,
+  getPublicIntakeSession,
+  revokeIntakeLink,
+  startPublicIntake,
+  skipPublicIntakeQuestion,
+  submitPublicIntakeMessage,
+} from "../../application/intake.js";
+import type { Env } from "../../config/env.js";
+import { getTelegramBotStatus } from "../../integrations/telegram.js";
+import { projectMembership, requireRole } from "../../application/projects.js";
+import { requireAuth, requireCsrf } from "../auth.js";
+import { AppError } from "../errors.js";
+import { parseBody } from "../validation.js";
+import type { AIProvider } from "../../integrations/ai/provider.js";
+
+export function intakeRouter(dependencies: {
+  prisma: PrismaClient;
+  provider: AIProvider;
+  model: string;
+  env?: Pick<Env, "TELEGRAM_BOT_TOKEN" | "TELEGRAM_MODE" | "TELEGRAM_WEBHOOK_URL" | "TELEGRAM_API_TIMEOUT_MS">;
+}): Router {
+  const router = Router();
+
+  router.post(
+    "/api/v1/projects/:projectId/intake-links",
+    requireAuth(),
+    requireCsrf,
+    async (request, response, next) => {
+      try {
+        const projectId = param(request.params.projectId);
+        const membership = await projectMembership(dependencies.prisma, projectId, request.user!.id);
+        requireRole(membership.role, ["OWNER", "COLLABORATOR"]);
+        const body = parseBody(CreateIntakeLinkSchema, request.body);
+        const link = await createIntakeLink(dependencies.prisma, {
+          ownerUserId: request.user!.id,
+          projectId,
+          expiresInHours: body.expiresInHours,
+        });
+        response.status(201).json(link);
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.post("/api/v1/intake-links", requireAuth(), requireCsrf, async (request, response, next) => {
+    try {
+      const body = parseBody(CreateIntakeLinkSchema, request.body);
+      if (body.projectId) {
+        const membership = await projectMembership(dependencies.prisma, body.projectId, request.user!.id);
+        requireRole(membership.role, ["OWNER", "COLLABORATOR"]);
+      }
+      response.status(201).json(
+        await createIntakeLink(dependencies.prisma, {
+          ownerUserId: request.user!.id,
+          ...(body.projectId ? { projectId: body.projectId } : {}),
+          expiresInHours: body.expiresInHours,
+        }),
+      );
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post(
+    "/api/v1/projects/:projectId/intake-links/:linkId/revoke",
+    requireAuth(),
+    requireCsrf,
+    async (request, response, next) => {
+      try {
+        const projectId = param(request.params.projectId);
+        const membership = await projectMembership(dependencies.prisma, projectId, request.user!.id);
+        requireRole(membership.role, ["OWNER", "COLLABORATOR"]);
+        const link = await revokeIntakeLink(dependencies.prisma, {
+          ownerUserId: request.user!.id,
+          linkId: param(request.params.linkId),
+        });
+        if (link.projectId !== projectId)
+          throw new AppError("INTAKE_LINK_NOT_FOUND", "The intake link was not found.", 404);
+        response.json({ revoked: true });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.post("/api/v1/public/intake/:token/start", async (request, response, next) => {
+    try {
+      const body = parseBody(PublicIntakeStartSchema, request.body);
+      const key = requiredKey(request.header("idempotency-key"));
+      response.status(201).json(
+        await startPublicIntake(dependencies.prisma, {
+          token: param(request.params.token),
+          projectName: body.projectName,
+          content: body.content,
+          idempotencyKey: key,
+          provider: dependencies.provider,
+          model: dependencies.model,
+        }),
+      );
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get("/api/v1/public/intake/sessions/:sessionId", async (request, response, next) => {
+    try {
+      response.json(
+        await getPublicIntakeSession(dependencies.prisma, {
+          sessionId: param(request.params.sessionId),
+          sessionToken: sessionToken(request),
+        }),
+      );
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get("/api/v1/public/intake/sessions/:sessionId/client-view", async (request, response, next) => {
+    try {
+      response.json(
+        await getPublicIntakeClientView(dependencies.prisma, {
+          sessionId: param(request.params.sessionId),
+          sessionToken: sessionToken(request),
+        }),
+      );
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post(
+    "/api/v1/public/intake/sessions/:sessionId/clarifications/:clarificationId",
+    async (request, response, next) => {
+      try {
+        const body = parseBody(z.object({ answer: z.string().min(1).max(2000) }), request.body);
+        response.json(
+          await answerPublicIntakeClarification(dependencies.prisma, {
+            sessionId: param(request.params.sessionId),
+            sessionToken: sessionToken(request),
+            clarificationId: param(request.params.clarificationId),
+            answer: body.answer,
+            provider: dependencies.provider,
+            model: dependencies.model,
+          }),
+        );
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.post("/api/v1/public/intake/sessions/:sessionId/messages", async (request, response, next) => {
+    try {
+      const body = parseBody(PublicIntakeMessageSchema, request.body);
+      response.status(201).json(
+        await submitPublicIntakeMessage(dependencies.prisma, {
+          sessionId: param(request.params.sessionId),
+          sessionToken: sessionToken(request),
+          content: body.content,
+          expectedStateVersion: body.expectedStateVersion,
+          ...(body.questionId ? { questionId: body.questionId } : {}),
+          idempotencyKey: requiredKey(request.header("idempotency-key")),
+          provider: dependencies.provider,
+          model: dependencies.model,
+        }),
+      );
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post("/api/v1/public/intake/sessions/:sessionId/skip", async (request, response, next) => {
+    try {
+      const body = parseBody(SkipInterviewQuestionSchema, request.body);
+      response.json(
+        await skipPublicIntakeQuestion(dependencies.prisma, {
+          sessionId: param(request.params.sessionId),
+          sessionToken: sessionToken(request),
+          expectedStateVersion: body.expectedStateVersion,
+          reason: body.reason,
+        }),
+      );
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post("/api/v1/public/intake/sessions/:sessionId/complete", async (request, response, next) => {
+    try {
+      const body = parseBody(CompleteInterviewSchema, request.body);
+      response.json(
+        await completePublicIntake(dependencies.prisma, {
+          sessionId: param(request.params.sessionId),
+          sessionToken: sessionToken(request),
+          expectedStateVersion: body.expectedStateVersion,
+        }),
+      );
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post(
+    "/api/v1/public/intake/:token/telegram-link",
+    async (request, response, next) => {
+      try {
+        const key = requiredKey(request.header("idempotency-key"));
+        const body = parseBody(
+          z.object({ projectName: z.string().min(1).max(120).optional() }).default({}),
+          request.body ?? {},
+        );
+        const result = await createPublicIntakeTelegramLinkFromToken(dependencies.prisma, {
+          token: param(request.params.token),
+          ...(body.projectName ? { projectName: body.projectName } : {}),
+          idempotencyKey: key,
+        });
+        const botUsername = await resolveTelegramUsername(dependencies.env);
+        response.status(201).json({
+          ...result,
+          telegram: {
+            ...result.telegram,
+            botUsername,
+            deepLink: `https://t.me/${encodeURIComponent(botUsername)}?start=${encodeURIComponent(result.telegram.token)}`,
+          },
+        });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.post(
+    "/api/v1/public/intake/sessions/:sessionId/telegram-link",
+    async (request, response, next) => {
+      try {
+        const result = await createPublicIntakeTelegramLinkFromSession(dependencies.prisma, {
+          sessionId: param(request.params.sessionId),
+          sessionToken: sessionToken(request),
+        });
+        const botUsername = await resolveTelegramUsername(dependencies.env);
+        response.status(201).json({
+          ...result,
+          telegram: {
+            ...result.telegram,
+            botUsername,
+            deepLink: `https://t.me/${encodeURIComponent(botUsername)}?start=${encodeURIComponent(result.telegram.token)}`,
+          },
+        });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.post(
+    "/api/v1/public/intake/sessions/:sessionId/claim",
+    requireAuth(),
+    requireCsrf,
+    async (request, response, next) => {
+      try {
+        response.json(
+          await claimPublicIntakeSession(dependencies.prisma, {
+            sessionId: param(request.params.sessionId),
+            sessionToken: sessionToken(request),
+            userId: request.user!.id,
+          }),
+        );
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  return router;
+}
+
+function param(value: string | string[] | undefined): string {
+  if (!value || Array.isArray(value))
+    throw new AppError("INVALID_PARAMETER", "The requested identifier is invalid.", 400);
+  return value;
+}
+
+function requiredKey(value: string | undefined): string {
+  if (!value || value.length > 200)
+    throw new AppError("IDEMPOTENCY_KEY_REQUIRED", "A valid Idempotency-Key is required.", 400);
+  return value;
+}
+
+function sessionToken(request: { header(name: string): string | undefined }): string {
+  const token = request.header("x-clarivo-intake-session");
+  if (!token) throw new AppError("INTAKE_SESSION_TOKEN_REQUIRED", "An intake session token is required.", 401);
+  return token;
+}
+
+async function resolveTelegramUsername(
+  env?: Pick<Env, "TELEGRAM_BOT_TOKEN" | "TELEGRAM_MODE" | "TELEGRAM_WEBHOOK_URL" | "TELEGRAM_API_TIMEOUT_MS">,
+): Promise<string> {
+  if (!env?.TELEGRAM_BOT_TOKEN) return "GetClarivoBot";
+  try {
+    const status = await getTelegramBotStatus(env);
+    return status.bot?.username ?? "GetClarivoBot";
+  } catch {
+    return "GetClarivoBot";
+  }
+}

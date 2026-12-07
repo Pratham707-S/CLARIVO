@@ -3,11 +3,9 @@ import request, { type Agent } from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
 import { createPrismaClient } from "../src/infrastructure/prisma.js";
+import { assertSafeDestructiveTestDatabase } from "./test-database-safety.js";
 
-const databaseUrl = process.env.DATABASE_URL ?? "";
-if (!databaseUrl.includes("localhost") && !databaseUrl.includes("127.0.0.1")) {
-  throw new Error("Integration tests require a local PostgreSQL DATABASE_URL.");
-}
+assertSafeDestructiveTestDatabase();
 
 const prisma = createPrismaClient();
 const app = createApp({ prisma });

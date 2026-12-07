@@ -13,6 +13,13 @@ import { egrrRouter } from "./http/routes/egrr.js";
 import { interviewRouter } from "./http/routes/interview.js";
 import { agreementRouter } from "./http/routes/agreement.js";
 import { telegramRouter } from "./http/routes/telegram.js";
+import { intakeRouter } from "./http/routes/intake.js";
+import { reportsRouter } from "./http/routes/reports.js";
+import { demoRouter } from "./http/routes/demo.js";
+import { technicalPlanningRouter } from "./http/routes/technical-planning.js";
+import { analystRouter } from "./http/routes/analyst.js";
+import { invitationsRouter } from "./http/routes/invitations.js";
+import { connectionsRouter } from "./http/routes/connections.js";
 
 export function createApp(
   options: { prisma?: ReturnType<typeof createPrismaClient>; aiProvider?: AIProvider } = {},
@@ -22,7 +29,9 @@ export function createApp(
   const provider = options.aiProvider ?? new GeminiProvider(env);
   const app = express();
   app.locals.prisma = prisma;
+  app.locals.provider = provider;
   app.disable("x-powered-by");
+  app.set("trust proxy", env.TRUST_PROXY === "true");
   app.use(requestId);
   app.use(express.json({ limit: "256kb" }));
   const origins = env.CORS_ORIGINS.split(",")
@@ -41,13 +50,20 @@ export function createApp(
     next();
   });
   app.use(healthRouter({ prisma }));
-  app.use(authRouter({ prisma, secureCookies: process.env.NODE_ENV === "production" }));
+  app.use(demoRouter({ prisma, secureCookies: env.NODE_ENV === "production" }));
+  app.use(authRouter({ prisma, secureCookies: env.NODE_ENV === "production" }));
+  app.use(invitationsRouter({ prisma, secureCookies: env.NODE_ENV === "production" }));
+  app.use(connectionsRouter({ prisma, secureCookies: env.NODE_ENV === "production" }));
   app.use(projectsRouter({ prisma }));
   app.use(analysisRouter({ prisma, provider, model: env.GEMINI_MODEL }));
-  app.use(egrrRouter({ prisma }));
+  app.use(technicalPlanningRouter({ prisma, provider, model: env.GEMINI_MODEL }));
+  app.use(analystRouter({ prisma, provider, model: env.GEMINI_MODEL }));
+  app.use(egrrRouter({ prisma, provider, model: env.GEMINI_MODEL }));
   app.use(interviewRouter({ prisma, provider, model: env.GEMINI_MODEL }));
   app.use(agreementRouter({ prisma }));
   app.use(telegramRouter({ prisma, env, provider }));
+  app.use(intakeRouter({ prisma, provider, model: env.GEMINI_MODEL, env }));
+  app.use(reportsRouter({ prisma }));
   app.use((_request, response) =>
     response.status(404).json({
       error: { code: "NOT_FOUND", message: "Route not found.", requestId: response.getHeader("x-request-id") },

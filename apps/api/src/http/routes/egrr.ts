@@ -1,5 +1,6 @@
 import { Router } from "express";
 import type { PrismaClient } from "@prisma/client";
+import { z } from "zod";
 import {
   ClarificationUpdateSchema,
   DependencyCreateSchema,
@@ -10,6 +11,7 @@ import {
   detectConflicts,
   createDependency,
   recomputeBlockers,
+  reviewDependency,
   reviseRequirement,
   reviewRequirement,
   updateClarification,
@@ -17,16 +19,18 @@ import {
 import { projectMembership, requireRole } from "../../application/projects.js";
 import { requireAuth, requireCsrf } from "../auth.js";
 import { AppError } from "../errors.js";
+import type { AIProvider } from "../../integrations/ai/provider.js";
 import { parseBody } from "../validation.js";
 
-export function egrrRouter(dependencies: { prisma: PrismaClient }): Router {
+export function egrrRouter(dependencies: { prisma: PrismaClient; provider?: AIProvider; model?: string }): Router {
   const router = Router();
   router.use("/api/v1/projects", requireAuth());
 
   router.get("/api/v1/projects/:projectId/requirements/:requirementId/history", async (request, response, next) => {
     try {
       const projectId = param(request.params.projectId);
-      await projectMembership(dependencies.prisma, projectId, request.user!.id);
+      const membership = await projectMembership(dependencies.prisma, projectId, request.user!.id);
+      requireRole(membership.role, ["OWNER", "COLLABORATOR"]);
       const requirement = await dependencies.prisma.requirement.findFirst({
         where: { id: param(request.params.requirementId), projectId },
         include: { versions: { orderBy: { version: "asc" } } },
@@ -130,6 +134,8 @@ export function egrrRouter(dependencies: { prisma: PrismaClient }): Router {
           status: body.status,
           ...(body.answer ? { answer: body.answer } : {}),
           ...(body.sourceMessageId ? { sourceMessageId: body.sourceMessageId } : {}),
+          ...(dependencies.provider ? { provider: dependencies.provider } : {}),
+          ...(dependencies.model ? { model: dependencies.model } : {}),
         });
         response.json({ clarification });
       } catch (error) {
@@ -154,7 +160,8 @@ export function egrrRouter(dependencies: { prisma: PrismaClient }): Router {
   router.get("/api/v1/projects/:projectId/conflicts", async (request, response, next) => {
     try {
       const projectId = param(request.params.projectId);
-      await projectMembership(dependencies.prisma, projectId, request.user!.id);
+      const membership = await projectMembership(dependencies.prisma, projectId, request.user!.id);
+      requireRole(membership.role, ["OWNER", "COLLABORATOR"]);
       response.json({
         conflicts: await dependencies.prisma.requirementConflict.findMany({
           where: { projectId },
@@ -194,7 +201,8 @@ export function egrrRouter(dependencies: { prisma: PrismaClient }): Router {
   router.get("/api/v1/projects/:projectId/dependencies", async (request, response, next) => {
     try {
       const projectId = param(request.params.projectId);
-      await projectMembership(dependencies.prisma, projectId, request.user!.id);
+      const membership = await projectMembership(dependencies.prisma, projectId, request.user!.id);
+      requireRole(membership.role, ["OWNER", "COLLABORATOR"]);
       response.json({
         dependencies: await dependencies.prisma.requirementDependency.findMany({
           where: { projectId },
@@ -205,6 +213,29 @@ export function egrrRouter(dependencies: { prisma: PrismaClient }): Router {
       next(error);
     }
   });
+
+  router.patch(
+    "/api/v1/projects/:projectId/dependencies/:dependencyId",
+    requireCsrf,
+    async (request, response, next) => {
+      try {
+        const projectId = param(request.params.projectId);
+        const membership = await projectMembership(dependencies.prisma, projectId, request.user!.id);
+        requireRole(membership.role, ["OWNER", "COLLABORATOR"]);
+        const body = parseBody(z.object({ status: z.enum(["VALIDATED", "REJECTED"]) }), request.body);
+        response.json({
+          dependency: await reviewDependency(dependencies.prisma, {
+            projectId,
+            dependencyId: param(request.params.dependencyId),
+            status: body.status,
+            userId: request.user!.id,
+          }),
+        });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
 
   router.post("/api/v1/projects/:projectId/blockers/recompute", requireCsrf, async (request, response, next) => {
     try {
@@ -222,7 +253,8 @@ export function egrrRouter(dependencies: { prisma: PrismaClient }): Router {
   router.get("/api/v1/projects/:projectId/blockers", async (request, response, next) => {
     try {
       const projectId = param(request.params.projectId);
-      await projectMembership(dependencies.prisma, projectId, request.user!.id);
+      const membership = await projectMembership(dependencies.prisma, projectId, request.user!.id);
+      requireRole(membership.role, ["OWNER", "COLLABORATOR"]);
       response.json({
         blockers: await dependencies.prisma.projectBlocker.findMany({
           where: { projectId, status: "OPEN" },
@@ -237,7 +269,8 @@ export function egrrRouter(dependencies: { prisma: PrismaClient }): Router {
   router.get("/api/v1/projects/:projectId/activity", async (request, response, next) => {
     try {
       const projectId = param(request.params.projectId);
-      await projectMembership(dependencies.prisma, projectId, request.user!.id);
+      const membership = await projectMembership(dependencies.prisma, projectId, request.user!.id);
+      requireRole(membership.role, ["OWNER", "COLLABORATOR"]);
       response.json({
         activity: await dependencies.prisma.auditEvent.findMany({
           where: { projectId },

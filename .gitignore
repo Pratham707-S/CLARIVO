@@ -5,5 +5,14 @@ dist/
 !.env.example
 coverage/
 .turbo/
+.pnpm-store/
+.vercel/
+.next/
+playwright-report/
+test-results/
+next-env.d.ts
 *.log
+*.tsbuildinfo
 .neon
+.vercel
+.env*

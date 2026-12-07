@@ -13,6 +13,7 @@ export async function evaluateReadiness(prisma: PrismaClient, input: ReadinessIn
       dependencies: { where: { status: "VALIDATED" } },
       blockers: { where: { status: "OPEN" } },
       briefDraft: true,
+      interviewSessions: { include: { questions: { where: { status: "SKIPPED" } } } },
     },
   });
   if (!project) throw new AppError("PROJECT_NOT_FOUND", "The requested project could not be found.", 404);
@@ -65,9 +66,13 @@ export async function evaluateReadiness(prisma: PrismaClient, input: ReadinessIn
       requirement.validationStatus === "INVALID";
     const suggested = requirement.classification === "SUGGESTED";
     const approved = requirement.approvalStatus === "APPROVED";
+    const shortDesc =
+      requirement.description.length > 72
+        ? `${requirement.description.slice(0, 69)}...`
+        : requirement.description;
     addCheck({
       code: `REQUIREMENT_${requirement.id}`,
-      label: `Requirement ${requirement.id}`,
+      label: shortDesc,
       passed: suggested || (!unresolved && approved && validEvidence.length > 0),
       blocking: !suggested,
       details: suggested
@@ -85,7 +90,7 @@ export async function evaluateReadiness(prisma: PrismaClient, input: ReadinessIn
         ? "Keep this suggestion outside the confirmed scope or resolve it explicitly."
         : approved && !unresolved && validEvidence.length > 0
           ? null
-          : `Review requirement ${requirement.id}.`,
+          : `Review "${shortDesc}".`,
     });
   }
 
@@ -103,6 +108,27 @@ export async function evaluateReadiness(prisma: PrismaClient, input: ReadinessIn
     evidenceIds: [],
     recommendedAction:
       highClarifications.length === 0 ? null : "Resolve every high-priority clarification with source evidence.",
+  });
+
+  const skippedQuestions = project.interviewSessions.flatMap((session) => session.questions);
+  const criticalSkippedQuestions = skippedQuestions.filter((question) => question.priority === "HIGH");
+  addCheck({
+    code: "SKIPPED_INTERVIEW_QUESTIONS",
+    label: "Skipped interview decisions",
+    passed: skippedQuestions.length === 0,
+    blocking: criticalSkippedQuestions.length > 0,
+    details:
+      skippedQuestions.length === 0
+        ? "No interview question has been left unanswered."
+        : `${skippedQuestions.length} interview question(s) still need a client decision.${criticalSkippedQuestions.length > 0 ? ` ${criticalSkippedQuestions.length} is critical.` : ""}`,
+    requirementIds: criticalSkippedQuestions.flatMap((question) =>
+      question.requirementId ? [question.requirementId] : [],
+    ),
+    evidenceIds: [],
+    recommendedAction:
+      skippedQuestions.length === 0
+        ? null
+        : "Revisit every skipped interview question before confirming the project plan.",
   });
 
   const openConflicts = project.requirements.flatMap((requirement) => requirement.conflicts);
@@ -181,13 +207,27 @@ export async function evaluateReadiness(prisma: PrismaClient, input: ReadinessIn
   });
 
   for (const blocker of project.blockers) {
+    const linkedRequirement = blocker.requirementId
+      ? project.requirements.find((r) => r.id === blocker.requirementId)
+      : undefined;
+    const isStaleRequirementBlocker =
+      blocker.kind === "REQUIREMENT" &&
+      linkedRequirement &&
+      linkedRequirement.classification !== "MISSING" &&
+      linkedRequirement.classification !== "UNCLEAR" &&
+      linkedRequirement.validationStatus !== "INVALID";
+    if (isStaleRequirementBlocker) continue;
     if (blocker.requirementId) blockingRequirementIds.add(blocker.requirementId);
+    const details =
+      linkedRequirement && blocker.description.includes(linkedRequirement.id)
+        ? blocker.description.replace(`Requirement ${linkedRequirement.id}`, `"${linkedRequirement.description.slice(0, 72)}"`)
+        : blocker.description;
     addCheck({
       code: `PROJECT_BLOCKER_${blocker.id}`,
       label: "Existing project blocker",
       passed: false,
       blocking: true,
-      details: blocker.description,
+      details,
       requirementIds: blocker.requirementId ? [blocker.requirementId] : [],
       evidenceIds: [],
       recommendedAction: "Resolve the existing project blocker before agreement.",

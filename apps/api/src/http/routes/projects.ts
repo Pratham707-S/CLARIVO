@@ -3,9 +3,74 @@ import type { PrismaClient, ProjectRole } from "@prisma/client";
 import { AddProjectMemberSchema, CreateProjectSchema, CreateSourceMessageSchema } from "@clarivo/contracts";
 import { executeIdempotent } from "../../application/idempotency.js";
 import { projectMembership, requireRole } from "../../application/projects.js";
+import { getProjectClientView } from "../../application/client-view.js";
 import { requireAuth, requireCsrf } from "../auth.js";
 import { AppError } from "../errors.js";
 import { parseBody } from "../validation.js";
+
+type ClientActionSession = {
+  id: string;
+  status: string;
+  stateVersion: number;
+  questions: Array<{ id: string; question: string }>;
+};
+
+type ClientActionClarification = { id: string; question: string };
+
+export function buildClientActions(
+  clarifications: ClientActionClarification[],
+  sessions: ClientActionSession[],
+  agreement: { id: string; status: string; snapshotId: string } | null,
+) {
+  const latestSession = sessions[0] ?? null;
+  const skippedQuestions = sessions.flatMap((session) => session.questions.map((question) => ({ question, session })));
+
+  return [
+    ...clarifications.map((item) => ({
+      id: `clarification:${item.id}`,
+      type: "ANSWER_CLARIFICATION",
+      status: "OPEN",
+      description: item.question,
+      sourceId: item.id,
+    })),
+    ...(latestSession
+      ? [
+          ...(latestSession.status === "COMPLETED"
+            ? []
+            : [
+                {
+                  id: `interview:${latestSession.id}`,
+                  type: "CONTINUE_INTERVIEW",
+                  status: "OPEN",
+                  description: "Continue the project discovery conversation.",
+                  sourceId: latestSession.id,
+                },
+              ]),
+          ...skippedQuestions.map(({ question, session }) => ({
+            id: `skipped-question:${question.id}`,
+            type: "REVISIT_SKIPPED_QUESTION",
+            status: "OPEN",
+            description: `You left this question open: ${question.question}`,
+            sourceId: question.id,
+            questionId: question.id,
+            sessionId: session.id,
+            expectedStateVersion: session.stateVersion,
+          })),
+        ]
+      : []),
+    ...(agreement && ["PENDING", "PARTIALLY_APPROVED"].includes(agreement.status)
+      ? [
+          {
+            id: `agreement:${agreement.id}`,
+            type: "REVIEW_BRIEF",
+            status: "OPEN",
+            description: "Review the shared project brief.",
+            sourceId: agreement.snapshotId,
+          },
+        ]
+      : []),
+  ];
+}
 
 export function projectsRouter(dependencies: { prisma: PrismaClient }): Router {
   const router = Router();
@@ -22,18 +87,32 @@ export function projectsRouter(dependencies: { prisma: PrismaClient }): Router {
         `project:create:${user.id}`,
         key,
         async (transaction) => {
+          const connection = await transaction.developerClientConnection.findFirst({
+            where: { clientId: user.id, status: "ACTIVE" },
+            select: { developerId: true },
+          });
           const project = await transaction.project.create({
-            data: { name: body.name, members: { create: { userId: user.id, role: "OWNER" } } },
+            data: {
+              name: body.name,
+              members: {
+                create: connection
+                  ? [
+                      { userId: connection.developerId, role: "OWNER" },
+                      { userId: user.id, role: "CLIENT" },
+                    ]
+                  : [{ userId: user.id, role: "OWNER" }],
+              },
+            },
           });
           await transaction.auditEvent.create({
             data: {
               projectId: project.id,
               actorId: user.id,
               action: "PROJECT_CREATED",
-              metadata: { name: project.name },
+              metadata: { name: project.name, connectedDeveloperId: connection?.developerId ?? null },
             },
           });
-          return { project: { id: project.id, name: project.name, role: "OWNER" } };
+          return { project: { id: project.id, name: project.name, role: connection ? "CLIENT" : "OWNER" } };
         },
       );
       response.status(201).json(result);
@@ -44,10 +123,39 @@ export function projectsRouter(dependencies: { prisma: PrismaClient }): Router {
 
   router.get("/api/v1/projects", async (request, response, next) => {
     try {
+      const portal = readPortal(request.query.portal);
+      const allowedRoles: ProjectRole[] = portal === "client" ? ["CLIENT"] : ["OWNER", "COLLABORATOR"];
+      const [memberships, activeClientConnection] = await Promise.all([
+        dependencies.prisma.projectMember.findMany({
+          where: { userId: request.user!.id },
+          select: { role: true },
+        }),
+        portal === "developer"
+          ? dependencies.prisma.developerClientConnection.findFirst({
+              where: { clientId: request.user!.id, status: "ACTIVE" },
+              select: { id: true },
+            })
+          : Promise.resolve(null),
+      ]);
+      const hasAllowedMembership = memberships.some((membership) => allowedRoles.includes(membership.role));
+      if (
+        (memberships.length > 0 && !hasAllowedMembership) ||
+        (portal === "developer" && activeClientConnection && !hasAllowedMembership)
+      ) {
+        throw new AppError(
+          portal === "client" ? "CLIENT_PORTAL_ROLE_REQUIRED" : "DEVELOPER_PORTAL_ROLE_REQUIRED",
+          portal === "client"
+            ? "This account has no authorized client project."
+            : "This account has no authorized developer project.",
+          403,
+        );
+      }
       const projects = await dependencies.prisma.project.findMany({
-        where: { members: { some: { userId: request.user!.id } } },
+        where: { members: { some: { userId: request.user!.id, role: { in: allowedRoles } } } },
         orderBy: { createdAt: "desc" },
-        include: { members: { where: { userId: request.user!.id }, select: { role: true } } },
+        include: {
+          members: { where: { userId: request.user!.id, role: { in: allowedRoles } }, select: { role: true } },
+        },
       });
       response.json({
         projects: projects.map((project) => ({
@@ -64,7 +172,8 @@ export function projectsRouter(dependencies: { prisma: PrismaClient }): Router {
 
   router.get("/api/v1/projects/:projectId", async (request, response, next) => {
     try {
-      await projectMembership(dependencies.prisma, request.params.projectId, request.user!.id);
+      const membership = await projectMembership(dependencies.prisma, request.params.projectId, request.user!.id);
+      requireRole(membership.role, ["OWNER", "COLLABORATOR"]);
       const project = await dependencies.prisma.project.findUnique({
         where: { id: request.params.projectId },
         include: {
@@ -82,6 +191,123 @@ export function projectsRouter(dependencies: { prisma: PrismaClient }): Router {
           messages: project.messages,
         },
       });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get("/api/v1/projects/:projectId/overview", async (request, response, next) => {
+    try {
+      const projectId = readParam(request.params.projectId);
+      const membership = await projectMembership(dependencies.prisma, projectId, request.user!.id);
+      requireRole(membership.role, ["OWNER", "COLLABORATOR"]);
+      const [project, requirements, interviews, blockers, brief, reportJob, activity] = await Promise.all([
+        dependencies.prisma.project.findUnique({
+          where: { id: projectId },
+          select: { id: true, name: true, createdAt: true, updatedAt: true },
+        }),
+        dependencies.prisma.requirement.findMany({
+          where: { projectId },
+          select: { classification: true, approvalStatus: true },
+        }),
+        dependencies.prisma.interviewSession.findMany({
+          where: { projectId },
+          orderBy: { updatedAt: "desc" },
+          take: 5,
+          select: {
+            id: true,
+            status: true,
+            stateVersion: true,
+            updatedAt: true,
+            turns: {
+              orderBy: { createdAt: "desc" },
+              take: 1,
+              select: { sourceMessage: { select: { channel: true } } },
+            },
+          },
+        }),
+        dependencies.prisma.projectBlocker.findMany({
+          where: { projectId, status: "OPEN" },
+          select: { id: true, requirementId: true, kind: true, description: true },
+        }),
+        dependencies.prisma.briefDraft.findUnique({ where: { projectId } }),
+        dependencies.prisma.reportJob.findFirst({
+          where: { projectId },
+          orderBy: { createdAt: "desc" },
+          select: { id: true, status: true, attempts: true, errorCode: true, updatedAt: true },
+        }),
+        dependencies.prisma.auditEvent.findMany({ where: { projectId }, orderBy: { createdAt: "desc" }, take: 20 }),
+      ]);
+      response.json({
+        project,
+        requirementCounts: countClassifications(requirements),
+        interviews: interviews.map(({ turns, ...interview }) => ({
+          ...interview,
+          channel: turns[0]?.sourceMessage?.channel ?? "website",
+        })),
+        blockers,
+        brief,
+        reportJob,
+        activity,
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get("/api/v1/projects/:projectId/client-view", async (request, response, next) => {
+    try {
+      const projectId = readParam(request.params.projectId);
+      const membership = await projectMembership(dependencies.prisma, projectId, request.user!.id);
+      if (membership.role !== "CLIENT")
+        throw new AppError("FORBIDDEN", "This view is available to the assigned client only.", 403);
+      response.json(await getProjectClientView(dependencies.prisma, { projectId, clientUserId: request.user!.id }));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get("/api/v1/projects/:projectId/actions", async (request, response, next) => {
+    try {
+      const projectId = readParam(request.params.projectId);
+      const membership = await projectMembership(dependencies.prisma, projectId, request.user!.id);
+      if (membership.role !== "CLIENT")
+        throw new AppError("FORBIDDEN", "This view is available to the assigned client only.", 403);
+      const clientMemberCount = await dependencies.prisma.projectMember.count({
+        where: { projectId, role: "CLIENT" },
+      });
+      const sessionClientFilter =
+        clientMemberCount === 1
+          ? { OR: [{ clientUserId: request.user!.id }, { clientUserId: null }] }
+          : { clientUserId: request.user!.id };
+      const [clarifications, sessions, agreement] = await Promise.all([
+        dependencies.prisma.clarification.findMany({
+          where: { projectId, status: "OPEN" },
+          orderBy: [{ priority: "asc" }, { createdAt: "asc" }],
+        }),
+        dependencies.prisma.interviewSession.findMany({
+          where: {
+            projectId,
+            ...sessionClientFilter,
+            status: { in: ["ACTIVE", "PAUSED", "NEEDS_HUMAN_REVIEW", "COMPLETED"] },
+          },
+          orderBy: { updatedAt: "desc" },
+          include: {
+            questions: {
+              where: { status: "SKIPPED" },
+              orderBy: { sequence: "desc" },
+              take: 10,
+              select: { id: true, question: true },
+            },
+          },
+        }),
+        dependencies.prisma.projectAgreement.findFirst({
+          where: { projectId },
+          orderBy: { createdAt: "desc" },
+          select: { id: true, status: true, snapshotId: true },
+        }),
+      ]);
+      response.json({ actions: buildClientActions(clarifications, sessions, agreement) });
     } catch (error) {
       next(error);
     }
@@ -166,10 +392,23 @@ export function projectsRouter(dependencies: { prisma: PrismaClient }): Router {
   return router;
 }
 
+function countClassifications(requirements: Array<{ classification: string }>) {
+  return requirements.reduce<Record<string, number>>((counts, requirement) => {
+    counts[requirement.classification] = (counts[requirement.classification] ?? 0) + 1;
+    return counts;
+  }, {});
+}
+
 function readParam(value: string | string[] | undefined): string {
   if (!value || Array.isArray(value))
     throw new AppError("INVALID_PROJECT_ID", "The project identifier is invalid.", 400);
   return value;
+}
+
+function readPortal(value: unknown): "developer" | "client" {
+  if (value === undefined) return "developer";
+  if (value === "developer" || value === "client") return value;
+  throw new AppError("INVALID_PORTAL", "The requested portal is invalid.", 400);
 }
 
 function isUniqueConstraint(error: unknown): boolean {

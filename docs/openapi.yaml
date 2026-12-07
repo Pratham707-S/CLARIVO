@@ -2,6 +2,97 @@ openapi: 3.0.3
 info:
   title: CLARIVO API
   version: 0.1.0
+servers:
+  - url: http://localhost:3000
+    description: Local development
+  - url: https://api.example.com
+    description: Replace with the authorized deployment URL
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: clarivo_session
+  schemas:
+    ApiError:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, requestId]
+          properties:
+            code: { type: string }
+            message: { type: string }
+            requestId: { type: string }
+    GuestEvidence:
+      type: object
+      required:
+        [sourceMessageId, quotation, startOffset, endOffset, validationStatus, semanticSupport, validationReason]
+      properties:
+        sourceMessageId: { type: string, example: guest-request }
+        quotation: { type: string }
+        startOffset: { type: integer, minimum: 0 }
+        endOffset: { type: integer, minimum: 0 }
+        validationStatus: { type: string, enum: [VALID, INVALID] }
+        semanticSupport: { type: boolean }
+        validationReason: { type: string, nullable: true }
+    GuestRequirement:
+      type: object
+      required: [description, category, classification, evidence, unresolvedDecisions]
+      properties:
+        description: { type: string }
+        category: { type: string, enum: [FUNCTIONAL, NON_FUNCTIONAL, DELIVERABLE] }
+        classification: { type: string, enum: [CONFIRMED, UNCLEAR, MISSING, SUGGESTED] }
+        evidence:
+          type: array
+          items: { $ref: "#/components/schemas/GuestEvidence" }
+        unresolvedDecisions:
+          type: array
+          items: { type: string }
+    GuestAnalysisResponse:
+      type: object
+      required:
+        [
+          originalRequest,
+          projectObjective,
+          confirmedRequirements,
+          unclearRequirements,
+          missingDecisions,
+          suggestedRequirements,
+          deliverablesChecklist,
+          clarificationQuestions,
+          editableBrief,
+          copyReadyBrief,
+        ]
+      properties:
+        originalRequest: { type: string }
+        projectObjective: { type: string, nullable: true }
+        confirmedRequirements:
+          type: array
+          items: { $ref: "#/components/schemas/GuestRequirement" }
+        unclearRequirements:
+          type: array
+          items: { $ref: "#/components/schemas/GuestRequirement" }
+        missingDecisions:
+          type: array
+          items: { type: string }
+        suggestedRequirements:
+          type: array
+          items: { $ref: "#/components/schemas/GuestRequirement" }
+        deliverablesChecklist:
+          type: array
+          items: { type: string }
+        clarificationQuestions:
+          type: array
+          items:
+            type: object
+            required: [question, priority]
+            properties:
+              question: { type: string }
+              priority: { type: string, enum: [HIGH, MEDIUM, LOW] }
+        editableBrief: { type: object, additionalProperties: true }
+        copyReadyBrief: { type: string }
 paths:
   /health/live:
     get:
@@ -33,11 +124,140 @@ paths:
               properties:
                 request: { type: string, minLength: 20, maxLength: 20000 }
       responses:
-        "200": { description: Stateless evidence-gated project brief }
+        "200":
+          description: Stateless evidence-gated project brief
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GuestAnalysisResponse" }
         "400": { description: Invalid or too-short request }
         "429": { description: Guest rate limit or concurrency limit }
         "502": { description: Invalid AI provider output }
         "503": { description: Provider timeout, quota, or unavailable service }
+  /api/v1/intake-links:
+    post:
+      summary: Create a reusable capability-bound public intake link
+      security: [{ sessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                projectId: { type: string }
+                expiresInHours: { type: integer, minimum: 1, maximum: 720, default: 168 }
+      responses:
+        "201": { description: Intake token returned once }
+        "401": { description: Authentication required }
+        "403": { description: CSRF or role authorization failure }
+  /api/v1/projects/{projectId}/intake-links:
+    post:
+      summary: Create an intake link for an existing project
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: projectId, in: path, required: true, schema: { type: string } }
+      responses:
+        "201": { description: Intake token returned once }
+        "401": { description: Authentication required }
+        "404": { description: Project not found or inaccessible }
+  /api/v1/public/intake/{token}/start:
+    post:
+      summary: Start a capability-bound client discovery session
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string } }
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [projectName, content]
+              properties:
+                projectName: { type: string, minLength: 1, maxLength: 200 }
+                content: { type: string, minLength: 20, maxLength: 100000 }
+      responses:
+        "201": { description: Interview session and first AI response }
+        "403": { description: Intake link invalid, expired or revoked }
+        "409": { description: Duplicate or conflicting initialization request }
+  /api/v1/public/intake/sessions/{sessionId}:
+    get:
+      summary: Retrieve an authorized public intake session
+      parameters:
+        - { name: sessionId, in: path, required: true, schema: { type: string } }
+        - { name: X-Clarivo-Intake-Session, in: header, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Interview state and current question }
+        "401": { description: Session capability token required }
+        "403": { description: Session invalid or revoked }
+  /api/v1/public/intake/sessions/{sessionId}/messages:
+    post:
+      summary: Submit one client message to the autonomous interview
+      parameters:
+        - { name: sessionId, in: path, required: true, schema: { type: string } }
+        - { name: X-Clarivo-Intake-Session, in: header, required: true, schema: { type: string } }
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string } }
+      responses:
+        "201": { description: AI response, updated requirements and draft report state }
+        "409": { description: Duplicate, stale or concurrent response }
+        "503": { description: Provider or processing failure }
+  /api/v1/public/intake/sessions/{sessionId}/complete:
+    post:
+      summary: Complete an authorized public discovery interview
+      parameters:
+        - { name: sessionId, in: path, required: true, schema: { type: string } }
+        - { name: X-Clarivo-Intake-Session, in: header, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Completed interview and refreshed draft report }
+        "409": { description: Stale state or interview is not active }
+  /api/v1/projects/{projectId}/overview:
+    get:
+      summary: Retrieve an authorized developer project overview
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: projectId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Project counts, interviews, blockers, report and activity }
+        "401": { description: Authentication required }
+        "404": { description: Project not found or inaccessible }
+  /api/v1/projects/{projectId}/client-view:
+    get:
+      summary: Retrieve the assigned client's permitted project view
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: projectId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Client-safe project, interview, requirement and agreement data }
+        "403": { description: Assigned client access required }
+  /api/v1/projects/{projectId}/actions:
+    get:
+      summary: Retrieve authoritative client actions
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: projectId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Open client actions derived from project records }
+        "403": { description: Assigned client access required }
+  /api/v1/projects/{projectId}/report:
+    get:
+      summary: Retrieve the automatic draft report and processing state
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: projectId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Draft report and durable processing state }
+  /api/v1/projects/{projectId}/report/jobs/{jobId}/retry:
+    post:
+      summary: Retry an authorized failed report job
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: projectId, in: path, required: true, schema: { type: string } }
+        - { name: jobId, in: path, required: true, schema: { type: string } }
+        - { name: Idempotency-Key, in: header, required: false, schema: { type: string } }
+      responses:
+        "200": { description: Report retry result }
+        "403": { description: Developer role required }
+        "409": { description: Job already processing }
   /api/v1/projects/{projectId}/readiness:
     get:
       summary: Evaluate backend-owned project readiness

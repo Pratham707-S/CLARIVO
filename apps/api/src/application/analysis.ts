@@ -106,7 +106,7 @@ function formatGuestBrief(
 
 export async function runProjectAnalysis(
   dependencies: Dependencies,
-  input: { projectId: string; idempotencyKey: string },
+  input: { projectId: string; idempotencyKey: string; force?: boolean },
 ) {
   const messages = await dependencies.prisma.sourceMessage.findMany({
     where: { projectId: input.projectId },
@@ -120,10 +120,12 @@ export async function runProjectAnalysis(
     )
     .digest("hex");
   const scope = `analysis:start:${input.projectId}`;
-  const completedForSameSource = await dependencies.prisma.analysisRun.findFirst({
-    where: { projectId: input.projectId, requestHash, status: "SUCCEEDED" },
-    orderBy: { completedAt: "desc" },
-  });
+  const completedForSameSource = input.force
+    ? null
+    : await dependencies.prisma.analysisRun.findFirst({
+        where: { projectId: input.projectId, requestHash, status: "SUCCEEDED" },
+        orderBy: { completedAt: "desc" },
+      });
   if (completedForSameSource) {
     const [requirementCount, invalidEvidenceCount] = await Promise.all([
       dependencies.prisma.requirement.count({ where: { projectId: input.projectId } }),
@@ -258,21 +260,7 @@ async function persistAnalysis(
       let existingRequirement = await transaction.requirement.findFirst({
         where: {
           projectId,
-          OR: [
-            { description: candidate.description },
-            ...(candidate.evidence[0]
-              ? [
-                  {
-                    evidence: {
-                      some: {
-                        sourceMessageId: candidate.evidence[0].sourceMessageId,
-                        quotation: candidate.evidence[0].quotation,
-                      },
-                    },
-                  },
-                ]
-              : []),
-          ],
+          description: candidate.description,
         },
         include: { evidence: true },
       });
@@ -285,7 +273,30 @@ async function persistAnalysis(
           projectRequirements.find((item) => isSemanticallySimilar(item.description, candidate.description)) ?? null;
       }
       if (existingRequirement) {
-        const newEvidence = [];
+        const existingTokens = tokenizeDescription(existingRequirement.description);
+        const candidateTokens = tokenizeDescription(candidate.description);
+        let addedTokens = 0;
+        for (const token of candidateTokens) {
+          if (!existingTokens.has(token)) addedTokens += 1;
+        }
+        const materiallyExtends =
+          candidate.description.trim() !== existingRequirement.description.trim() &&
+          addedTokens >= 2 &&
+          validations.some((v) => v.status === "VALID");
+
+        const targetVersion = materiallyExtends ? existingRequirement.version + 1 : existingRequirement.version;
+        const newEvidence: Array<{
+          requirementId: string;
+          sourceMessageId: string;
+          quotation: string;
+          startOffset: number;
+          endOffset: number;
+          version: number;
+          validationStatus: "VALID" | "INVALID";
+          semanticSupport: boolean;
+          sourceContentHash: string;
+          validationReason?: string;
+        }> = [];
         for (const [index, evidence] of normalizedEvidence.entries()) {
           const validation = validations[index]!;
           const current = existingRequirement.evidence.find(
@@ -294,7 +305,7 @@ async function persistAnalysis(
               item.sourceMessageId === evidence.sourceMessageId &&
               item.quotation === evidence.quotation,
           );
-          if (current && current.validationStatus === "INVALID" && validation.status === "VALID")
+          if (!materiallyExtends && current && current.validationStatus === "INVALID" && validation.status === "VALID")
             await transaction.requirementEvidence.update({
               where: { id: current.id },
               data: {
@@ -306,35 +317,102 @@ async function persistAnalysis(
                 validationReason: null,
               },
             });
-          else if (!current)
+          else if (!current || materiallyExtends)
             newEvidence.push({
               requirementId: existingRequirement.id,
               ...evidence,
-              version: existingRequirement.version,
+              version: targetVersion,
               validationStatus: validation.status,
               semanticSupport: validation.semanticSupport,
               sourceContentHash: validation.sourceContentHash,
               ...(validation.reason ? { validationReason: validation.reason } : {}),
             });
         }
-        if (existingRequirement.approvalStatus === "PENDING")
+
+        if (materiallyExtends) {
+          // Preserve prior-version evidence on the new version and record a full RequirementVersion
+          const priorValidEvidence = existingRequirement.evidence.filter(
+            (ev) =>
+              ev.version === existingRequirement.version &&
+              !newEvidence.some(
+                (ne) => ne.sourceMessageId === ev.sourceMessageId && ne.quotation === ev.quotation,
+              ),
+          );
+          const nextValidationStatus =
+            validations.length === 0
+              ? "UNVALIDATED"
+              : validEvidence.length === validations.length
+                ? "VALID"
+                : "INVALID";
           await transaction.requirement.update({
             where: { id: existingRequirement.id },
             data: {
+              description: candidate.description,
+              version: targetVersion,
+              approvalStatus: "PENDING",
               classification,
-              validationStatus:
-                validations.length === 0
-                  ? "UNVALIDATED"
-                  : validEvidence.length === validations.length
-                    ? "VALID"
-                    : "INVALID",
+              validationStatus: nextValidationStatus,
               unresolvedDecisions: candidate.unresolvedDecisions,
               dependencyCandidates: candidate.dependencyCandidates,
               contradictionCandidates: candidate.contradictionCandidates,
               clarificationStatus: candidate.unresolvedDecisions.length > 0 ? "OPEN" : "DISMISSED",
             },
           });
-        if (newEvidence.length > 0) await transaction.requirementEvidence.createMany({ data: newEvidence });
+          await transaction.requirementVersion.create({
+            data: {
+              requirementId: existingRequirement.id,
+              version: targetVersion,
+              description: candidate.description,
+              classification,
+              validationStatus: nextValidationStatus,
+              approvalStatus: "PENDING",
+              snapshot: {
+                description: candidate.description,
+                classification,
+                changeReason: "Materially extended from new client evidence.",
+              },
+            },
+          });
+          if (existingRequirement.approvalStatus === "APPROVED") {
+            await transaction.projectAgreement.updateMany({
+              where: { projectId, status: { in: ["APPROVED", "PARTIALLY_APPROVED"] } },
+              data: { status: "INVALIDATED" },
+            });
+          }
+          const carryOver = priorValidEvidence.map((ev) => ({
+            requirementId: existingRequirement.id,
+            sourceMessageId: ev.sourceMessageId,
+            quotation: ev.quotation,
+            startOffset: ev.startOffset,
+            endOffset: ev.endOffset,
+            version: targetVersion,
+            validationStatus: ev.validationStatus,
+            semanticSupport: ev.semanticSupport,
+            sourceContentHash: ev.sourceContentHash,
+          }));
+          if (carryOver.length + newEvidence.length > 0) {
+            await transaction.requirementEvidence.createMany({ data: [...carryOver, ...newEvidence] });
+          }
+        } else {
+          if (existingRequirement.approvalStatus === "PENDING")
+            await transaction.requirement.update({
+              where: { id: existingRequirement.id },
+              data: {
+                classification,
+                validationStatus:
+                  validations.length === 0
+                    ? "UNVALIDATED"
+                    : validEvidence.length === validations.length
+                      ? "VALID"
+                      : "INVALID",
+                unresolvedDecisions: candidate.unresolvedDecisions,
+                dependencyCandidates: candidate.dependencyCandidates,
+                contradictionCandidates: candidate.contradictionCandidates,
+                clarificationStatus: candidate.unresolvedDecisions.length > 0 ? "OPEN" : "DISMISSED",
+              },
+            });
+          if (newEvidence.length > 0) await transaction.requirementEvidence.createMany({ data: newEvidence });
+        }
         continue;
       }
       const requirement = await transaction.requirement.create({
@@ -482,7 +560,7 @@ async function persistAnalysis(
   });
 }
 
-function isSemanticallySimilar(first: string, second: string): boolean {
+function tokenizeDescription(value: string): Set<string> {
   const stopWords = new Set([
     "the",
     "and",
@@ -500,20 +578,23 @@ function isSemanticallySimilar(first: string, second: string): boolean {
     "are",
     "was",
   ]);
-  const tokenize = (value: string) =>
-    new Set(
-      (value.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
-        .map((token) => (token.length > 4 && token.endsWith("s") ? token.slice(0, -1) : token))
-        .filter((token) => token.length > 2 && !stopWords.has(token)),
-    );
-  const a = tokenize(first);
-  const b = tokenize(second);
+  return new Set(
+    (value.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
+      .map((token) => (token.length > 4 && token.endsWith("s") ? token.slice(0, -1) : token))
+      .filter((token) => token.length > 2 && !stopWords.has(token)),
+  );
+}
+
+function isSemanticallySimilar(first: string, second: string): boolean {
+  const a = tokenizeDescription(first);
+  const b = tokenizeDescription(second);
   if (a.size === 0 || b.size === 0) return first.trim().toLowerCase() === second.trim().toLowerCase();
   let overlap = 0;
   for (const token of a) if (b.has(token)) overlap += 1;
   const minSize = Math.min(a.size, b.size);
+  const maxSize = Math.max(a.size, b.size);
   const unionSize = a.size + b.size - overlap;
-  return (minSize >= 2 && overlap === minSize) || overlap / unionSize >= 0.67;
+  return (minSize >= 2 && overlap === minSize && maxSize - minSize <= 2) || overlap / unionSize >= 0.67;
 }
 
 function isUniqueConstraint(error: unknown): boolean {

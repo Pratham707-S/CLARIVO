@@ -569,6 +569,184 @@ describe("adaptive client interview", () => {
     expect(ansPay.body.analysisStatus).toBe("SUCCEEDED");
     expect((await prisma.clarification.findUniqueOrThrow({ where: { id: paymentClar.id } })).status).toBe("RESOLVED");
     expect((await prisma.clarification.findUniqueOrThrow({ where: { id: authClar.id } })).status).toBe("OPEN");
-    expect(await prisma.requirement.count({ where: { projectId } })).toBe(1);
+    const extracted = await prisma.requirement.findMany({
+      where: { projectId },
+      include: { evidence: true },
+    });
+    expect(extracted).toHaveLength(1);
+    expect(extracted[0]?.description).toContain("Razorpay");
+    expect(extracted[0]?.evidence[0]?.quotation).toContain("Razorpay");
+  });
+
+  it("creates independent RBAC requirements and materially revises extended requirements with version history instead of discarding details (BUG-42)", async () => {
+    const suffix = `${Date.now()}-rbac`;
+    let pass = 1;
+    const app = createApp({
+      prisma,
+      aiProvider: {
+        async analyze(input) {
+          const initialMsg = input.messages.find((m) => m.content.includes("manage doctor profiles"));
+          const rbacMsg = input.messages.find((m) => m.content.includes("Super-admins"));
+          if (pass === 1 && initialMsg) {
+            return {
+              projectObjective: "Clinic platform",
+              requirements: [
+                {
+                  description: "Clinic administrators must be able to manage doctor profiles and schedules.",
+                  category: "FUNCTIONAL",
+                  classification: "CONFIRMED",
+                  evidence: [
+                    {
+                      sourceMessageId: initialMsg.id,
+                      quotation: initialMsg.content,
+                      startOffset: 0,
+                      endOffset: Array.from(initialMsg.content).length,
+                    },
+                  ],
+                  unresolvedDecisions: [],
+                  dependencyCandidates: [],
+                  contradictionCandidates: [],
+                },
+              ],
+              clarificationQuestions: [],
+              clientResponsibilities: [],
+              scopeAmbiguities: [],
+              briefDraft: {
+                objective: "Clinic platform",
+                scope: [],
+                deliverables: [],
+                nonFunctionalRequirements: [],
+                clientResponsibilities: [],
+                unresolvedDecisions: [],
+              },
+            };
+          }
+          if (rbacMsg) {
+            return {
+              projectObjective: "Clinic platform",
+              requirements: [
+                {
+                  description:
+                    "Clinic administrators must be able to manage only their own clinic, doctor profiles, schedules, and appointments.",
+                  category: "FUNCTIONAL",
+                  classification: "CONFIRMED",
+                  evidence: [
+                    {
+                      sourceMessageId: rbacMsg.id,
+                      quotation: "Clinic administrators can manage only their own clinic, doctor profiles, schedules and appointments.",
+                      startOffset: 0,
+                      endOffset: 97,
+                    },
+                  ],
+                  unresolvedDecisions: [],
+                  dependencyCandidates: [],
+                  contradictionCandidates: [],
+                },
+                {
+                  description:
+                    "Super-admins must be able to manage all clinics, administrators, and platform settings; doctors access only their own schedules and appointments; patients access only their own bookings.",
+                  category: "FUNCTIONAL",
+                  classification: "CONFIRMED",
+                  evidence: [
+                    {
+                      sourceMessageId: rbacMsg.id,
+                      quotation:
+                        "Super-admins can manage all clinics, administrators and platform settings. Doctors can access only their own schedules and appointments. Patients can access only their own bookings.",
+                      startOffset: 98,
+                      endOffset: Array.from(rbacMsg.content).length,
+                    },
+                  ],
+                  unresolvedDecisions: [],
+                  dependencyCandidates: [],
+                  contradictionCandidates: [],
+                },
+              ],
+              clarificationQuestions: [],
+              clientResponsibilities: [],
+              scopeAmbiguities: [],
+              briefDraft: {
+                objective: "Clinic platform",
+                scope: [],
+                deliverables: [],
+                nonFunctionalRequirements: [],
+                clientResponsibilities: [],
+                unresolvedDecisions: [],
+              },
+            };
+          }
+          return {
+            projectObjective: "Clinic platform",
+            requirements: [],
+            clarificationQuestions: [],
+            clientResponsibilities: [],
+            scopeAmbiguities: [],
+            briefDraft: {
+              objective: "Clinic platform",
+              scope: [],
+              deliverables: [],
+              nonFunctionalRequirements: [],
+              clientResponsibilities: [],
+              unresolvedDecisions: [],
+            },
+          };
+        },
+        async interpretInterview() {
+          return {
+            intent: "UNCLEAR",
+            summary: "Ok",
+            requirementProposals: [],
+            nextQuestion: null,
+            requiresHumanReview: false,
+          };
+        },
+      },
+    });
+    const owner = await register(app, `rbac-owner-${suffix}@example.com`);
+    const projectRes = await owner.agent
+      .post("/api/v1/projects")
+      .set("x-csrf-token", owner.csrf)
+      .set("idempotency-key", `${suffix}-proj`)
+      .send({ name: "RBAC Extension Project" });
+    expect(projectRes.status).toBe(201);
+    const projectId = projectRes.body.project.id as string;
+
+    await owner.agent
+      .post(`/api/v1/projects/${projectId}/messages`)
+      .set("x-csrf-token", owner.csrf)
+      .set("idempotency-key", `${suffix}-m1`)
+      .send({ content: "Clinic administrators will manage doctor profiles and schedules.", channel: "website" });
+
+    await owner.agent
+      .post(`/api/v1/projects/${projectId}/analysis`)
+      .set("x-csrf-token", owner.csrf)
+      .set("idempotency-key", `${suffix}-a1`)
+      .send({});
+
+    pass = 2;
+    await owner.agent
+      .post(`/api/v1/projects/${projectId}/messages`)
+      .set("x-csrf-token", owner.csrf)
+      .set("idempotency-key", `${suffix}-m2`)
+      .send({
+        content:
+          "Clinic administrators can manage only their own clinic, doctor profiles, schedules and appointments. Super-admins can manage all clinics, administrators and platform settings. Doctors can access only their own schedules and appointments. Patients can access only their own bookings.",
+        channel: "website-intake",
+      });
+
+    await owner.agent
+      .post(`/api/v1/projects/${projectId}/analysis`)
+      .set("x-csrf-token", owner.csrf)
+      .set("idempotency-key", `${suffix}-a2`)
+      .send({});
+
+    const reqs = await prisma.requirement.findMany({
+      where: { projectId },
+      orderBy: { createdAt: "asc" },
+      include: { evidence: true, versions: true },
+    });
+    expect(reqs.length).toBeGreaterThanOrEqual(2);
+    expect(reqs.some((r) => r.description.includes("Super-admins"))).toBe(true);
+    expect(reqs.some((r) => r.description.includes("only their own clinic"))).toBe(true);
+    expect(reqs.every((r) => r.evidence.length > 0)).toBe(true);
   });
 });

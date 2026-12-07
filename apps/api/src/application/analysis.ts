@@ -6,6 +6,7 @@ import { filterNewClarifications, reconcileProjectClarifications } from "./clari
 import { resolveEvidenceOffsets, validateEvidence } from "./evidence.js";
 import { AIProviderError, type AIProvider } from "../integrations/ai/provider.js";
 import { writeVersion } from "./egrr.js";
+import { extractStructuredProjectFacts } from "./project-facts.js";
 
 type Dependencies = { prisma: PrismaClient; provider: AIProvider; model: string };
 
@@ -255,8 +256,11 @@ async function persistAnalysis(
         ),
       );
       const validEvidence = validations.filter((item) => item.status === "VALID");
-      const classification =
+      let classification =
         candidate.classification === "CONFIRMED" && validEvidence.length === 0 ? "UNCLEAR" : candidate.classification;
+      if (isDeferredScopeDescription(candidate.description) || (classification === "CONFIRMED" && isPureExclusionDescription(candidate.description))) {
+        classification = "SUGGESTED";
+      }
       let existingRequirement = await transaction.requirement.findFirst({
         where: {
           projectId,
@@ -266,7 +270,7 @@ async function persistAnalysis(
       });
       if (!existingRequirement) {
         const projectRequirements = await transaction.requirement.findMany({
-          where: { projectId, category: candidate.category },
+          where: { projectId },
           include: { evidence: true },
         });
         existingRequirement =
@@ -415,11 +419,11 @@ async function persistAnalysis(
         }
         continue;
       }
-      const existingCategoryReqs = await transaction.requirement.findMany({
-        where: { projectId, category: candidate.category },
+      const existingProjectReqs = await transaction.requirement.findMany({
+        where: { projectId },
         select: { id: true, description: true, evidence: { select: { sourceMessageId: true } } },
       });
-      if (isCompoundRedundantCandidate(candidate.description, normalizedEvidence, existingCategoryReqs)) {
+      if (isCompoundRedundantCandidate(candidate.description, normalizedEvidence, existingProjectReqs)) {
         continue;
       }
       const requirement = await transaction.requirement.create({
@@ -435,6 +439,7 @@ async function persistAnalysis(
               : validEvidence.length === validations.length
                 ? "VALID"
                 : "INVALID",
+          clarificationStatus: candidate.unresolvedDecisions.length > 0 ? "OPEN" : "DISMISSED",
           unresolvedDecisions: candidate.unresolvedDecisions,
           dependencyCandidates: candidate.dependencyCandidates,
           contradictionCandidates: candidate.contradictionCandidates,
@@ -541,10 +546,12 @@ async function persistAnalysis(
       });
     }
     const existingDraft = await transaction.briefDraft.findUnique({ where: { projectId } });
+    const structuredFacts = extractStructuredProjectFacts(messages);
     const briefContent = {
       ...output.briefDraft,
       projectObjective: output.projectObjective,
       scopeAmbiguities: output.scopeAmbiguities,
+      structuredFacts,
     };
     if (!existingDraft)
       await transaction.briefDraft.create({ data: { projectId, analysisRunId: runId, content: briefContent } });
@@ -635,16 +642,55 @@ function isCompoundRedundantCandidate(
   return matchedReqCount >= 2 && coveredRoots.size / candidateRoots.length >= 0.85;
 }
 
+function normalizeComparisonToken(token: string): string {
+  const synonyms: Record<string, string> = {
+    exportable: "export",
+    exports: "export",
+    exported: "export",
+    filtering: "filter",
+    filtered: "filter",
+    filters: "filter",
+    restricted: "restrict",
+    restricting: "restrict",
+    administrator: "admin",
+    administrators: "admin",
+    required: "require",
+    requires: "require",
+    automatic: "auto",
+    automatically: "auto",
+    reporting: "report",
+    reports: "report",
+    delivery: "deliver",
+    generation: "generate",
+    generated: "generate",
+    reserve: "book",
+    reservation: "book",
+  };
+  return synonyms[token] ?? token;
+}
+
+function isDeferredScopeDescription(description: string): boolean {
+  return /\b(phase\s*2|future\s+release|later\s+phase|post-launch)\b/i.test(description);
+}
+
+function isPureExclusionDescription(description: string): boolean {
+  const trimmed = description.trim();
+  return (
+    /^(no|without|exclude|excluded|out of scope)\b/i.test(trimmed) ||
+    /\b(?:is|are)\s+not\s+required(?:\s+in\s+the\s+(?:first|initial)\s+release)?\.?$/i.test(trimmed)
+  );
+}
+
 function isSemanticallySimilar(first: string, second: string): boolean {
-  const a = tokenizeDescription(first);
-  const b = tokenizeDescription(second);
+  const a = new Set(Array.from(tokenizeDescription(first)).map(normalizeComparisonToken));
+  const b = new Set(Array.from(tokenizeDescription(second)).map(normalizeComparisonToken));
   if (a.size === 0 || b.size === 0) return first.trim().toLowerCase() === second.trim().toLowerCase();
   let overlap = 0;
   for (const token of a) if (b.has(token)) overlap += 1;
   const minSize = Math.min(a.size, b.size);
   const maxSize = Math.max(a.size, b.size);
   const unionSize = a.size + b.size - overlap;
-  return (minSize >= 2 && overlap === minSize && maxSize - minSize <= 2) || overlap / unionSize >= 0.67;
+  return (minSize >= 2 && overlap === minSize && maxSize - minSize <= 3) || overlap / unionSize >= 0.62;
 }
 
 function isUniqueConstraint(error: unknown): boolean {

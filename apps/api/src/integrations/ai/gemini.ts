@@ -739,8 +739,9 @@ function buildPrompt(input: AIAnalysisInput, maxChars: number): string {
 
 Extraction rules:
 - Do NOT extract conversational meta-instructions addressed to CLARIVO itself (such as "guide me step by step" or "explain simply") as product requirements.
-- Consolidate semantically duplicate statements across messages into a single requirement rather than creating duplicates.
+- Consolidate semantically duplicate statements across messages into a single requirement rather than creating duplicates, even if they span functional and non-functional phrasing.
 - Classify explicitly deferred or future-phase items (e.g., "Phase 2", "later", "future release") as SUGGESTED rather than CONFIRMED.
+- Do NOT classify pure negative exclusions or out-of-scope statements (e.g., "No separate mobile app required", "No WhatsApp or SMS in the first release") as CONFIRMED build requirements; record exclusions in scopeAmbiguities instead.
 - Reconcile earlier open questions against later messages: if a later source message clearly answers an earlier question, do NOT list it again in clarificationQuestions or unresolvedDecisions.
 - Return JSON matching the requested schema. A CONFIRMED requirement must include exact evidence from one of the supplied source messages. If evidence is absent or ambiguous, use UNCLEAR, MISSING, or SUGGESTED. Dependency candidates are hypotheses only. Prioritize clarification questions by project risk.
 

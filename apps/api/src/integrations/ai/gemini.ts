@@ -383,7 +383,7 @@ export class GeminiProvider implements AIProvider {
               temperature: 0.1,
             },
           }),
-          this.env.GEMINI_TIMEOUT_MS,
+          attemptTimeoutMs(attempt, this.env.GEMINI_MAX_ATTEMPTS, this.env.GEMINI_TIMEOUT_MS),
         );
         const parsed = JSON.parse(response.text ?? "");
         const result = AnalysisOutputSchema.safeParse(parsed);
@@ -393,7 +393,7 @@ export class GeminiProvider implements AIProvider {
       } catch (error) {
         lastError = error;
         if (error instanceof AIProviderError && !error.retryable) throw error;
-        if (attempt < this.env.GEMINI_MAX_ATTEMPTS && isTransient(error)) await delay(100 * 2 ** (attempt - 1));
+        if (attempt < this.env.GEMINI_MAX_ATTEMPTS && isTransient(error)) await delay(retryBackoffMs(attempt));
         else break;
       }
     }
@@ -434,7 +434,7 @@ export class GeminiProvider implements AIProvider {
               temperature: 0.1,
             },
           }),
-          this.env.GEMINI_TIMEOUT_MS,
+          attemptTimeoutMs(attempt, this.env.GEMINI_MAX_ATTEMPTS, this.env.GEMINI_TIMEOUT_MS),
         );
         let rawValue: unknown;
         try {
@@ -474,7 +474,7 @@ export class GeminiProvider implements AIProvider {
       } catch (error) {
         lastError = error;
         if (error instanceof AIProviderError && !error.retryable) throw error;
-        if (attempt < this.env.GEMINI_MAX_ATTEMPTS && isTransient(error)) await delay(100 * 2 ** (attempt - 1));
+        if (attempt < this.env.GEMINI_MAX_ATTEMPTS && isTransient(error)) await delay(retryBackoffMs(attempt));
         else break;
       }
     }
@@ -526,7 +526,7 @@ export class GeminiProvider implements AIProvider {
               temperature: 0.2,
             },
           }),
-          this.env.GEMINI_TIMEOUT_MS,
+          attemptTimeoutMs(attempt, this.env.GEMINI_MAX_ATTEMPTS, this.env.GEMINI_TIMEOUT_MS),
         );
         const parsed = AnalystResponseSchema.safeParse(JSON.parse(response.text ?? ""));
         if (!parsed.success)
@@ -545,7 +545,7 @@ export class GeminiProvider implements AIProvider {
       } catch (error) {
         lastError = error;
         if (error instanceof AIProviderError && !error.retryable) throw error;
-        if (attempt < this.env.GEMINI_MAX_ATTEMPTS && isTransient(error)) await delay(100 * 2 ** (attempt - 1));
+        if (attempt < this.env.GEMINI_MAX_ATTEMPTS && isTransient(error)) await delay(retryBackoffMs(attempt));
         else break;
       }
     }
@@ -596,7 +596,7 @@ export class GeminiProvider implements AIProvider {
               temperature: 0.1,
             },
           }),
-          this.env.GEMINI_TIMEOUT_MS,
+          attemptTimeoutMs(attempt, this.env.GEMINI_MAX_ATTEMPTS, this.env.GEMINI_TIMEOUT_MS),
         );
         const parsed = TechnicalPlanOutputSchema.safeParse(JSON.parse(response.text ?? ""));
         if (!parsed.success)
@@ -615,7 +615,7 @@ export class GeminiProvider implements AIProvider {
       } catch (error) {
         lastError = error;
         if (error instanceof AIProviderError && !error.retryable) throw error;
-        if (attempt < this.env.GEMINI_MAX_ATTEMPTS && isTransient(error)) await delay(100 * 2 ** (attempt - 1));
+        if (attempt < this.env.GEMINI_MAX_ATTEMPTS && isTransient(error)) await delay(retryBackoffMs(attempt));
         else break;
       }
     }
@@ -806,9 +806,23 @@ function isTransient(error: unknown): boolean {
     text.includes("500") ||
     text.includes("502") ||
     text.includes("503") ||
+    text.includes("504") ||
     text.includes("timeout") ||
+    text.includes("unavailable") ||
+    text.includes("overloaded") ||
+    text.includes("econnreset") ||
+    text.includes("etimedout") ||
+    text.includes("fetch failed") ||
     text.includes("resource_exhausted")
   );
+}
+
+function attemptTimeoutMs(attempt: number, maxAttempts: number, configuredMs: number): number {
+  return attempt < maxAttempts ? Math.min(configuredMs, 15000) : configuredMs;
+}
+
+function retryBackoffMs(attempt: number): number {
+  return 450 * 2 ** (attempt - 1);
 }
 
 function isQuotaError(error: unknown): boolean {

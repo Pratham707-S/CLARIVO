@@ -10,7 +10,12 @@ import { AIProviderError } from "../integrations/ai/provider.js";
 import { enqueueReportRefresh } from "./report.js";
 import { runProjectAnalysis } from "./analysis.js";
 
-type InterviewDependencies = { prisma: PrismaClient; provider: AIProvider; model: string };
+type InterviewDependencies = {
+  prisma: PrismaClient;
+  provider: AIProvider;
+  model: string;
+  backgroundAnalysis?: boolean;
+};
 
 const priorityRank: Record<"HIGH" | "MEDIUM" | "LOW", number> = { HIGH: 0, MEDIUM: 1, LOW: 2 };
 
@@ -100,7 +105,7 @@ export async function submitInterviewResponse(
   try {
     const context = await dependencies.prisma.interviewSession.findUnique({
       where: { id: input.sessionId },
-      include: { turns: { orderBy: { sequence: "asc" }, take: 20 } },
+      include: { turns: { orderBy: { sequence: "desc" }, take: 10 } },
     });
     if (!context) throw new AppError("INTERVIEW_NOT_FOUND", "The requested interview could not be found.", 404);
     const questionRecord = response.questionId
@@ -110,13 +115,13 @@ export async function submitInterviewResponse(
     const requirements = await dependencies.prisma.requirement.findMany({
       where: { projectId: context.projectId },
       orderBy: { createdAt: "asc" },
-      take: 50,
+      take: 30,
       select: { id: true, description: true, classification: true, unresolvedDecisions: true },
     });
     const recentSourceMessages = await dependencies.prisma.sourceMessage.findMany({
       where: { projectId: context.projectId },
       orderBy: { createdAt: "desc" },
-      take: 12,
+      take: 6,
       select: { id: true, channel: true, content: true },
     });
     const providerStartedAt = Date.now();
@@ -128,10 +133,10 @@ export async function submitInterviewResponse(
           response: input.content,
           responseSourceMessageId: response.sourceMessageId,
           requirements,
-          previousTurns: context.turns.map((turn) => ({ role: turn.role, content: turn.content })),
+          previousTurns: [...context.turns].reverse().map((turn) => ({ role: turn.role, content: turn.content })),
           recentSourceMessages: recentSourceMessages.reverse().map((message) => ({
             ...message,
-            content: message.content.slice(0, 1200),
+            content: message.content.slice(0, 700),
           })),
         })
       : fallbackInterpretation();
@@ -549,20 +554,45 @@ async function finalizeResponse(
   )
     await ensureNextQuestion(prisma, input.sessionId);
   let session = await getInterviewView(prisma, input.sessionId);
+  const runInBackground =
+    dependencies.backgroundAnalysis ?? (process.env.NODE_ENV !== "test" && process.env.VITEST !== "true");
   let analysisStatus: "SUCCEEDED" | "FAILED" | "IN_PROGRESS" = "SUCCEEDED";
-  try {
-    await runProjectAnalysis(
-      dependencies,
-      { projectId: result.projectId, idempotencyKey: `interview-analysis-${input.sessionId}-${session.stateVersion}` },
-    );
-  } catch (error) {
-    analysisStatus = error instanceof AppError && error.code === "ANALYSIS_IN_PROGRESS" ? "IN_PROGRESS" : "FAILED";
+  let report: Awaited<ReturnType<typeof enqueueReportRefresh>> | null = null;
+
+  const runDownstream = async () => {
+    try {
+      await runProjectAnalysis(dependencies, {
+        projectId: result.projectId,
+        idempotencyKey: `interview-analysis-${input.sessionId}-${session.stateVersion}`,
+      });
+    } catch (error) {
+      if (!(error instanceof AppError && error.code === "ANALYSIS_IN_PROGRESS")) {
+        throw error;
+      }
+    }
+    if (interpretation.intent !== "CONTRADICTORY" && !interpretation.requiresHumanReview) {
+      await ensureNextQuestion(prisma, input.sessionId);
+    }
+    return enqueueReportRefresh(prisma, result.projectId, session.stateVersion);
+  };
+
+  if (runInBackground) {
+    analysisStatus = "IN_PROGRESS";
+    setImmediate(() => {
+      void runDownstream().catch((error) => {
+        console.warn("[interview] Background downstream analysis failed:", error instanceof Error ? error.message : error);
+      });
+    });
+  } else {
+    try {
+      report = await runDownstream();
+      session = await getInterviewView(prisma, input.sessionId);
+    } catch (error) {
+      analysisStatus = error instanceof AppError && error.code === "ANALYSIS_IN_PROGRESS" ? "IN_PROGRESS" : "FAILED";
+      report = await enqueueReportRefresh(prisma, result.projectId, session.stateVersion);
+    }
   }
-  if (interpretation.intent !== "CONTRADICTORY" && !interpretation.requiresHumanReview) {
-    await ensureNextQuestion(prisma, input.sessionId);
-    session = await getInterviewView(prisma, input.sessionId);
-  }
-  const report = await enqueueReportRefresh(prisma, result.projectId, session.stateVersion);
+
   const requirements = await prisma.requirement.findMany({
     where: { projectId: result.projectId },
     orderBy: { createdAt: "asc" },

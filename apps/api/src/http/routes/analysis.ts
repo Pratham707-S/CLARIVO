@@ -2,6 +2,7 @@ import { Router } from "express";
 import type { PrismaClient, Prisma } from "@prisma/client";
 import { z } from "zod";
 import { analyzeGuestRequest, runProjectAnalysis } from "../../application/analysis.js";
+import { ensureCanonicalBriefDraft } from "../../application/brief.js";
 import { reconcileProjectClarifications } from "../../application/clarification-reconciliation.js";
 import { GuestAnalysisRequestSchema, GuestAnalysisResponseSchema } from "@clarivo/contracts";
 import { projectMembership, requireRole } from "../../application/projects.js";
@@ -117,7 +118,7 @@ export function analysisRouter(dependencies: { prisma: PrismaClient; provider: A
       const projectId = readParam(request.params.projectId);
       const membership = await projectMembership(dependencies.prisma, projectId, request.user!.id);
       requireRole(membership.role, ["OWNER", "COLLABORATOR"]);
-      const brief = await dependencies.prisma.briefDraft.findUnique({ where: { projectId } });
+      const brief = await ensureCanonicalBriefDraft(dependencies.prisma, projectId);
       if (!brief) throw new AppError("BRIEF_NOT_FOUND", "A project brief has not been generated yet.", 404);
       response.json({ brief });
     } catch (error) {

@@ -38,6 +38,7 @@ import {
   type TechnicalPlanView,
 } from "@/lib/api/endpoints";
 import { clearStoredIntakeSession } from "@/lib/client/intake-session-store";
+import { ClarivoApiError } from "@/lib/api/errors";
 
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
@@ -91,7 +92,11 @@ export function BriefWorkspaceClient() {
         snapshotsResult,
         agreementResult,
       ] = await Promise.all([
-        clarivoApi.projects.brief(projectId),
+        clarivoApi.projects
+          .brief(projectId)
+          .catch((err) =>
+            err instanceof ClarivoApiError && err.status === 404 ? { brief: null } : Promise.reject(err),
+          ),
         clarivoApi.projects.requirements(projectId),
         clarivoApi.projects.clarifications(projectId),
         clarivoApi.projects.conflicts(projectId),
@@ -292,8 +297,31 @@ export function BriefWorkspaceClient() {
             <FileText className="mx-auto h-9 w-9 text-[#7047EB]" />
             <h2 className="mt-3 text-lg font-bold">No brief has been generated yet</h2>
             <p className="mt-1 text-sm text-[#526080]">
-              Run project analysis from Discovery Studio before reviewing a structured brief.
+              Run project analysis from Discovery Studio to extract requirements and generate your structured brief
+              before sharing a snapshot.
             </p>
+            <div className="mt-5 flex flex-wrap justify-center gap-3">
+              <Link
+                href={
+                  data.selectedProjectId
+                    ? `/dashboard/discovery?projectId=${encodeURIComponent(data.selectedProjectId)}`
+                    : "/dashboard/discovery"
+                }
+                className="inline-flex items-center gap-2 rounded-xl bg-[linear-gradient(135deg,#2563EB_0%,#7047EB_100%)] px-4 py-2 text-xs font-semibold text-white shadow-sm hover:brightness-105"
+              >
+                Open Discovery Studio
+              </Link>
+              <Link
+                href={
+                  data.selectedProjectId
+                    ? `/dashboard/readiness?projectId=${encodeURIComponent(data.selectedProjectId)}`
+                    : "/dashboard/readiness"
+                }
+                className="inline-flex items-center gap-2 rounded-xl border border-indigo-200 bg-white px-4 py-2 text-xs font-semibold text-[#5b21b6] hover:bg-indigo-50"
+              >
+                Check Readiness
+              </Link>
+            </div>
           </GlassCard>
         ) : (
           <>
@@ -480,15 +508,11 @@ export function BriefWorkspaceClient() {
                       <div className="grid grid-cols-2 gap-2 text-[11.5px]">
                         <div className="rounded-lg bg-white/80 p-2">
                           <p className="text-[#526080]">Developer</p>
-                          <p className="font-bold text-[#10152E]">
-                            {latestDeveloperDecision?.decision ?? "PENDING"}
-                          </p>
+                          <p className="font-bold text-[#10152E]">{latestDeveloperDecision?.decision ?? "PENDING"}</p>
                         </div>
                         <div className="rounded-lg bg-white/80 p-2">
                           <p className="text-[#526080]">Client</p>
-                          <p className="font-bold text-[#10152E]">
-                            {latestClientDecision?.decision ?? "PENDING"}
-                          </p>
+                          <p className="font-bold text-[#10152E]">{latestClientDecision?.decision ?? "PENDING"}</p>
                         </div>
                       </div>
                       <div className="space-y-2 pt-1">

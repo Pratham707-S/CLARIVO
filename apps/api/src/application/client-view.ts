@@ -1,6 +1,7 @@
 import type { PrismaClient } from "@prisma/client";
 import { reconcileProjectClarifications } from "./clarification-reconciliation.js";
 import { evaluateReadiness } from "./readiness.js";
+import { ensureCanonicalBriefDraft } from "./brief.js";
 
 const CLIENT_SAFE_AUDIT_ACTIONS = [
   "INTERVIEW_SESSION_CREATED",
@@ -32,9 +33,7 @@ function normalizeBriefDraft(
 ) {
   if (!briefDraft) return null;
   const content =
-    briefDraft.content && typeof briefDraft.content === "object"
-      ? (briefDraft.content as Record<string, unknown>)
-      : {};
+    briefDraft.content && typeof briefDraft.content === "object" ? (briefDraft.content as Record<string, unknown>) : {};
   return {
     id: briefDraft.id,
     projectId: briefDraft.projectId,
@@ -96,7 +95,7 @@ export async function getProjectClientView(
       where: { projectId: input.projectId, status: "OPEN" },
       orderBy: [{ priority: "asc" }, { createdAt: "asc" }],
     }),
-    prisma.briefDraft.findUnique({ where: { projectId: input.projectId } }),
+    ensureCanonicalBriefDraft(prisma, input.projectId),
     prisma.briefSnapshot.findFirst({ where: { projectId: input.projectId }, orderBy: { version: "desc" } }),
     prisma.projectAgreement.findFirst({
       where: { projectId: input.projectId },
@@ -185,7 +184,9 @@ export async function getProjectClientView(
       ? {
           status: readiness.status,
           blockingCount: readiness.checks.filter((c) => !c.passed && c.blocking).length,
-          pendingApprovalCount: requirements.filter((r) => r.classification !== "SUGGESTED" && r.approvalStatus !== "APPROVED").length,
+          pendingApprovalCount: requirements.filter(
+            (r) => r.classification !== "SUGGESTED" && r.approvalStatus !== "APPROVED",
+          ).length,
         }
       : null,
     activity,

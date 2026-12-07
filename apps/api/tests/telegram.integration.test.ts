@@ -5,6 +5,7 @@ import { assertSafeDestructiveTestDatabase } from "./test-database-safety.js";
 import {
   createTelegramLinkToken,
   processTelegramUpdate,
+  recoverTelegramUpdates,
   revokeTelegramConnection,
   TelegramPollingRunner,
   type TelegramPollingClient,
@@ -82,6 +83,59 @@ describe("Telegram interview integration", () => {
     await runner.start();
     expect(processed).toEqual([9901]);
     expect(client.calls).toBe(1);
+  });
+
+  it("recovers a stale accepted update after a simulated restart and stops at the retry limit", async () => {
+    const provider = new MockAIProvider({
+      projectObjective: "Recovery test",
+      requirements: [],
+      clarificationQuestions: [],
+      clientResponsibilities: [],
+      scopeAmbiguities: [],
+      briefDraft: {
+        objective: "Recovery test",
+        scope: [],
+        deliverables: [],
+        nonFunctionalRequirements: [],
+        clientResponsibilities: [],
+        unresolvedDecisions: [],
+      },
+    });
+    const bot = new FakeTelegramBot();
+    await prisma.telegramUpdate.create({
+      data: {
+        updateId: 9903,
+        payload: { update_id: 9903, message: { message_id: 3, text: "/start", chat: { id: 9904 } } },
+        status: "PROCESSING",
+        attempts: 1,
+        receivedAt: new Date(Date.now() - 120_000),
+      },
+    });
+    const recovered = await recoverTelegramUpdates(prisma, bot, provider, "test-model", {
+      warn: () => undefined,
+      info: () => undefined,
+    });
+    expect(recovered).toBe(1);
+    expect(await prisma.telegramUpdate.findUnique({ where: { updateId: 9903 } })).toMatchObject({
+      status: "PROCESSED",
+      attempts: 2,
+    });
+    expect(bot.messages.at(-1)?.text).toContain("not linked");
+
+    await prisma.telegramUpdate.create({
+      data: {
+        updateId: 9905,
+        payload: { update_id: 9905, message: { message_id: 5, text: "/start", chat: { id: 9906 } } },
+        status: "FAILED",
+        attempts: 3,
+        errorCode: "AI_UNAVAILABLE",
+      },
+    });
+    expect(await recoverTelegramUpdates(prisma, bot, provider, "test-model")).toBe(0);
+    expect(await prisma.telegramUpdate.findUnique({ where: { updateId: 9905 } })).toMatchObject({
+      status: "FAILED",
+      attempts: 3,
+    });
   });
 
   it("keeps an authorized Telegram connection after a fresh Prisma client", async () => {
@@ -303,9 +357,7 @@ describe("Telegram interview integration", () => {
       update_id: 8004,
       message: { message_id: 4, text: "/start", chat: { id: 77001 }, from: { id: 55 } },
     });
-    expect(
-      await prisma.sourceMessage.count({ where: { projectId: projectA.id, content: "/start" } }),
-    ).toBe(0);
+    expect(await prisma.sourceMessage.count({ where: { projectId: projectA.id, content: "/start" } })).toBe(0);
 
     // /status reports active project
     await processTelegramUpdate(prisma, bot, provider, {
@@ -388,9 +440,7 @@ describe("Telegram interview integration", () => {
     expect(started.telegram.token).toBeTruthy();
 
     // Public Telegram flow MUST NOT grant CLIENT membership
-    expect(
-      await prisma.projectMember.count({ where: { projectId: started.project.id, role: "CLIENT" } }),
-    ).toBe(0);
+    expect(await prisma.projectMember.count({ where: { projectId: started.project.id, role: "CLIENT" } })).toBe(0);
 
     // 2. Connect Telegram chat using the public intake Telegram token
     const bot = new FakeTelegramBot();

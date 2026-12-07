@@ -1,7 +1,19 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Bell, CheckCircle2, LockKeyhole, Puzzle, RefreshCw, Send, Settings, ShieldCheck, Users } from "lucide-react";
+import {
+  Bell,
+  Check,
+  CheckCircle2,
+  Copy,
+  LockKeyhole,
+  Puzzle,
+  RefreshCw,
+  Send,
+  Settings,
+  ShieldCheck,
+  Users,
+} from "lucide-react";
 import {
   DeveloperProjectShell,
   EmptyProjectState,
@@ -27,6 +39,9 @@ export function SettingsWorkspaceClient() {
   >([]);
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteResult, setInviteResult] = useState<string | null>(null);
+  const [inviteUrl, setInviteUrl] = useState<string | null>(null);
+  const [inviteCopied, setInviteCopied] = useState(false);
+  const [inviteCopyError, setInviteCopyError] = useState<string | null>(null);
   const [developerLink, setDeveloperLink] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -61,10 +76,18 @@ export function SettingsWorkspaceClient() {
   async function inviteClient() {
     if (!data.selectedProjectId || !inviteEmail.trim()) return;
     setInviteResult(null);
+    setInviteUrl(null);
+    setInviteCopied(false);
+    setInviteCopyError(null);
     setError(null);
     try {
       const result = await clarivoApi.invitations.create(data.selectedProjectId, inviteEmail.trim());
       setInviteEmail("");
+      if (result.invitation?.url) {
+        const fullUrl =
+          typeof window !== "undefined" ? `${window.location.origin}${result.invitation.url}` : result.invitation.url;
+        setInviteUrl(fullUrl);
+      }
       setInviteResult(
         result.member
           ? `Existing client added: ${result.member.user.email}`
@@ -74,6 +97,18 @@ export function SettingsWorkspaceClient() {
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : "The invitation could not be created.");
+    }
+  }
+
+  async function copyInviteUrl() {
+    if (!inviteUrl) return;
+    setInviteCopyError(null);
+    try {
+      await navigator.clipboard.writeText(inviteUrl);
+      setInviteCopied(true);
+      setTimeout(() => setInviteCopied(false), 2500);
+    } catch {
+      setInviteCopyError("Clipboard access was blocked. Copy the invitation link above manually.");
     }
   }
 
@@ -169,12 +204,26 @@ export function SettingsWorkspaceClient() {
                 </div>
                 <div className="mt-5 border-t border-indigo-100/70 pt-4">
                   <p className="text-sm font-bold text-[#10152E]">Reusable client onboarding</p>
-                  <p className="mt-1 text-xs text-[#526080]">Share one secure link so authorized clients can connect once and create future projects with you.</p>
+                  <p className="mt-1 text-xs text-[#526080]">
+                    Share one secure link so authorized clients can connect once and create future projects with you.
+                  </p>
                   <div className="mt-3 flex flex-wrap gap-2">
-                    <GradientButton onClick={() => void createDeveloperLink()}>Create client connection link</GradientButton>
-                    {developerLink ? <button type="button" onClick={() => void navigator.clipboard?.writeText(developerLink)} className="rounded-xl border border-indigo-200 bg-white/75 px-3 py-2 text-xs font-semibold text-[#4F46E5]">Copy link</button> : null}
+                    <GradientButton onClick={() => void createDeveloperLink()}>
+                      Create client connection link
+                    </GradientButton>
+                    {developerLink ? (
+                      <button
+                        type="button"
+                        onClick={() => void navigator.clipboard?.writeText(developerLink)}
+                        className="rounded-xl border border-indigo-200 bg-white/75 px-3 py-2 text-xs font-semibold text-[#4F46E5]"
+                      >
+                        Copy link
+                      </button>
+                    ) : null}
                   </div>
-                  {developerLink ? <p className="mt-2 break-all text-xs text-emerald-700">Link ready: {developerLink}</p> : null}
+                  {developerLink ? (
+                    <p className="mt-2 break-all text-xs text-emerald-700">Link ready: {developerLink}</p>
+                  ) : null}
                   <div className="my-5 border-t border-indigo-100/70" />
                   <p className="text-sm font-bold text-[#10152E]">Invite client</p>
                   <p className="mt-1 text-xs text-[#526080]">
@@ -193,10 +242,28 @@ export function SettingsWorkspaceClient() {
                     </GradientButton>
                   </div>
                   {inviteResult ? (
-                    <p className="mt-3 flex items-start gap-2 text-xs font-semibold text-emerald-700">
-                      <CheckCircle2 className="h-4 w-4 shrink-0" />
-                      {inviteResult}
-                    </p>
+                    <div className="mt-3 space-y-2 rounded-xl border border-emerald-200 bg-emerald-50/80 p-3">
+                      <p className="flex items-start gap-2 text-xs font-semibold text-emerald-800">
+                        <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+                        <span>{inviteResult}</span>
+                      </p>
+                      {inviteUrl ? (
+                        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                          <code className="flex-1 break-all rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5 text-[11px] text-[#10152E]">
+                            {inviteUrl}
+                          </code>
+                          <button
+                            type="button"
+                            onClick={() => void copyInviteUrl()}
+                            className="inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-50"
+                          >
+                            {inviteCopied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                            <span>{inviteCopied ? "Copied!" : "Copy link"}</span>
+                          </button>
+                        </div>
+                      ) : null}
+                      {inviteCopyError ? <p className="text-[11px] text-rose-700">{inviteCopyError}</p> : null}
+                    </div>
                   ) : null}
                 </div>
               </GlassCard>

@@ -125,11 +125,23 @@ export function projectsRouter(dependencies: { prisma: PrismaClient }): Router {
     try {
       const portal = readPortal(request.query.portal);
       const allowedRoles: ProjectRole[] = portal === "client" ? ["CLIENT"] : ["OWNER", "COLLABORATOR"];
-      const memberships = await dependencies.prisma.projectMember.findMany({
-        where: { userId: request.user!.id },
-        select: { role: true },
-      });
-      if (memberships.length > 0 && !memberships.some((membership) => allowedRoles.includes(membership.role))) {
+      const [memberships, activeClientConnection] = await Promise.all([
+        dependencies.prisma.projectMember.findMany({
+          where: { userId: request.user!.id },
+          select: { role: true },
+        }),
+        portal === "developer"
+          ? dependencies.prisma.developerClientConnection.findFirst({
+              where: { clientId: request.user!.id, status: "ACTIVE" },
+              select: { id: true },
+            })
+          : Promise.resolve(null),
+      ]);
+      const hasAllowedMembership = memberships.some((membership) => allowedRoles.includes(membership.role));
+      if (
+        (memberships.length > 0 && !hasAllowedMembership) ||
+        (portal === "developer" && activeClientConnection && !hasAllowedMembership)
+      ) {
         throw new AppError(
           portal === "client" ? "CLIENT_PORTAL_ROLE_REQUIRED" : "DEVELOPER_PORTAL_ROLE_REQUIRED",
           portal === "client"
@@ -249,9 +261,7 @@ export function projectsRouter(dependencies: { prisma: PrismaClient }): Router {
       const membership = await projectMembership(dependencies.prisma, projectId, request.user!.id);
       if (membership.role !== "CLIENT")
         throw new AppError("FORBIDDEN", "This view is available to the assigned client only.", 403);
-      response.json(
-        await getProjectClientView(dependencies.prisma, { projectId, clientUserId: request.user!.id }),
-      );
+      response.json(await getProjectClientView(dependencies.prisma, { projectId, clientUserId: request.user!.id }));
     } catch (error) {
       next(error);
     }

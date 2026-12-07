@@ -16,6 +16,8 @@ import {
 import type { AIProvider } from "./ai/provider.js";
 
 type TelegramUpdate = ReturnType<typeof TelegramWebhookUpdateSchema.parse>;
+const TELEGRAM_MAX_PROCESSING_ATTEMPTS = 3;
+const TELEGRAM_STALE_AFTER_MS = 60_000;
 
 export interface TelegramBotClient {
   sendMessage(chatId: string, text: string): Promise<void>;
@@ -159,20 +161,14 @@ export class TelegramPollingRunner {
         const updates = await this.client.getUpdates(this.offset, this.timeoutSeconds, this.activeRequest.signal);
         for (const update of updates) {
           if (this.stopped) break;
-          let processed = false;
-          for (let attempt = 1; attempt <= 2 && !processed; attempt += 1) {
-            try {
-              await this.processUpdate(update);
-              processed = true;
-            } catch (error) {
-              if (attempt === 2) {
-                this.logger.warn(`Telegram update ${update.update_id} failed after bounded retries.`);
-                void error;
-              }
-            }
+          try {
+            await this.processUpdate(update);
+          } catch (error) {
+            this.logger.warn(`Telegram update ${update.update_id} was persisted for recovery.`);
+            void error;
           }
-          // Advance exactly once after the bounded processing attempt. Database
-          // update-id deduplication prevents duplicate AI work on re-delivery.
+          // Telegram's offset can advance after durable persistence. Recovery
+          // reclaims failed/stale rows from PostgreSQL after a restart.
           this.offset = update.update_id + 1;
         }
       } catch (error) {
@@ -331,21 +327,79 @@ export async function claimTelegramUpdate(
   if (!parsed.success) throw new AppError("TELEGRAM_UPDATE_INVALID", "The Telegram update format is invalid.", 400);
   const update = parsed.data;
   const existing = await prisma.telegramUpdate.findUnique({ where: { updateId: update.update_id } });
-  if (existing?.status === "PROCESSED" || existing?.status === "PROCESSING") return { duplicate: true };
-  if (existing?.status === "FAILED") {
-    await prisma.telegramUpdate.update({
-      where: { updateId: update.update_id },
-      data: { status: "PROCESSING", errorCode: null, payload: raw as object },
+  if (existing?.status === "PROCESSED") return { duplicate: true };
+  if (existing?.status === "PROCESSING") {
+    const stale = existing.receivedAt.getTime() < Date.now() - TELEGRAM_STALE_AFTER_MS;
+    if (!stale || existing.attempts >= TELEGRAM_MAX_PROCESSING_ATTEMPTS) return { duplicate: true };
+    const reclaimed = await prisma.telegramUpdate.updateMany({
+      where: {
+        updateId: update.update_id,
+        status: "PROCESSING",
+        receivedAt: { lt: new Date(Date.now() - TELEGRAM_STALE_AFTER_MS) },
+        attempts: { lt: TELEGRAM_MAX_PROCESSING_ATTEMPTS },
+      },
+      data: { receivedAt: new Date(), attempts: { increment: 1 }, errorCode: null, payload: raw as object },
     });
-  } else {
-    try {
-      await prisma.telegramUpdate.create({ data: { updateId: update.update_id, payload: raw as object } });
-    } catch (error) {
-      if (isUnique(error)) return { duplicate: true };
-      throw error;
-    }
+    return reclaimed.count === 1 ? { duplicate: false, update } : { duplicate: true };
+  }
+  if (existing?.status === "FAILED") {
+    if (existing.attempts >= TELEGRAM_MAX_PROCESSING_ATTEMPTS || !isRetryableTelegramError(existing.errorCode))
+      return { duplicate: true };
+    const reclaimed = await prisma.telegramUpdate.updateMany({
+      where: { updateId: update.update_id, status: "FAILED", attempts: { lt: TELEGRAM_MAX_PROCESSING_ATTEMPTS } },
+      data: {
+        status: "PROCESSING",
+        receivedAt: new Date(),
+        attempts: { increment: 1 },
+        errorCode: null,
+        payload: raw as object,
+      },
+    });
+    return reclaimed.count === 1 ? { duplicate: false, update } : { duplicate: true };
+  }
+  try {
+    await prisma.telegramUpdate.create({ data: { updateId: update.update_id, payload: raw as object, attempts: 1 } });
+  } catch (error) {
+    if (isUnique(error)) return { duplicate: true };
+    throw error;
   }
   return { duplicate: false, update };
+}
+
+export async function recoverTelegramUpdates(
+  prisma: PrismaClient,
+  bot: TelegramBotClient,
+  provider: AIProvider,
+  model = "gemini-2.5-flash",
+  logger: TelegramPollingLogger = console,
+) {
+  const candidates = await prisma.telegramUpdate.findMany({
+    where: {
+      OR: [
+        { status: "FAILED", attempts: { lt: TELEGRAM_MAX_PROCESSING_ATTEMPTS } },
+        {
+          status: "PROCESSING",
+          receivedAt: { lt: new Date(Date.now() - TELEGRAM_STALE_AFTER_MS) },
+          attempts: { lt: TELEGRAM_MAX_PROCESSING_ATTEMPTS },
+        },
+      ],
+    },
+    orderBy: { receivedAt: "asc" },
+    take: 20,
+  });
+  let recovered = 0;
+  for (const candidate of candidates) {
+    const claimed = await claimTelegramUpdate(prisma, candidate.payload);
+    if (claimed.duplicate) continue;
+    recovered += 1;
+    try {
+      await executeClaimedTelegramUpdate(prisma, bot, provider, claimed.update, model);
+    } catch (error) {
+      logger.warn(`Telegram update ${candidate.updateId} recovery failed.`);
+      void error;
+    }
+  }
+  return recovered;
 }
 
 export async function executeClaimedTelegramUpdate(
@@ -475,14 +529,13 @@ async function processNewUpdate(
     const openClarifications = await prisma.clarification.count({
       where: { projectId: connection.projectId, status: "OPEN" },
     });
-    const questionLine =
-      session.currentQuestion
-        ? session.currentQuestion.question
-        : session.status === "COMPLETED"
-          ? "None (discovery is complete — view your brief and report in CLARIVO)"
-          : session.status === "PAUSED"
-            ? "Paused (send /resume to continue)"
-            : "None (send /complete to finish discovery or share more details)";
+    const questionLine = session.currentQuestion
+      ? session.currentQuestion.question
+      : session.status === "COMPLETED"
+        ? "None (discovery is complete — view your brief and report in CLARIVO)"
+        : session.status === "PAUSED"
+          ? "Paused (send /resume to continue)"
+          : "None (send /complete to finish discovery or share more details)";
     await deliver(
       prisma,
       bot,
@@ -785,4 +838,10 @@ function hashToken(token: string): string {
 }
 function isUnique(error: unknown): boolean {
   return typeof error === "object" && error !== null && "code" in error && error.code === "P2002";
+}
+
+function isRetryableTelegramError(errorCode: string | null): boolean {
+  return (
+    !errorCode || ["AI_TIMEOUT", "AI_UNAVAILABLE", "AI_QUOTA_EXCEEDED", "TELEGRAM_DELIVERY_FAILED"].includes(errorCode)
+  );
 }

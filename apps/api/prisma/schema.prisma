@@ -753,6 +753,7 @@ model TelegramUpdate {
   connectionId String?
   payload      Json
   status       TelegramUpdateStatus   @default(PROCESSING)
+  attempts     Int                    @default(0)
   errorCode    String?
   receivedAt   DateTime               @default(now())
   processedAt  DateTime?

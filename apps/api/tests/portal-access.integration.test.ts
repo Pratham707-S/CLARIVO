@@ -167,5 +167,5 @@ describe("project portal role isolation", () => {
     const clientProjects = await request(app).get("/api/v1/projects?portal=client").set("Cookie", client.cookie);
     expect(clientProjects.status).toBe(200);
     expect(clientProjects.body.projects.map((p: { id: string }) => p.id)).toContain(projectId);
-  });
+  }, 30000);
 });

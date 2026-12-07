@@ -10,6 +10,12 @@ import {
   type TelegramPollingClient,
   type TelegramBotClient,
 } from "../src/integrations/telegram.js";
+import {
+  claimPublicIntakeSession,
+  createIntakeLink,
+  createPublicIntakeTelegramLinkFromSession,
+  createPublicIntakeTelegramLinkFromToken,
+} from "../src/application/intake.js";
 import { MockAIProvider } from "../src/integrations/ai/mock.js";
 
 const prisma = createPrismaClient();
@@ -356,5 +362,97 @@ describe("Telegram interview integration", () => {
         where: { projectId: projectA.id, content: "Project Beta needs staff scheduling." },
       }),
     ).toBeNull();
+  });
+
+  it("supports public intake-to-Telegram linking without granting CLIENT membership or allowing post-claim hijacking", async () => {
+    const suffix = Date.now().toString();
+    const owner = await prisma.user.create({
+      data: { email: `tg-pub-owner-${suffix}@example.com`, passwordHash: "test" },
+    });
+    const registeredClient = await prisma.user.create({
+      data: { email: `tg-pub-client-${suffix}@example.com`, passwordHash: "test" },
+    });
+
+    const intakeLink = await createIntakeLink(prisma, {
+      ownerUserId: owner.id,
+      expiresInHours: 24,
+    });
+
+    // 1. Generate Telegram link directly from fresh public intake token
+    const started = await createPublicIntakeTelegramLinkFromToken(prisma, {
+      token: intakeLink.token,
+      projectName: "Public Intake Telegram Project",
+      idempotencyKey: `pub-tg-start-${suffix}`,
+    });
+    expect(started.sessionToken).toBeTruthy();
+    expect(started.telegram.token).toBeTruthy();
+
+    // Public Telegram flow MUST NOT grant CLIENT membership
+    expect(
+      await prisma.projectMember.count({ where: { projectId: started.project.id, role: "CLIENT" } }),
+    ).toBe(0);
+
+    // 2. Connect Telegram chat using the public intake Telegram token
+    const bot = new FakeTelegramBot();
+    const provider = new MockAIProvider({
+      projectObjective: "Public intake Telegram project",
+      requirements: [],
+      clarificationQuestions: [],
+      clientResponsibilities: [],
+      scopeAmbiguities: [],
+      briefDraft: {
+        objective: "Public intake Telegram project",
+        scope: [],
+        deliverables: [],
+        nonFunctionalRequirements: [],
+        clientResponsibilities: [],
+        unresolvedDecisions: [],
+      },
+    });
+    await processTelegramUpdate(prisma, bot, provider, {
+      update_id: 9101,
+      message: { message_id: 1, text: `/start ${started.telegram.token}`, chat: { id: 99101 }, from: { id: 881 } },
+    });
+    expect(bot.messages.at(-1)?.text).toContain("Public Intake Telegram Project");
+
+    // 3. Send a discovery message on Telegram -> persisted to the same IntakeSession's project
+    await processTelegramUpdate(prisma, bot, provider, {
+      update_id: 9102,
+      message: {
+        message_id: 2,
+        text: "Clients should book appointments and pay a deposit.",
+        chat: { id: 99101 },
+        from: { id: 881 },
+      },
+    });
+    expect(
+      await prisma.sourceMessage.findFirst({
+        where: {
+          projectId: started.project.id,
+          channel: "telegram",
+          content: "Clients should book appointments and pay a deposit.",
+        },
+      }),
+    ).not.toBeNull();
+
+    // 4. Generate another Telegram link from the active public session
+    const refreshedLink = await createPublicIntakeTelegramLinkFromSession(prisma, {
+      sessionId: started.session.id,
+      sessionToken: started.sessionToken,
+    });
+    expect(refreshedLink.telegram.token).toBeTruthy();
+
+    // 5. Once a registered client claims the public session, public session cannot generate new Telegram links
+    await claimPublicIntakeSession(prisma, {
+      sessionId: started.session.id,
+      sessionToken: started.sessionToken,
+      userId: registeredClient.id,
+    });
+    await expect(
+      createPublicIntakeTelegramLinkFromSession(prisma, {
+        sessionId: started.session.id,
+        sessionToken: started.sessionToken,
+      }),
+    ).rejects.toThrow(/already linked to a registered client/i);
   });
 });

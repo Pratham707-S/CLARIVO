@@ -158,19 +158,28 @@ export default function ClientInterviewPage() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   async function handleContinueOnTelegram() {
-    const projectId = authenticatedProject?.id ?? session?.projectId ?? stored?.projectId;
-    if (!projectId) return;
     setTelegramOpening(true);
     setError(null);
     try {
-      const [link, status] = await Promise.all([
-        clarivoApi.projects.createClientTelegramLink(projectId, createIdempotencyKey("tg-link")),
-        clarivoApi.projects.status(),
-      ]);
-      const username = status.bot?.username ?? "GetClarivoBot";
-      const url = `https://t.me/${encodeURIComponent(username)}?start=${encodeURIComponent(link.telegram.token)}`;
-      setTelegramLinkUrl(url);
-      window.open(url, "_blank", "noopener,noreferrer");
+      const projectId = authenticatedProject?.id ?? session?.projectId ?? stored?.projectId;
+      if (isAuthenticated && projectId) {
+        const [link, status] = await Promise.all([
+          clarivoApi.projects.createClientTelegramLink(projectId, createIdempotencyKey("tg-link")),
+          clarivoApi.projects.status(),
+        ]);
+        const username = status.bot?.username ?? "GetClarivoBot";
+        const url = `https://t.me/${encodeURIComponent(username)}?start=${encodeURIComponent(link.telegram.token)}`;
+        setTelegramLinkUrl(url);
+        window.open(url, "_blank", "noopener,noreferrer");
+        return;
+      }
+
+      if (stored?.mode === "public" && stored.sessionToken) {
+        const res = await publicIntakeApi.telegramLinkFromSession(stored.sessionId, stored.sessionToken);
+        setTelegramLinkUrl(res.telegram.deepLink);
+        window.open(res.telegram.deepLink, "_blank", "noopener,noreferrer");
+        return;
+      }
     } catch (cause) {
       setError({
         message:
@@ -917,7 +926,9 @@ export default function ClientInterviewPage() {
 
           {/* Right Controls */}
           <div className="flex items-center gap-2">
-            {!isCompleted && isAuthenticated && (authenticatedProject?.id || session?.projectId || stored?.projectId) ? (
+            {!isCompleted &&
+            ((isAuthenticated && (authenticatedProject?.id || session?.projectId || stored?.projectId)) ||
+              (stored?.mode === "public" && Boolean(stored.sessionToken))) ? (
               <button
                 type="button"
                 disabled={telegramOpening}

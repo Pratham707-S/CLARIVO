@@ -252,6 +252,34 @@ export async function createTelegramLinkToken(
   return { token: rawToken, expiresAt: token.expiresAt };
 }
 
+export async function createIntakeTelegramLinkToken(
+  prisma: PrismaClient,
+  input: { projectId: string; ownerUserId: string; intakeSessionId: string },
+) {
+  const rawToken = randomBytes(32).toString("base64url");
+  const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
+  const tokenHash = hashToken(rawToken);
+  const token = await prisma.$transaction(async (transaction) => {
+    await transaction.telegramLinkToken.updateMany({
+      where: { projectId: input.projectId, clientUserId: input.ownerUserId, usedAt: null, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+    const created = await transaction.telegramLinkToken.create({
+      data: { projectId: input.projectId, clientUserId: input.ownerUserId, tokenHash, expiresAt },
+    });
+    await transaction.auditEvent.create({
+      data: {
+        projectId: input.projectId,
+        actorId: input.ownerUserId,
+        action: "PUBLIC_INTAKE_TELEGRAM_LINK_CREATED",
+        metadata: { intakeSessionId: input.intakeSessionId },
+      },
+    });
+    return created;
+  });
+  return { token: rawToken, expiresAt: token.expiresAt };
+}
+
 export async function listTelegramConnections(prisma: PrismaClient, projectId: string) {
   return prisma.telegramConnection.findMany({
     where: { projectId },
@@ -666,6 +694,32 @@ async function activeInterview(prisma: PrismaClient, projectId: string, clientUs
     orderBy: { updatedAt: "desc" },
   });
   if (existing) return getInterviewView(prisma, existing.id);
+
+  // Public intake Telegram links bind to the project owner's userId without granting CLIENT membership;
+  // resolve the active IntakeSession's InterviewSession so Website and Telegram share the same conversation.
+  const membership = await prisma.projectMember.findUnique({
+    where: { projectId_userId: { projectId, userId: clientUserId } },
+    select: { role: true },
+  });
+  if (membership && membership.role !== "CLIENT") {
+    const intake = await prisma.intakeSession.findFirst({
+      where: {
+        projectId,
+        revokedAt: null,
+        interviewSession: { status: { in: ["ACTIVE", "PAUSED", "NEEDS_HUMAN_REVIEW"] } },
+      },
+      orderBy: { createdAt: "desc" },
+      select: { interviewSessionId: true },
+    });
+    if (intake) return getInterviewView(prisma, intake.interviewSessionId);
+    const anyIntake = await prisma.intakeSession.findFirst({
+      where: { projectId, revokedAt: null },
+      orderBy: { createdAt: "desc" },
+      select: { interviewSessionId: true },
+    });
+    if (anyIntake) return getInterviewView(prisma, anyIntake.interviewSessionId);
+  }
+
   return createInterviewSession(prisma, { projectId, userId: clientUserId, role: "CLIENT" });
 }
 

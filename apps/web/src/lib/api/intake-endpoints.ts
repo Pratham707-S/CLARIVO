@@ -71,4 +71,27 @@ export const publicIntakeApi = {
         headers: { "X-Clarivo-Intake-Session": sessionToken },
       },
     ),
+  telegramLinkFromToken: (linkToken: string, idempotencyKey: string, projectName?: string) =>
+    apiRequest<{
+      sessionToken: string;
+      project: { id: string };
+      session: InterviewSessionView;
+      telegram: { token: string; expiresAt: string; botUsername: string; deepLink: string };
+    }>(`/api/v1/public/intake/${encodeURIComponent(linkToken)}/telegram-link`, {
+      method: "POST",
+      body: projectName ? { projectName } : {},
+      idempotencyKey,
+      includeCsrf: false,
+    }),
+  telegramLinkFromSession: (sessionId: string, sessionToken: string) =>
+    apiRequest<{
+      project: { id: string };
+      session: InterviewSessionView;
+      telegram: { token: string; expiresAt: string; botUsername: string; deepLink: string };
+    }>(`/api/v1/public/intake/sessions/${encodeURIComponent(sessionId)}/telegram-link`, {
+      method: "POST",
+      body: {},
+      headers: { "X-Clarivo-Intake-Session": sessionToken },
+      includeCsrf: false,
+    }),
 } as const;

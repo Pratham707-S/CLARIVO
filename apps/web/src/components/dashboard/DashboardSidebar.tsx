@@ -19,9 +19,7 @@ import {
   Workflow,
   X,
 } from "lucide-react";
-import { motion } from "framer-motion";
 import Link from "next/link";
-import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import { cn } from "@/lib/utils/cn";
 import { GradientButton } from "./glass-primitives";
 
@@ -64,16 +62,10 @@ export const DASHBOARD_NAV_ITEMS: ReadonlyArray<DashboardNavItem> = [
 
 const NAV_GROUPS: ReadonlyArray<DashboardNavItem["group"]> = ["Discovery", "Specification", "Delivery"];
 
-const SIDEBAR_SPRING = {
-  type: "spring",
-  stiffness: 340,
-  damping: 32,
-  mass: 0.8,
-} as const;
-
 export interface DashboardSidebarProps {
   activeNav: DashboardNavId;
-  onSelectNav: (id: DashboardNavId) => void;
+  onSelectNav?: (id: DashboardNavId) => void;
+  selectedProjectId?: string | null;
   collapsed: boolean;
   onToggleCollapse: () => void;
   onNewProject: () => void;
@@ -85,6 +77,7 @@ export interface DashboardSidebarProps {
 export function DashboardSidebar({
   activeNav,
   onSelectNav,
+  selectedProjectId,
   collapsed,
   onToggleCollapse,
   onNewProject,
@@ -92,19 +85,21 @@ export function DashboardSidebar({
   mobileOpen = false,
   onCloseMobile,
 }: DashboardSidebarProps) {
-  const prefersReducedMotion = useReducedMotion();
+  const buildHref = (item: DashboardNavItem) => {
+    if (item.id !== "overview" && selectedProjectId) {
+      return `${item.href}?projectId=${encodeURIComponent(selectedProjectId)}`;
+    }
+    return item.href;
+  };
 
   const renderSidebarBody = (isMobileDrawer: boolean) => {
     const isCompact = collapsed && !isMobileDrawer;
 
     return (
-      <motion.div
-        layout={!prefersReducedMotion}
-        {...(isMobileDrawer ? {} : { animate: { width: isCompact ? 68 : 224 } })}
-        transition={prefersReducedMotion ? { duration: 0 } : SIDEBAR_SPRING}
+      <div
         className={cn(
-          "relative flex h-full flex-col justify-between overflow-y-auto rounded-[16px] border border-white/85 bg-white/70 p-3 shadow-[0_12px_36px_-12px_rgba(37,99,235,0.12),inset_0_1px_0_rgba(255,255,255,0.92)] backdrop-blur-xl",
-          isMobileDrawer ? "w-[244px]" : "",
+          "flex h-full flex-col justify-between overflow-y-auto border-r border-white/80 bg-white/62 p-3.5 backdrop-blur-xl transition-[width] duration-200",
+          isMobileDrawer ? "w-[256px]" : isCompact ? "w-[72px]" : "w-[240px]",
         )}
       >
         <div className="min-w-0">
@@ -112,14 +107,14 @@ export function DashboardSidebar({
           <div className={cn("flex h-9 items-center", isCompact ? "justify-center" : "justify-between px-1")}>
             <Link
               href="/"
-              className="inline-flex min-w-0 items-center gap-2 rounded-lg text-[#0F172A] focus-visible:outline-2 focus-visible:outline-[#2563EB]"
+              className="inline-flex min-w-0 items-center gap-2 rounded-lg text-[#0F172A] focus-visible:outline-2 focus-visible:outline-[#4F46E5]"
             >
               <svg aria-hidden="true" viewBox="0 0 24 24" className="h-[22px] w-[22px] shrink-0" fill="none">
                 <defs>
                   <linearGradient id="clarivo-dash-star" x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
                     <stop offset="0%" stopColor="#0EA5E9" />
                     <stop offset="52%" stopColor="#2563EB" />
-                    <stop offset="100%" stopColor="#7C3AED" />
+                    <stop offset="100%" stopColor="#4F46E5" />
                   </linearGradient>
                 </defs>
                 <path
@@ -128,7 +123,7 @@ export function DashboardSidebar({
                 />
               </svg>
               {!isCompact ? (
-                <span className="truncate text-[15.5px] font-extrabold tracking-tight text-[#0F172A]">CLARIVO</span>
+                <span className="truncate text-[16px] font-extrabold tracking-tight text-[#0F172A]">CLARIVO</span>
               ) : null}
             </Link>
 
@@ -137,7 +132,7 @@ export function DashboardSidebar({
                 type="button"
                 onClick={onCloseMobile}
                 aria-label="Close navigation drawer"
-                className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-[8px] border border-white/85 bg-white/70 text-[#64748B] hover:bg-white hover:text-[#0F172A]"
+                className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-[8px] border border-white/90 bg-white/75 text-[#64748B] hover:bg-white hover:text-[#0F172A]"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -147,7 +142,7 @@ export function DashboardSidebar({
                 onClick={onToggleCollapse}
                 aria-label="Collapse sidebar"
                 title="Collapse sidebar"
-                className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-[8px] border border-white/85 bg-white/60 text-[#64748B] transition-colors hover:bg-white hover:text-[#0F172A]"
+                className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-[8px] border border-white/90 bg-white/65 text-[#64748B] transition-colors hover:bg-white hover:text-[#0F172A]"
               >
                 <PanelLeftClose className="h-3.5 w-3.5" />
               </button>
@@ -160,14 +155,14 @@ export function DashboardSidebar({
               onClick={onToggleCollapse}
               aria-label="Expand sidebar"
               title="Expand sidebar"
-              className="mx-auto mt-2 flex h-7 w-7 cursor-pointer items-center justify-center rounded-[8px] border border-white/85 bg-white/65 text-[#64748B] transition-colors hover:bg-white hover:text-[#0F172A]"
+              className="mx-auto mt-2 flex h-7 w-7 cursor-pointer items-center justify-center rounded-[8px] border border-white/90 bg-white/70 text-[#64748B] transition-colors hover:bg-white hover:text-[#0F172A]"
             >
               <PanelLeftOpen className="h-3.5 w-3.5" />
             </button>
           ) : null}
 
           {/* New Project CTA */}
-          <div className="mt-3">
+          <div className="mt-3.5">
             <GradientButton
               onClick={onNewProject}
               size="sm"
@@ -180,14 +175,14 @@ export function DashboardSidebar({
             </GradientButton>
           </div>
 
-          {/* Grouped Workspace Navigation */}
-          <nav aria-label="Dashboard navigation" className="mt-3 space-y-3">
+          {/* Grouped Workspace Navigation using real Next.js Links */}
+          <nav aria-label="Dashboard navigation" className="mt-4 space-y-3.5">
             {NAV_GROUPS.map((group) => {
               const items = DASHBOARD_NAV_ITEMS.filter((item) => item.group === group);
               return (
                 <div key={group}>
                   {!isCompact ? (
-                    <p className="mb-1 px-2 text-[10px] font-bold tracking-[0.11em] text-[#64748B]/85 uppercase">
+                    <p className="mb-1 px-2.5 text-[10px] font-bold tracking-[0.12em] text-[#64748B]/90 uppercase">
                       {group}
                     </p>
                   ) : null}
@@ -196,41 +191,30 @@ export function DashboardSidebar({
                       const Icon = item.icon;
                       const isActive = activeNav === item.id;
                       return (
-                        <button
+                        <Link
                           key={item.id}
-                          type="button"
+                          href={buildHref(item)}
                           onClick={() => {
-                            onSelectNav(item.id);
+                            onSelectNav?.(item.id);
                             if (isMobileDrawer) onCloseMobile?.();
                           }}
                           title={isCompact ? item.label : undefined}
                           aria-label={item.label}
                           aria-current={isActive ? "page" : undefined}
                           className={cn(
-                            "relative flex w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-2.5 py-1.5 text-left text-[12.5px] transition-colors duration-150",
-                            isCompact ? "justify-center px-0 py-2" : "",
+                            "flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-[13px] transition-all duration-150",
+                            isCompact ? "justify-center px-0" : "",
                             isActive
-                              ? "font-semibold text-[#0F172A]"
-                              : "font-medium text-[#64748B] hover:bg-white/60 hover:text-[#0F172A]",
+                              ? "border border-white/95 bg-white/92 font-semibold text-[#0F172A] shadow-[0_4px_14px_-4px_rgba(79,70,229,0.18)]"
+                              : "border border-transparent font-medium text-[#64748B] hover:bg-white/60 hover:text-[#0F172A]",
                           )}
                         >
-                          {isActive ? (
-                            <motion.span
-                              layoutId={isMobileDrawer ? "sidebar-active-pill-mobile" : "sidebar-active-pill"}
-                              transition={prefersReducedMotion ? { duration: 0 } : SIDEBAR_SPRING}
-                              aria-hidden="true"
-                              className="absolute inset-0 rounded-[10px] border border-white/95 bg-white/90 shadow-[0_4px_14px_-4px_rgba(37,99,235,0.18)]"
-                            />
-                          ) : null}
                           <Icon
-                            className={cn(
-                              "relative z-10 h-4 w-4 shrink-0",
-                              isActive ? "text-[#2563EB]" : "text-[#64748B]",
-                            )}
+                            className={cn("h-4 w-4 shrink-0", isActive ? "text-[#4F46E5]" : "text-[#64748B]")}
                             strokeWidth={1.9}
                           />
-                          {!isCompact ? <span className="relative z-10 truncate">{item.label}</span> : null}
-                        </button>
+                          {!isCompact ? <span className="truncate">{item.label}</span> : null}
+                        </Link>
                       );
                     })}
                   </div>
@@ -240,9 +224,9 @@ export function DashboardSidebar({
           </nav>
         </div>
 
-        {/* Functional Quick-Start Action (Only rendered when handler is provided) */}
+        {/* Functional Quick-Start Action */}
         {!isCompact && onQuickStartGuide ? (
-          <div className="mt-4 rounded-[12px] border border-white/90 bg-white/60 p-3 shadow-2xs">
+          <div className="mt-4 rounded-[12px] border border-white/90 bg-white/65 p-3 shadow-2xs">
             <p className="text-[12px] font-bold text-[#0F172A]">Quick Intake</p>
             <p className="mt-0.5 text-[11px] leading-snug text-[#64748B]">
               Paste a client message to extract requirements in seconds.
@@ -253,27 +237,25 @@ export function DashboardSidebar({
                 onQuickStartGuide();
                 if (isMobileDrawer) onCloseMobile?.();
               }}
-              className="mt-2.5 inline-flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-[9px] border border-[#E2E8F0] bg-white/90 px-2.5 py-1.5 text-[11.5px] font-semibold text-[#0F172A] transition-colors hover:border-[#2563EB]/30 hover:text-[#2563EB]"
+              className="mt-2.5 inline-flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-[9px] border border-[#E2E8F0] bg-white/90 px-2.5 py-1.5 text-[11.5px] font-semibold text-[#0F172A] transition-colors hover:border-[#4F46E5]/35 hover:text-[#4F46E5]"
             >
               <span>Paste Request</span>
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
           </div>
         ) : null}
-      </motion.div>
+      </div>
     );
   };
 
   return (
     <>
-      <aside className="hidden shrink-0 lg:sticky lg:top-4 lg:block lg:h-[calc(100dvh-2rem)]">
-        {renderSidebarBody(false)}
-      </aside>
+      <aside className="hidden shrink-0 lg:sticky lg:top-0 lg:block lg:h-dvh">{renderSidebarBody(false)}</aside>
 
       {mobileOpen ? (
         <div className="fixed inset-0 z-50 flex lg:hidden">
           <div aria-hidden="true" onClick={onCloseMobile} className="fixed inset-0 bg-[#0F172A]/25 backdrop-blur-xs" />
-          <div className="relative z-10 h-full p-3">{renderSidebarBody(true)}</div>
+          <div className="relative z-10 h-full">{renderSidebarBody(true)}</div>
         </div>
       ) : null}
     </>

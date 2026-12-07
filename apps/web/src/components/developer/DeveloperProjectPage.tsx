@@ -9,6 +9,7 @@ import { DASHBOARD_NAV_ITEMS, type DashboardNavId } from "@/components/dashboard
 import { GlassCard, GradientButton } from "@/components/dashboard/glass-primitives";
 import { clarivoApi, type AuthUser, type ProjectDetail, type ProjectSummary } from "@/lib/api/endpoints";
 import { ClarivoApiError } from "@/lib/api/errors";
+import { getStoredDeveloperProjectId, setStoredDeveloperProjectId } from "@/lib/developer/selected-project";
 
 export function useDeveloperProjectData() {
   const router = useRouter();
@@ -49,11 +50,17 @@ export function useDeveloperProjectData() {
         if (controller.signal.aborted) return;
         setUser(me.user);
         setProjects(result.projects);
-        setSelectedProjectId((current) =>
-          current && result.projects.some((item) => item.id === current)
-            ? current
-            : (result.projects.find((item) => item.id === queryProjectId)?.id ?? result.projects[0]?.id ?? null),
-        );
+        setSelectedProjectId((current) => {
+          const stored = getStoredDeveloperProjectId();
+          const preferred =
+            (queryProjectId && result.projects.some((item) => item.id === queryProjectId) ? queryProjectId : null) ??
+            (current && result.projects.some((item) => item.id === current) ? current : null) ??
+            (stored && result.projects.some((item) => item.id === stored) ? stored : null) ??
+            result.projects[0]?.id ??
+            null;
+          if (preferred) setStoredDeveloperProjectId(preferred);
+          return preferred;
+        });
       } catch {
         if (!controller.signal.aborted) setUser(null);
       } finally {
@@ -76,14 +83,15 @@ export function useDeveloperProjectData() {
 
   function selectProject(projectId: string) {
     setSelectedProjectId(projectId || null);
+    setStoredDeveloperProjectId(projectId || null);
     router.replace(`${window.location.pathname}?projectId=${encodeURIComponent(projectId)}`);
   }
 
   function navigate(id: DashboardNavId) {
-    if (id === "brief" || id === "history" || id === "settings") return;
     const item = DASHBOARD_NAV_ITEMS.find((nav) => nav.id === id);
-    if (item)
-      router.push(selectedProjectId && id !== "overview" ? `${item.href}?projectId=${selectedProjectId}` : item.href);
+    if (item) {
+      router.push(selectedProjectId && id !== "overview" ? `${item.href}?projectId=${encodeURIComponent(selectedProjectId)}` : item.href);
+    }
   }
 
   async function logout() {
@@ -128,6 +136,7 @@ export function DeveloperProjectShell({
     <DashboardShell
       activeNav={activeNav}
       onSelectNav={data.navigate}
+      selectedProjectId={data.selectedProjectId}
       searchQuery=""
       onSearchChange={() => undefined}
       onNewProject={() => data.router.push("/dashboard?newProject=1")}

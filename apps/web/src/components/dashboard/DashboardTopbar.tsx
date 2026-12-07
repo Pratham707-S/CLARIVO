@@ -61,7 +61,7 @@ export function DashboardTopbar({
   const initials = isDemoWorkspace ? "GD" : rawLocalPart.slice(0, 2).toUpperCase();
 
   return (
-    <header className="sticky top-3 z-30 flex h-14 items-center justify-between gap-2 rounded-[14px] border border-white/85 bg-white/72 px-3 shadow-[0_8px_24px_-10px_rgba(37,99,235,0.1),inset_0_1px_0_rgba(255,255,255,0.92)] backdrop-blur-xl sm:h-[60px] sm:gap-3 sm:px-4">
+    <header className="flex h-11 items-center justify-between gap-2 sm:h-12 sm:gap-3">
       {/* Left: Mobile drawer button + Workspace Heading */}
       <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-2.5">
         <button

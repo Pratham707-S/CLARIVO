@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { clarivoApi, type AuthUser, type ProjectSummary } from "@/lib/api/endpoints";
 import { ClarivoApiError } from "@/lib/api/errors";
+import { getStoredDeveloperProjectId, setStoredDeveloperProjectId } from "@/lib/developer/selected-project";
 import { projectPortalApi, type ProjectOverviewResponse } from "@/lib/api/portal-endpoints";
 import { DEMO_SESSION_STORAGE_KEY } from "@/components/onboarding/DemoAccess";
 import { DashboardBackground } from "./DashboardBackground";
@@ -69,7 +70,16 @@ export function DashboardWorkspaceClient() {
     try {
       const { projects: fetchedProjects } = await clarivoApi.projects.list(signal);
       setProjects(fetchedProjects);
-      setSelectedProjectId((prev) => prev ?? fetchedProjects[0]?.id ?? null);
+      setSelectedProjectId((prev) => {
+        const stored = getStoredDeveloperProjectId();
+        const next =
+          (prev && fetchedProjects.some((p) => p.id === prev) ? prev : null) ??
+          (stored && fetchedProjects.some((p) => p.id === stored) ? stored : null) ??
+          fetchedProjects[0]?.id ??
+          null;
+        if (next) setStoredDeveloperProjectId(next);
+        return next;
+      });
 
       const targetProjects = fetchedProjects.slice(0, 8);
       const overviewEntries = await Promise.all(
@@ -389,6 +399,7 @@ export function DashboardWorkspaceClient() {
       <DashboardShell
         activeNav="overview"
         onSelectNav={handleSelectNav}
+        selectedProjectId={selectedProjectId}
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
         onNewProject={() => setNewProjectModalOpen(true)}

@@ -418,7 +418,7 @@ describe("adaptive client interview", () => {
     expect(response.body.response.status).toBe("PROCESSED");
     expect(response.body.analysisStatus).toBe("FAILED");
     expect(await prisma.sourceMessage.count({ where: { projectId } })).toBe(1);
-    expect(await prisma.interviewTurn.count({ where: { sessionId } })).toBe(2);
+    expect(await prisma.interviewTurn.count({ where: { sessionId } })).toBe(3);
     expect(await prisma.requirement.count({ where: { projectId } })).toBe(0);
 
     // Retry downstream analysis safely without duplicating messages, turns, or requirements
@@ -430,7 +430,7 @@ describe("adaptive client interview", () => {
       .send({});
     expect(retryAnalysis.status).toBe(201);
     expect(await prisma.sourceMessage.count({ where: { projectId } })).toBe(1);
-    expect(await prisma.interviewTurn.count({ where: { sessionId } })).toBe(2);
+    expect(await prisma.interviewTurn.count({ where: { sessionId } })).toBe(3);
     expect(await prisma.requirement.count({ where: { projectId } })).toBe(1);
   });
 

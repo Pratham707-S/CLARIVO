@@ -21,6 +21,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { ClientShell } from "@/components/client/ClientShell";
+import { ClientStepGuide } from "@/components/client/ClientStepGuide";
 import { GlassCard, GradientButton } from "@/components/dashboard/glass-primitives";
 import { useClientPortalData } from "@/hooks/use-client-portal";
 import { clientAuthenticatedApi } from "@/lib/api/client-portal";
@@ -231,7 +232,18 @@ export default function ClientAgreementPage() {
             <div className="mt-4 h-24 w-full rounded-xl bg-slate-200/60" />
           </GlassCard>
         ) : !snapshot ? (
-          <GlassCard strong className="space-y-5 p-6 sm:p-8">
+          <div className="space-y-4">
+            <ClientStepGuide
+              pageTitle="Project Agreement"
+              purpose="This is where you and your developer officially review and sign off on the same locked project scope."
+              actionRequired="No sign-off action is needed from you yet. While you wait, you can check your Draft Brief or answer any open questions."
+              reachesDeveloper="Everything you confirmed in AI Discovery and Next Steps is already visible to your developer to prepare Snapshot v1."
+              nextStep="Your developer is reviewing your requirements and readiness checks to publish Snapshot v1. Once shared, you can approve or request changes here."
+              nextActor="Your Developer"
+              primaryActionHref={`/client/brief${selectedProjectId ? `?projectId=${encodeURIComponent(selectedProjectId)}` : ""}`}
+              primaryActionLabel="Review Draft Brief"
+            />
+            <GlassCard strong className="space-y-5 p-6 sm:p-8">
             <div className="text-center">
               <ShieldCheck className="mx-auto h-9 w-9 text-[#4F46E5]" />
               <h2 className="mt-3 text-[19px] font-bold text-[#0f172a]">No Shared Snapshot Yet</h2>
@@ -291,6 +303,7 @@ export default function ClientAgreementPage() {
               </Link>
             </div>
           </GlassCard>
+          </div>
         ) : (
           <>
             {/* Status Hero Banner */}

@@ -1348,6 +1348,14 @@ export default function ClientInterviewPage() {
                   className="relative flex-1 overflow-y-auto px-4 py-6 sm:px-6"
                 >
                   <div className="mx-auto max-w-[760px] space-y-6">
+                    <div className="rounded-2xl border border-white/90 bg-white/75 px-4 py-3 text-[12px] leading-relaxed text-[#475569] shadow-2xs">
+                      <span className="font-bold text-[#0f172a]">How AI Discovery works: </span>
+                      Answer in plain language — each reply extracts structured requirements for your developer in real time. Messages show{" "}
+                      <span className="font-semibold text-[#1e293b]">Sending</span>,{" "}
+                      <span className="font-semibold text-emerald-700">Delivered</span>, or{" "}
+                      <span className="font-semibold text-rose-700">Retry</span> if a slow connection occurs, and{" "}
+                      <span className="font-semibold text-[#1e293b]">Finish Discovery</span> prepares your summary &amp; brief.
+                    </div>
                     <AnimatePresence initial={false}>
                       {messages.map((msg) => {
                         const isClient = msg.role === "CLIENT";

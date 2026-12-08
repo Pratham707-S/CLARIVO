@@ -33,7 +33,6 @@ import type { PublicIntakeStartPayload } from "@/lib/api/client-portal";
 import {
   createIdempotencyKey,
   loadStoredIntakeSession,
-  savePendingClientAuthContext,
   saveStoredIntakeSession,
   type StoredIntakeMessage,
 } from "@/lib/client/intake-session-store";
@@ -559,37 +558,7 @@ function IntakeContent() {
               >
                 My Dashboard
               </Link>
-            ) : (
-              <Link
-                href={(() => {
-                  const targetPath = linkToken.trim()
-                    ? `/client/intake?token=${encodeURIComponent(linkToken.trim())}`
-                    : activeProjectId
-                      ? `/client/intake?projectId=${encodeURIComponent(activeProjectId)}`
-                      : "/client/intake";
-                  const stored = typeof window !== "undefined" ? loadStoredIntakeSession() : null;
-                  const claimPart = stored?.mode === "public" && stored.sessionToken ? "&claimIntake=1" : "";
-                  return `/login?next=${encodeURIComponent(targetPath)}${claimPart}`;
-                })()}
-                onClick={() => {
-                  const targetPath = linkToken.trim()
-                    ? `/client/intake?token=${encodeURIComponent(linkToken.trim())}`
-                    : activeProjectId
-                      ? `/client/intake?projectId=${encodeURIComponent(activeProjectId)}`
-                      : "/client/intake";
-                  const stored = loadStoredIntakeSession();
-                  savePendingClientAuthContext({
-                    next: targetPath,
-                    ...(stored?.sessionId ? { sessionId: stored.sessionId } : {}),
-                    ...(stored?.sessionToken ? { sessionToken: stored.sessionToken } : {}),
-                    ...(activeProjectId ?? stored?.projectId ? { projectId: (activeProjectId ?? stored?.projectId)! } : {}),
-                  });
-                }}
-                className="inline-flex items-center rounded-full border border-slate-300/80 bg-white/75 px-5 py-1.5 text-[13.5px] font-semibold text-[#0B1026] shadow-[0_6px_18px_-8px_rgba(112,71,235,0.28)] backdrop-blur-md transition hover:border-[#7047EB]/45 hover:bg-white"
-              >
-                Sign In
-              </Link>
-            )}
+            ) : null}
           </div>
         </div>
       </motion.header>

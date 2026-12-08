@@ -18,6 +18,7 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
+import { findVisibleElementBySelectors } from "@/lib/judge-guide/navigation";
 import { detectPortalFromPath } from "@/lib/judge-guide/storage";
 import type { GuideArrowDirection } from "@/lib/judge-guide/types";
 import { cn } from "@/lib/utils/cn";
@@ -28,19 +29,6 @@ interface TargetRect {
   left: number;
   width: number;
   height: number;
-}
-
-function findVisibleElement(selector?: string): HTMLElement | null {
-  if (!selector) return null;
-  const nodes = document.querySelectorAll(selector);
-  for (const node of nodes) {
-    if (!(node instanceof HTMLElement)) continue;
-    const rect = node.getBoundingClientRect();
-    if (rect.width > 0 && rect.height > 0) {
-      return node;
-    }
-  }
-  return null;
 }
 
 function ArrowBadge({ direction, stepNumber }: { direction: GuideArrowDirection; stepNumber: number }) {
@@ -125,14 +113,16 @@ export function JudgeGuideOverlay() {
 
     const updateRect = (scrollIfNeeded = false) => {
       setViewport({ width: window.innerWidth, height: window.innerHeight });
-      const el =
-        findVisibleElement(currentStep.targetSelector) ??
-        findVisibleElement(currentStep.fallbackSelector);
-      if (!el) {
+      const found = findVisibleElementBySelectors(
+        (selector) => document.querySelectorAll(selector),
+        currentStep.targetSelector,
+        currentStep.fallbackSelector,
+      );
+      if (!found) {
         setTargetRect(null);
         return;
       }
-      const rect = el.getBoundingClientRect();
+      const { element: el, rect } = found;
       if (scrollIfNeeded && (rect.top < 64 || rect.bottom > window.innerHeight - 64)) {
         el.scrollIntoView({ behavior: prefersReducedMotion ? "auto" : "smooth", block: "center", inline: "nearest" });
       }

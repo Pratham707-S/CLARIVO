@@ -845,6 +845,7 @@ function IntakeContent() {
 
               <textarea
                 ref={textareaRef}
+                data-tour-target="client-intake-input"
                 rows={4}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}

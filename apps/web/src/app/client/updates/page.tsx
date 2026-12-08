@@ -209,7 +209,7 @@ export default function ClientUpdatesPage() {
               )}
             >
               <Activity className="h-3.5 w-3.5" />
-              <span>Activity Timeline ({activity.length})</span>
+              <span data-tour-target="client-updates-timeline">Activity Timeline ({activity.length})</span>
             </button>
           </div>
 

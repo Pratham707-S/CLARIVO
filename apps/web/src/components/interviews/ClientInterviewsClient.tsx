@@ -455,7 +455,7 @@ export function ClientInterviewsClient() {
             leftTitle="Sessions"
             messagesEndKey={turns.length}
             leftPanel={
-              <div className="space-y-2.5">
+              <div data-tour-target="dev-interviews-list" className="space-y-2.5">
                 <div className="flex items-center gap-2 rounded-[10px] border border-white/90 bg-white/80 px-2.5 py-1.5">
                   <Search className="h-3.5 w-3.5 text-[#64748B]" />
                   <input

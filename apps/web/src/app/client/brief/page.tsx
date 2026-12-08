@@ -274,7 +274,7 @@ export default function ClientBriefPage() {
             </div>
 
             {activeTab === "overview" ? (
-              <div className="grid items-start gap-4 lg:grid-cols-2">
+              <div data-tour-target="client-brief-header" className="grid items-start gap-4 lg:grid-cols-2">
                 <GlassCard className="space-y-4 p-5">
                   <h3 className="text-[15.5px] font-bold text-[#0F172A]">Recorded Project Summary</h3>
                   <p className="text-[13px] leading-relaxed text-[#334155]">

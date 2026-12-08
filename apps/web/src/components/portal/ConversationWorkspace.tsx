@@ -121,6 +121,7 @@ export function ConversationWorkspace({
               {!showRightDesktop ? (
                 <button
                   type="button"
+                  data-tour-target="dev-open-live-analysis"
                   onClick={() => setShowRightDesktop(true)}
                   aria-label={`Show ${rightTitle}`}
                   className="hidden h-7 cursor-pointer items-center gap-1 rounded-lg border border-white/90 bg-white/80 px-2 text-[11.5px] font-semibold text-[#64748B] hover:text-[#0F172A] xl:inline-flex"
@@ -131,6 +132,7 @@ export function ConversationWorkspace({
               ) : null}
               <button
                 type="button"
+                data-tour-target="dev-open-live-analysis"
                 onClick={() => setMobileDrawer("right")}
                 aria-label={`Open ${rightTitle}`}
                 className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg border border-white/90 bg-white/80 px-2 text-[11.5px] font-semibold text-[#64748B] hover:text-[#0F172A] xl:hidden"

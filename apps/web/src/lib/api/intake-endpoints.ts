@@ -66,15 +66,18 @@ export const publicIntakeApi = {
       headers: { "X-Clarivo-Intake-Session": sessionToken },
       includeCsrf: false,
     }),
-  claim: (sessionId: string, sessionToken: string) =>
-    apiRequest<{ claimed: boolean; projectId: string; interviewSessionId: string }>(
-      `/api/v1/public/intake/sessions/${encodeURIComponent(sessionId)}/claim`,
-      {
-        method: "POST",
-        body: {},
-        headers: { "X-Clarivo-Intake-Session": sessionToken },
-      },
-    ),
+  claim: (sessionId: string, sessionToken: string, redirectTo?: string) =>
+    apiRequest<{
+      claimed: boolean;
+      projectId: string;
+      interviewSessionId: string;
+      role?: "CLIENT";
+      redirectTo?: string;
+    }>(`/api/v1/public/intake/sessions/${encodeURIComponent(sessionId)}/claim`, {
+      method: "POST",
+      body: redirectTo ? { redirectTo } : {},
+      headers: { "X-Clarivo-Intake-Session": sessionToken },
+    }),
   telegramLinkFromToken: (linkToken: string, idempotencyKey: string, projectName?: string) =>
     apiRequest<{
       sessionToken: string;

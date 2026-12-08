@@ -26,6 +26,7 @@ import { useClientPortalData } from "@/hooks/use-client-portal";
 import { clientAuthenticatedApi } from "@/lib/api/client-portal";
 import { clarivoApi } from "@/lib/api/endpoints";
 import { ClarivoApiError } from "@/lib/api/errors";
+import { savePendingClientAuthContext } from "@/lib/client/intake-session-store";
 import { cn } from "@/lib/utils/cn";
 
 function decisionLabel(decision?: string | null): string {
@@ -504,12 +505,32 @@ export default function ClientAgreementPage() {
                   <div className="flex shrink-0 gap-2">
                     <Link
                       href={`/login?next=${encodeURIComponent(`/client/agreement${selectedProjectId ? `?projectId=${selectedProjectId}` : ""}`)}&claimIntake=1`}
+                      onClick={() =>
+                        savePendingClientAuthContext({
+                          next: `/client/agreement${selectedProjectId ? `?projectId=${selectedProjectId}` : ""}`,
+                          ...(intakeSession?.sessionId ? { sessionId: intakeSession.sessionId } : {}),
+                          ...(intakeSession?.sessionToken ? { sessionToken: intakeSession.sessionToken } : {}),
+                          ...(selectedProjectId ?? intakeSession?.projectId
+                            ? { projectId: (selectedProjectId ?? intakeSession?.projectId)! }
+                            : {}),
+                        })
+                      }
                       className="rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-[12px] font-semibold text-[#0f172a] hover:bg-amber-100/50"
                     >
                       Sign In
                     </Link>
                     <Link
                       href={`/signup?next=${encodeURIComponent(`/client/agreement${selectedProjectId ? `?projectId=${selectedProjectId}` : ""}`)}&claimIntake=1`}
+                      onClick={() =>
+                        savePendingClientAuthContext({
+                          next: `/client/agreement${selectedProjectId ? `?projectId=${selectedProjectId}` : ""}`,
+                          ...(intakeSession?.sessionId ? { sessionId: intakeSession.sessionId } : {}),
+                          ...(intakeSession?.sessionToken ? { sessionToken: intakeSession.sessionToken } : {}),
+                          ...(selectedProjectId ?? intakeSession?.projectId
+                            ? { projectId: (selectedProjectId ?? intakeSession?.projectId)! }
+                            : {}),
+                        })
+                      }
                       className="rounded-lg bg-[#7C3AED] px-3 py-1.5 text-[12px] font-semibold text-white hover:brightness-105"
                     >
                       Create Account

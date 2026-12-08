@@ -276,11 +276,16 @@ export function intakeRouter(dependencies: {
     requireCsrf,
     async (request, response, next) => {
       try {
+        const body = parseBody(
+          z.object({ redirectTo: z.string().max(500).optional() }).default({}),
+          request.body ?? {},
+        );
         response.json(
           await claimPublicIntakeSession(dependencies.prisma, {
             sessionId: param(request.params.sessionId),
             sessionToken: sessionToken(request),
             userId: request.user!.id,
+            ...(body.redirectTo ? { redirectTo: body.redirectTo } : {}),
           }),
         );
       } catch (error) {

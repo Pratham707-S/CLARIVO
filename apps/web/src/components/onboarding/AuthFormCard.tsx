@@ -10,17 +10,65 @@ import { ExperimentABackground } from "@/components/backgrounds/ExperimentABackg
 import { ClarivoLogo } from "@/components/shared/ClarivoLogo";
 import { ClarivoApiError, clarivoApi } from "@/lib/api";
 import { publicIntakeApi } from "@/lib/api/intake-endpoints";
-import { loadStoredIntakeSession, saveStoredIntakeSession } from "@/lib/client/intake-session-store";
+import {
+  clearPendingClientAuthContext,
+  loadPendingClientAuthContext,
+  loadStoredIntakeSession,
+  savePendingClientAuthContext,
+  saveStoredIntakeSession,
+  type PendingClientAuthContext,
+  type StoredIntakeSession,
+} from "@/lib/client/intake-session-store";
 
 interface AuthFormCardProps {
   mode: "login" | "signup";
 }
 
-function getSafeRedirectTarget(rawNext: string | null): string {
-  if (!rawNext || !rawNext.startsWith("/") || rawNext.startsWith("//")) {
+export function getSafeRedirectTarget(rawNext: string | null): string {
+  if (!rawNext || !rawNext.startsWith("/") || rawNext.startsWith("//") || rawNext.includes("\\")) {
     return "/dashboard";
   }
   return rawNext;
+}
+
+export function resolveAuthRedirectContext(params: {
+  queryNext: string | null;
+  claimIntakeFlag: boolean;
+  storedIntake: StoredIntakeSession | null;
+  pendingContext: PendingClientAuthContext | null;
+}): {
+  redirectTarget: string;
+  shouldClaimIntake: boolean;
+  claimSessionId: string | null;
+  claimSessionToken: string | null;
+} {
+  const { queryNext, claimIntakeFlag, storedIntake, pendingContext } = params;
+  const hasPublicIntake = Boolean(storedIntake?.mode === "public" && storedIntake.sessionToken);
+  const hasPendingClaim = Boolean(pendingContext?.sessionId && pendingContext?.sessionToken);
+
+  const fallbackClientTarget =
+    pendingContext?.next ??
+    (hasPublicIntake && storedIntake?.projectId
+      ? `/client/agreement?projectId=${encodeURIComponent(storedIntake.projectId)}`
+      : null);
+
+  let redirectTarget = getSafeRedirectTarget(queryNext ?? fallbackClientTarget);
+  if (redirectTarget === "/dashboard" && fallbackClientTarget) {
+    redirectTarget = getSafeRedirectTarget(fallbackClientTarget);
+  }
+  if (redirectTarget === "/client/dashboard" || redirectTarget === "/client") {
+    redirectTarget = "/client/entry";
+  }
+
+  const claimSessionId = storedIntake?.sessionId ?? pendingContext?.sessionId ?? null;
+  const claimSessionToken = storedIntake?.sessionToken ?? pendingContext?.sessionToken ?? null;
+  const shouldClaimIntake = Boolean(
+    claimSessionId &&
+      claimSessionToken &&
+      (hasPublicIntake || hasPendingClaim || claimIntakeFlag || redirectTarget.startsWith("/client")),
+  );
+
+  return { redirectTarget, shouldClaimIntake, claimSessionId, claimSessionToken };
 }
 
 export function AuthFormCard({ mode }: AuthFormCardProps) {
@@ -29,13 +77,33 @@ export function AuthFormCard({ mode }: AuthFormCardProps) {
   const prefersReducedMotion = useReducedMotion();
 
   const isLogin = mode === "login";
-  const safeNext = getSafeRedirectTarget(searchParams.get("next"));
-  const claimIntake = searchParams.get("claimIntake") === "1";
-  const nextQuery = searchParams.get("next")
-    ? `?next=${encodeURIComponent(safeNext)}${claimIntake ? "&claimIntake=1" : ""}`
-    : claimIntake
-      ? "?claimIntake=1"
-      : "";
+  const urlNext =
+    searchParams.get("next") ??
+    (typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("next") : null);
+  const pendingClientContext = typeof window !== "undefined" ? loadPendingClientAuthContext() : null;
+  const safeNext = getSafeRedirectTarget(urlNext ?? pendingClientContext?.next ?? null);
+  const claimIntake =
+    searchParams.get("claimIntake") === "1" ||
+    (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("claimIntake") === "1") ||
+    Boolean(pendingClientContext?.sessionToken);
+  const nextQuery =
+    urlNext || pendingClientContext?.next
+      ? `?next=${encodeURIComponent(safeNext)}${claimIntake ? "&claimIntake=1" : ""}`
+      : claimIntake
+        ? "?claimIntake=1"
+        : "";
+
+  if (typeof window !== "undefined" && urlNext && urlNext.startsWith("/client") && claimIntake) {
+    const currentStored = loadStoredIntakeSession();
+    if (!pendingClientContext) {
+      savePendingClientAuthContext({
+        next: safeNext,
+        ...(currentStored?.sessionId ? { sessionId: currentStored.sessionId } : {}),
+        ...(currentStored?.sessionToken ? { sessionToken: currentStored.sessionToken } : {}),
+        ...(currentStored?.projectId ? { projectId: currentStored.projectId } : {}),
+      });
+    }
+  }
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -107,37 +175,49 @@ export function AuthFormCard({ mode }: AuthFormCardProps) {
     clearTimeout(coldStartTimer);
     setColdStartNotice(false);
 
-    let redirectTarget = safeNext;
-    if (redirectTarget === "/client/dashboard" || redirectTarget === "/client") {
-      redirectTarget = "/client/entry";
-    }
     const storedIntake = loadStoredIntakeSession();
-    if (
-      storedIntake?.mode === "public" &&
-      storedIntake.sessionToken &&
-      (claimIntake || safeNext.startsWith("/client"))
-    ) {
+    const pendingContext = loadPendingClientAuthContext();
+    const resolved = resolveAuthRedirectContext({
+      queryNext: urlNext,
+      claimIntakeFlag: claimIntake,
+      storedIntake,
+      pendingContext,
+    });
+    let redirectTarget = resolved.redirectTarget;
+
+    if (resolved.shouldClaimIntake && resolved.claimSessionId && resolved.claimSessionToken) {
       try {
-        const claimed = await publicIntakeApi.claim(storedIntake.sessionId, storedIntake.sessionToken);
-        const rest = { ...storedIntake };
-        delete rest.sessionToken;
-        saveStoredIntakeSession({
-          ...rest,
-          mode: "authenticated",
-          projectId: claimed.projectId,
-          updatedAt: new Date().toISOString(),
-        });
-        if (!redirectTarget.includes("projectId=")) {
+        const claimed = await publicIntakeApi.claim(
+          resolved.claimSessionId,
+          resolved.claimSessionToken,
+          redirectTarget.startsWith("/client") ? redirectTarget : undefined,
+        );
+        if (storedIntake) {
+          const rest = { ...storedIntake };
+          delete rest.sessionToken;
+          saveStoredIntakeSession({
+            ...rest,
+            mode: "authenticated",
+            projectId: claimed.projectId,
+            updatedAt: new Date().toISOString(),
+          });
+        }
+        clearPendingClientAuthContext();
+        if (claimed.redirectTo) {
+          redirectTarget = getSafeRedirectTarget(claimed.redirectTo);
+        } else if (!redirectTarget.includes("projectId=")) {
           const sep = redirectTarget.includes("?") ? "&" : "?";
           redirectTarget = `${redirectTarget}${sep}projectId=${encodeURIComponent(claimed.projectId)}`;
         }
       } catch (claimErr) {
-        if (claimErr instanceof ClarivoApiError && claimErr.status === 409) {
+        if (claimErr instanceof ClarivoApiError) {
           setSubmitting(false);
           setError(claimErr.message);
           return;
         }
       }
+    } else if (redirectTarget.startsWith("/client")) {
+      clearPendingClientAuthContext();
     }
 
     setSubmitting(false);

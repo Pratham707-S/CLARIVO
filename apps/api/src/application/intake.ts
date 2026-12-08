@@ -341,9 +341,26 @@ export async function completePublicIntake(
   });
 }
 
+export function validateClientRedirectTarget(rawRedirect: unknown, projectId: string): string {
+  const defaultTarget = `/client/agreement?projectId=${encodeURIComponent(projectId)}`;
+  if (typeof rawRedirect !== "string") return defaultTarget;
+  const trimmed = rawRedirect.trim();
+  if (!trimmed.startsWith("/client") || trimmed.startsWith("//") || trimmed.includes("\\")) {
+    return defaultTarget;
+  }
+  const [rawPath, rawQuery = ""] = trimmed.split("?");
+  if (!rawPath || rawPath === "/client") return defaultTarget;
+  const params = new URLSearchParams(rawQuery);
+  if (!params.get("projectId")) {
+    params.set("projectId", projectId);
+  }
+  const qs = params.toString();
+  return qs ? `${rawPath}?${qs}` : rawPath;
+}
+
 export async function claimPublicIntakeSession(
   prisma: PrismaClient,
-  input: { sessionId: string; sessionToken: string; userId: string },
+  input: { sessionId: string; sessionToken: string; userId: string; redirectTo?: string },
 ) {
   const access = await findSession(prisma, input.sessionId, input.sessionToken);
   return prisma.$transaction(async (transaction) => {
@@ -428,10 +445,13 @@ export async function claimPublicIntakeSession(
       },
     });
 
+    const redirectTo = validateClientRedirectTarget(input.redirectTo, access.projectId);
     return {
       claimed: true as const,
       projectId: access.projectId,
       interviewSessionId: access.interviewSessionId,
+      role: "CLIENT" as const,
+      redirectTo,
     };
   });
 }

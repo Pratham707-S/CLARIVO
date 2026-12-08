@@ -537,7 +537,11 @@ export function AIAnalystClient() {
           ) : null}
 
           {/* Sticky Bottom Composer */}
-          <form onSubmit={handleSend} className="shrink-0 border-t border-white/85 bg-white/65 px-4 py-3 sm:px-5">
+          <form
+            data-tour-target="dev-analyst-input"
+            onSubmit={handleSend}
+            className="shrink-0 border-t border-white/85 bg-white/65 px-4 py-3 sm:px-5"
+          >
             <div className="flex items-end gap-2 rounded-[12px] border border-[#E2E8F0] bg-white/90 p-2 shadow-2xs focus-within:border-[#4F46E5]/50">
               <textarea
                 value={message}

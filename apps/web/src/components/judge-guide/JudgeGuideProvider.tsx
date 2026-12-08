@@ -6,6 +6,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -37,6 +38,7 @@ interface JudgeGuideContextValue {
   resumeGuide: () => void;
   restartGuide: (mode?: GuideMode) => void;
   continueFullDemo: () => void;
+  clearGuide: () => void;
   reportProjectContext: (projectId: string | null, projectName?: string | null) => void;
   markActionCorroborated: (stepId: string, label?: string) => void;
 }
@@ -49,8 +51,10 @@ export function JudgeGuideProvider({ children }: { children: ReactNode }) {
   const [urlProjectId, setUrlProjectId] = useState<string | null>(null);
   const [state, setState] = useState<JudgeGuideState | null>(null);
   const [corroboratedIds, setCorroboratedIds] = useState<Record<string, boolean>>({});
+  const suppressAutoAdvanceRef = useRef(false);
 
   useEffect(() => {
+    suppressAutoAdvanceRef.current = false;
     setUrlProjectId(new URLSearchParams(window.location.search).get("projectId"));
   }, [pathname]);
 
@@ -138,7 +142,7 @@ export function JudgeGuideProvider({ children }: { children: ReactNode }) {
 
   // Automatic route/state corroboration for action-driven transitions
   useEffect(() => {
-    if (!state?.active || !currentStep) return;
+    if (!state?.active || !currentStep || suppressAutoAdvanceRef.current) return;
     const portal = detectPortalFromPath(pathname);
     if (portal === "auth" || portal === "public") return;
 
@@ -245,6 +249,7 @@ export function JudgeGuideProvider({ children }: { children: ReactNode }) {
 
   const nextStep = useCallback(() => {
     if (!state?.active || !currentStep || !canAdvance) return;
+    suppressAutoAdvanceRef.current = false;
     const nextIdx = currentIndex + 1;
     if (nextIdx >= modeSteps.length) {
       markActionCorroborated(currentStep.id, currentStep.advanceWhen);
@@ -268,6 +273,7 @@ export function JudgeGuideProvider({ children }: { children: ReactNode }) {
 
   const prevStep = useCallback(() => {
     if (!state?.active || currentIndex <= 0) return;
+    suppressAutoAdvanceRef.current = true;
     const prevDef = modeSteps[currentIndex - 1]!;
     updateState((prev) =>
       prev
@@ -323,6 +329,13 @@ export function JudgeGuideProvider({ children }: { children: ReactNode }) {
     [pathname, router, state?.mode],
   );
 
+  const clearGuide = useCallback(() => {
+    suppressAutoAdvanceRef.current = false;
+    setCorroboratedIds({});
+    clearGuideState();
+    setState(null);
+  }, []);
+
   const continueFullDemo = useCallback(() => {
     updateState((prev) => {
       if (!prev) return prev;
@@ -353,6 +366,7 @@ export function JudgeGuideProvider({ children }: { children: ReactNode }) {
       resumeGuide,
       restartGuide,
       continueFullDemo,
+      clearGuide,
       reportProjectContext,
       markActionCorroborated,
     }),
@@ -372,6 +386,7 @@ export function JudgeGuideProvider({ children }: { children: ReactNode }) {
       resumeGuide,
       restartGuide,
       continueFullDemo,
+      clearGuide,
       reportProjectContext,
       markActionCorroborated,
     ],

@@ -871,6 +871,7 @@ function RequirementInspectorPanel(props: {
               <button
                 key={tab.id}
                 type="button"
+                data-tour-target={tab.id === "clarifications" ? "dev-requirement-clarify-tab" : undefined}
                 onClick={() => props.onSelectTab(tab.id)}
                 className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition ${
                   active ? "bg-[#4F46E5] text-white" : "text-[#64748B] hover:bg-white hover:text-[#0F172A]"
@@ -1094,6 +1095,7 @@ function RequirementInspectorPanel(props: {
             </button>
             <GradientButton
               type="button"
+              data-tour-target="dev-requirement-approve-btn"
               disabled={props.saving || requirement.approvalStatus === "APPROVED"}
               onClick={() => void props.onReview("APPROVE")}
               className="px-3 py-2 text-[12px]"

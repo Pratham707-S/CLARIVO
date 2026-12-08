@@ -30,6 +30,19 @@ interface TargetRect {
   height: number;
 }
 
+function findVisibleElement(selector?: string): HTMLElement | null {
+  if (!selector) return null;
+  const nodes = document.querySelectorAll(selector);
+  for (const node of nodes) {
+    if (!(node instanceof HTMLElement)) continue;
+    const rect = node.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      return node;
+    }
+  }
+  return null;
+}
+
 function ArrowBadge({ direction, stepNumber }: { direction: GuideArrowDirection; stepNumber: number }) {
   const Icon =
     direction === "up"
@@ -111,19 +124,13 @@ export function JudgeGuideOverlay() {
     const updateRect = (scrollIfNeeded = false) => {
       setViewport({ width: window.innerWidth, height: window.innerHeight });
       const el =
-        (document.querySelector(currentStep.targetSelector) as HTMLElement | null) ??
-        (currentStep.fallbackSelector
-          ? (document.querySelector(currentStep.fallbackSelector) as HTMLElement | null)
-          : null);
+        findVisibleElement(currentStep.targetSelector) ??
+        findVisibleElement(currentStep.fallbackSelector);
       if (!el) {
         setTargetRect(null);
         return;
       }
       const rect = el.getBoundingClientRect();
-      if (rect.width === 0 && rect.height === 0) {
-        setTargetRect(null);
-        return;
-      }
       if (scrollIfNeeded && (rect.top < 64 || rect.bottom > window.innerHeight - 64)) {
         el.scrollIntoView({ behavior: prefersReducedMotion ? "auto" : "smooth", block: "center", inline: "nearest" });
       }
@@ -221,55 +228,71 @@ export function JudgeGuideOverlay() {
     );
   }
 
-  // Compute clamped floating tooltip coordinates on desktop when target is present
-  const cardWidth = 360;
-  const cardHeight = 250;
+  // Compute clamped floating tooltip coordinates + actual pointer direction
+  const cardWidth = 328;
+  const cardHeight = 290;
   let tooltipStyle: React.CSSProperties = {
     right: 16,
     bottom: 16,
+    width: cardWidth,
   };
+  let pointerSide: GuideArrowDirection = currentStep.arrow;
+  let pointerOffset = 28;
 
   if (!isMobile && targetRect) {
-    const gap = 14;
+    const gap = 18;
+    const fitsRight = targetRect.left + targetRect.width + gap + cardWidth <= viewport.width - 12;
+    const fitsLeft = targetRect.left - gap - cardWidth >= 12;
+    const fitsAbove = targetRect.top - gap - cardHeight >= 12;
+    const fitsBelow = targetRect.top + targetRect.height + gap + cardHeight <= viewport.height - 12;
+
     let top = targetRect.top;
     let left = targetRect.left;
 
-    if (currentStep.arrow === "down") {
-      // Prefer side placement if target is wide/bottom-anchored (avoids covering inputs above)
-      if (targetRect.left + targetRect.width + gap + cardWidth <= viewport.width - 12) {
-        top = targetRect.top;
-        left = targetRect.left + targetRect.width + gap;
-      } else if (targetRect.left - cardWidth - gap >= 12) {
-        top = targetRect.top;
-        left = targetRect.left - cardWidth - gap;
-      } else if (targetRect.top - cardHeight - gap >= 12) {
-        // Dock to top-right when centered above would overlap form fields/chat
-        top = 16;
-        left = viewport.width - cardWidth - 16;
-      } else {
-        top = targetRect.top + targetRect.height + gap;
-        left = targetRect.left + targetRect.width / 2 - cardWidth / 2;
-      }
-    } else if (currentStep.arrow === "up") {
-      // Tooltip below target
+    const placeRight = () => {
+      top = targetRect.top + targetRect.height / 2 - 48;
+      left = targetRect.left + targetRect.width + gap;
+      pointerSide = "left";
+    };
+    const placeLeft = () => {
+      top = targetRect.top + targetRect.height / 2 - 48;
+      left = targetRect.left - cardWidth - gap;
+      pointerSide = "right";
+    };
+    const placeAbove = () => {
+      top = targetRect.top - cardHeight - gap;
+      left = targetRect.left + targetRect.width / 2 - cardWidth / 2;
+      pointerSide = "down";
+    };
+    const placeBelow = () => {
       top = targetRect.top + targetRect.height + gap;
       left = targetRect.left + targetRect.width / 2 - cardWidth / 2;
-      if (top + cardHeight > viewport.height - 12) top = Math.max(12, targetRect.top - cardHeight - gap);
-    } else if (currentStep.arrow === "left") {
-      // Tooltip right of target
-      top = targetRect.top;
-      left = targetRect.left + targetRect.width + gap;
-      if (left + cardWidth > viewport.width - 12) left = Math.max(12, targetRect.left - cardWidth - gap);
-    } else {
-      // arrow === "right": tooltip left of target
-      top = targetRect.top;
-      left = targetRect.left - cardWidth - gap;
-      if (left < 12) left = Math.min(viewport.width - cardWidth - 12, targetRect.left + targetRect.width + gap);
+      pointerSide = "up";
+    };
+
+    if (currentStep.arrow === "left" && fitsRight) placeRight();
+    else if (currentStep.arrow === "right" && fitsLeft) placeLeft();
+    else if (currentStep.arrow === "up" && fitsBelow) placeBelow();
+    else if (currentStep.arrow === "down" && fitsAbove && targetRect.top > viewport.height * 0.48) placeAbove();
+    else if (fitsRight) placeRight();
+    else if (fitsLeft) placeLeft();
+    else if (fitsBelow) placeBelow();
+    else if (fitsAbove) placeAbove();
+    else {
+      top = 16;
+      left = viewport.width - cardWidth - 16;
+      pointerSide = currentStep.arrow;
     }
 
     top = Math.max(12, Math.min(viewport.height - cardHeight - 12, top));
     left = Math.max(12, Math.min(viewport.width - cardWidth - 12, left));
     tooltipStyle = { top, left, width: cardWidth };
+
+    if (pointerSide === "left" || pointerSide === "right") {
+      pointerOffset = Math.max(24, Math.min(cardHeight - 36, targetRect.top + targetRect.height / 2 - top));
+    } else {
+      pointerOffset = Math.max(24, Math.min(cardWidth - 36, targetRect.left + targetRect.width / 2 - left));
+    }
   }
 
   const wrongPortal = portal !== currentStep.portal;
@@ -287,12 +310,13 @@ export function JudgeGuideOverlay() {
 
   return (
     <>
-      {/* Non-blocking target spotlight outline */}
+      {/* Non-blocking target spotlight outline (above modals/drawers) */}
       {targetRect && !wrongPortal && !projectMismatch ? (
         <div
+          data-tour-spotlight="active"
           aria-hidden="true"
           className={cn(
-            "pointer-events-none fixed z-40 rounded-2xl border-2 border-[#2563EB] shadow-[0_0_0_4px_rgba(219,234,254,0.75),0_12px_30px_-10px_rgba(124,58,237,0.35)] transition-all duration-200",
+            "pointer-events-none fixed z-[60] rounded-2xl border-[3px] border-[#2563EB] bg-blue-500/[0.04] shadow-[0_0_0_5px_rgba(59,130,246,0.28),0_14px_34px_-10px_rgba(37,99,235,0.45)] transition-all duration-200",
             !prefersReducedMotion && "animate-pulse",
           )}
           style={{
@@ -302,26 +326,51 @@ export function JudgeGuideOverlay() {
             height: targetRect.height + 10,
           }}
         >
-          <span className="absolute -top-3 -left-2 rounded-full bg-[#2563EB] px-2 py-0.5 text-[10px] font-bold text-white shadow-xs">
-            {currentStep.stepNumber}
+          <span className="absolute -top-3.5 -left-2.5 inline-flex items-center gap-1 rounded-full bg-[linear-gradient(135deg,#2563EB_0%,#7C3AED_100%)] px-2.5 py-0.5 text-[10.5px] font-bold text-white shadow-md">
+            <span>Step {currentStep.stepNumber}</span>
           </span>
         </div>
       ) : null}
 
       {/* Floating Glass Tooltip Card (or collapsible bottom card on mobile) */}
       <aside
+        data-tour-card="active"
+        data-tour-arrow={pointerSide}
         role="region"
         aria-label={`Judge Guided Demo Step ${currentIndex + 1} of ${modeSteps.length}`}
         style={isMobile ? undefined : tooltipStyle}
         className={cn(
-          "pointer-events-auto fixed z-50 rounded-2xl border border-[#DBEAFE] bg-white/95 p-4 shadow-[0_22px_50px_-16px_rgba(37,99,235,0.28),inset_0_1px_0_rgba(255,255,255,0.95)] backdrop-blur-2xl",
+          "pointer-events-auto fixed z-[70] rounded-2xl border-2 border-[#93C5FD] bg-white/97 p-3.5 shadow-[0_24px_56px_-16px_rgba(37,99,235,0.34),inset_0_1px_0_rgba(255,255,255,0.95)] backdrop-blur-2xl",
           isMobile && "right-3 bottom-3 left-3 p-3.5",
         )}
       >
+        {/* Prominent directional pointer arrow aimed directly at the target */}
+        {!isMobile && targetRect && !wrongPortal && !projectMismatch ? (
+          <div
+            data-tour-pointer={pointerSide}
+            aria-hidden="true"
+            style={
+              pointerSide === "left"
+                ? { top: pointerOffset, left: -11 }
+                : pointerSide === "right"
+                  ? { top: pointerOffset, right: -11 }
+                  : pointerSide === "up"
+                    ? { top: -11, left: pointerOffset }
+                    : { bottom: -11, left: pointerOffset }
+            }
+            className={cn(
+              "pointer-events-none absolute flex h-5 w-5 -translate-x-0 -translate-y-0 rotate-45 items-center justify-center border-[#2563EB] bg-[#2563EB] shadow-sm",
+              pointerSide === "left" && "border-b-2 border-l-2",
+              pointerSide === "right" && "border-t-2 border-r-2",
+              pointerSide === "up" && "border-t-2 border-l-2",
+              pointerSide === "down" && "border-r-2 border-b-2",
+            )}
+          />
+        ) : null}
         {/* Header row */}
         <div className="flex items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
-            <ArrowBadge direction={currentStep.arrow} stepNumber={currentStep.stepNumber} />
+            <ArrowBadge direction={pointerSide} stepNumber={currentStep.stepNumber} />
             <span className="rounded-full bg-[#DBEAFE]/80 px-2 py-0.5 text-[10.5px] font-semibold text-[#2563EB]">
               {portalBadge}
             </span>

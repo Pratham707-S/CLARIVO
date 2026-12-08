@@ -13,7 +13,7 @@ export const DEMO_SESSION_STORAGE_KEY = "clarivo_demo_session";
 export function DemoAccess() {
   const router = useRouter();
   const prefersReducedMotion = useReducedMotion();
-  const { startGuide, state: guideState, resumeGuide, markActionCorroborated, nextStep } = useJudgeGuide();
+  const { startGuide, state: guideState, resumeGuide, clearGuide, markActionCorroborated, nextStep } = useJudgeGuide();
   const [expanded, setExpanded] = useState(false);
   const [activeTab, setActiveTab] = useState<"developer" | "client">("developer");
 
@@ -27,7 +27,10 @@ export function DemoAccess() {
   const [clientToken, setClientToken] = useState("");
   const [tokenError, setTokenError] = useState<string | null>(null);
 
-  async function handleTryAsDeveloper() {
+  async function handleTryAsDeveloper(guided = false) {
+    if (!guided) {
+      clearGuide();
+    }
     setLaunchingDeveloper(true);
     setColdStartNotice(false);
     setDemoError(null);
@@ -66,6 +69,7 @@ export function DemoAccess() {
   }
 
   async function handleTryAsClient() {
+    clearGuide();
     setLaunchingClient(true);
     setColdStartNotice(false);
     setDemoError(null);
@@ -212,7 +216,10 @@ export function DemoAccess() {
                 </div>
                 <button
                   type="button"
-                  onClick={activeTab === "developer" ? handleTryAsDeveloper : handleTryAsClient}
+                  onClick={() => {
+                    if (activeTab === "developer") void handleTryAsDeveloper(false);
+                    else void handleTryAsClient();
+                  }}
                   className="shrink-0 cursor-pointer font-semibold text-rose-700 underline"
                 >
                   Retry
@@ -245,9 +252,9 @@ export function DemoAccess() {
                 <button
                   type="button"
                   onClick={() => {
-                    startGuide("quick", "step-02");
+                    startGuide("quick", "step-03");
                     setActiveTab("developer");
-                    void handleTryAsDeveloper();
+                    void handleTryAsDeveloper(true);
                   }}
                   className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[linear-gradient(135deg,#2563EB_0%,#7C3AED_100%)] px-3.5 py-1.5 text-[12px] font-semibold text-white shadow-xs hover:brightness-105"
                 >
@@ -257,9 +264,9 @@ export function DemoAccess() {
                 <button
                   type="button"
                   onClick={() => {
-                    startGuide("complete", "step-02");
+                    startGuide("complete", "step-03");
                     setActiveTab("developer");
-                    void handleTryAsDeveloper();
+                    void handleTryAsDeveloper(true);
                   }}
                   className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#7C3AED]/30 bg-white px-3.5 py-1.5 text-[12px] font-semibold text-[#7C3AED] shadow-xs hover:bg-violet-50"
                 >
@@ -283,7 +290,7 @@ export function DemoAccess() {
                 <button
                   type="button"
                   data-tour-target="entry-open-dev-demo"
-                  onClick={handleTryAsDeveloper}
+                  onClick={() => void handleTryAsDeveloper(false)}
                   disabled={launchingDeveloper}
                   className="inline-flex shrink-0 cursor-pointer items-center gap-2 rounded-full bg-[linear-gradient(135deg,#2563EB_0%,#7047EB_100%)] px-6 py-3 text-[13.5px] font-semibold text-white shadow-[0_10px_24px_-6px_rgba(37,99,235,0.45)] transition-all hover:-translate-y-0.5 hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-65 disabled:hover:translate-y-0"
                 >

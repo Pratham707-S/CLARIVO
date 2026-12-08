@@ -566,7 +566,7 @@ export function ClientInterviewsClient() {
                   The interview is ready; waiting for the client&apos;s first response.
                 </div>
               ) : (
-                <div className="space-y-3.5">
+                <div data-tour-target="dev-interviews-conversation" className="space-y-3.5">
                   {turns.map((turn) => (
                     <div
                       key={turn.id}

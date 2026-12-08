@@ -908,7 +908,7 @@ export default function ClientInterviewPage() {
           </div>
 
           {/* 5-Stage Progress Stepper */}
-          <nav aria-label="Discovery progress" className="hidden items-start xl:flex">
+          <nav data-tour-target="client-interview-heading" aria-label="Discovery progress" className="hidden items-start xl:flex">
             {PIPELINE_STEPS.map((label, idx) => {
               const done = idx < activeStepIndex;
               const current = idx === activeStepIndex;
@@ -1614,6 +1614,7 @@ export default function ClientInterviewPage() {
 
                         <button
                           type="submit"
+                          data-tour-target="client-interview-send"
                           disabled={isInputDisabled || (!draft.trim() && attachments.length === 0)}
                           aria-label="Send message"
                           className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[linear-gradient(135deg,#2563EB_0%,#7C3AED_100%)] text-white shadow-[0_8px_18px_-6px_rgba(124,58,237,0.55)] transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-45"

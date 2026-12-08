@@ -138,6 +138,7 @@ export default function ClientInterviewPage() {
   const [attachments, setAttachments] = useState<Array<{ name: string; contentSnippet?: string }>>([]);
   const [listening, setListening] = useState(false);
   const [sending, setSending] = useState(false);
+  const sendingRef = useRef(false);
   const [completing, setCompleting] = useState(false);
   const [locallyPaused, setLocallyPaused] = useState(false);
   const [telegramOpening, setTelegramOpening] = useState(false);
@@ -155,6 +156,7 @@ export default function ClientInterviewPage() {
   const [lastFailedSubmission, setLastFailedSubmission] = useState<{
     content: string;
     idempotencyKey: string;
+    optimisticId: string;
   } | null>(null);
 
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -530,7 +532,7 @@ export default function ClientInterviewPage() {
         .join("");
       const combinedContent = `${trimmed}${attachmentText}`.trim();
 
-      if (!combinedContent || sending || locallyPaused) return;
+      if (!combinedContent || sending || sendingRef.current || locallyPaused) return;
 
       // Empty state: start new conversation
       if (!stored || !session) {
@@ -546,29 +548,42 @@ export default function ClientInterviewPage() {
         return;
       }
 
+      sendingRef.current = true;
       setSending(true);
       setQuickOpen(false);
       setError(null);
-      setLastFailedSubmission(null);
 
-      const optimisticId = `client-opt-${Date.now()}`;
+      const matchedFailed =
+        lastFailedSubmission &&
+        (retryIdempotencyKey === lastFailedSubmission.idempotencyKey || combinedContent === lastFailedSubmission.content)
+          ? lastFailedSubmission
+          : null;
+      const existingOptimistic = matchedFailed
+        ? messages.some((m) => m.id === matchedFailed.optimisticId)
+        : false;
+      const optimisticId = existingOptimistic && matchedFailed ? matchedFailed.optimisticId : `client-opt-${Date.now()}`;
+      const idempotencyKey = retryIdempotencyKey ?? matchedFailed?.idempotencyKey ?? createIdempotencyKey("msg");
       const now = new Date().toISOString();
-      const optimisticMsg: StoredIntakeMessage = {
-        id: optimisticId,
-        role: "CLIENT",
-        content: combinedContent,
-        createdAt: now,
-      };
 
-      // Clear composer immediately while preserving recoverable content via lastFailedSubmission
+      setLastFailedSubmission(null);
       setDraft("");
       setAttachments([]);
       setMessageStatusMap((prev) => ({ ...prev, [optimisticId]: "sending" }));
 
-      const nextMessages = [...messages, optimisticMsg];
-      setMessages(nextMessages);
-
-      const idempotencyKey = retryIdempotencyKey ?? createIdempotencyKey("msg");
+      const nextMessages = existingOptimistic
+        ? messages
+        : [
+            ...messages,
+            {
+              id: optimisticId,
+              role: "CLIENT" as const,
+              content: combinedContent,
+              createdAt: now,
+            },
+          ];
+      if (!existingOptimistic) {
+        setMessages(nextMessages);
+      }
 
       try {
         let payload: PublicIntakeResponsePayload & { analysisStatus?: "SUCCEEDED" | "FAILED" | "IN_PROGRESS" };
@@ -627,36 +642,71 @@ export default function ClientInterviewPage() {
       } catch (err) {
         setMessageStatusMap((prev) => ({ ...prev, [optimisticId]: "failed" }));
         setDraft(trimmed);
-        setLastFailedSubmission({ content: trimmed, idempotencyKey });
+        setLastFailedSubmission({ content: combinedContent, idempotencyKey, optimisticId });
+
+        const tryReconcileFromServer = async (): Promise<boolean> => {
+          try {
+            let refreshedSession: InterviewSessionView;
+            let serverTurns: Parameters<typeof turnsToStoredMessages>[0] = [];
+            if (stored.mode === "public" && stored.sessionToken) {
+              const reloaded = await publicIntakeApi.session(stored.sessionId, stored.sessionToken);
+              refreshedSession = reloaded.session;
+              serverTurns = reloaded.turns ?? [];
+            } else {
+              const [reloaded, history] = await Promise.all([
+                clientAuthenticatedApi.interview(stored.projectId, stored.sessionId),
+                clientAuthenticatedApi.interviewHistory(stored.projectId, stored.sessionId),
+              ]);
+              refreshedSession = reloaded.session;
+              serverTurns = history.turns ?? [];
+            }
+            setSession(refreshedSession);
+            const persistedClientTurn = serverTurns.some(
+              (turn) => turn.role === "CLIENT" && turn.content.trim() === combinedContent,
+            );
+            if (persistedClientTurn) {
+              const reconciledMessages = turnsToStoredMessages(serverTurns);
+              setMessages(reconciledMessages);
+              setDraft("");
+              setLastFailedSubmission(null);
+              persistState({
+                base: stored,
+                session: refreshedSession,
+                requirements,
+                report,
+                lastInterpretation,
+                messages: reconciledMessages,
+              });
+              return true;
+            }
+          } catch {
+            // Fall through to standard retryable error handling.
+          }
+          return false;
+        };
 
         if (err instanceof ClarivoApiError) {
-          if (err.code === "INTERVIEW_STATE_CONFLICT") {
-            if (stored.mode === "public" && stored.sessionToken) {
-              try {
-                const reloaded = (await publicIntakeApi.session(stored.sessionId, stored.sessionToken)) as {
-                  session: InterviewSessionView;
-                };
-                setSession(reloaded.session);
-              } catch {
-                // ignore
-              }
-            } else if (stored.mode === "authenticated") {
-              try {
-                const reloaded = await clientAuthenticatedApi.interview(stored.projectId, stored.sessionId);
-                setSession(reloaded.session);
-              } catch {
-                // Keep the original conflict message when the refresh itself fails.
-              }
+          if (
+            err.code === "INTERVIEW_STATE_CONFLICT" ||
+            err.code === "INTERVIEW_RESPONSE_IN_PROGRESS" ||
+            err.code === "REQUEST_TIMEOUT"
+          ) {
+            const reconciled = await tryReconcileFromServer();
+            if (reconciled) {
+              setError(null);
+              return;
             }
+          }
+          if (err.code === "INTERVIEW_STATE_CONFLICT") {
             setError({
               code: err.code,
-              message: "The session state was updated. We refreshed your session — please retry sending your message.",
+              message: "The session state was updated. We refreshed your session — click Retry to send.",
               retryable: true,
             });
           } else if (err.code === "INTERVIEW_RESPONSE_IN_PROGRESS") {
             setError({
               code: err.code,
-              message: "Your previous message is still being processed. Wait a moment, then retry once.",
+              message: "Your previous message is still being processed. Wait a moment, then click Retry.",
               retryable: true,
             });
           } else if (err.status === 401 || err.status === 403) {
@@ -666,6 +716,7 @@ export default function ClientInterviewPage() {
               blocked: true,
             });
           } else if (
+            err.code === "REQUEST_TIMEOUT" ||
             err.status === 502 ||
             err.status === 503 ||
             err.code === "INVALID_AI_OUTPUT" ||
@@ -686,6 +737,7 @@ export default function ClientInterviewPage() {
           });
         }
       } finally {
+        sendingRef.current = false;
         setSending(false);
       }
     },

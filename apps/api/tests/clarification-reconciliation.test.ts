@@ -4,6 +4,7 @@ import {
   hasSubstantiveAnswer,
   isAnswerRelevantToClarification,
   isSemanticallySimilarQuestion,
+  shouldReconcileRequirementFromClarifications,
 } from "../src/application/clarification-reconciliation.js";
 
 describe("clarification reconciliation & deduplication", () => {
@@ -138,6 +139,34 @@ describe("clarification reconciliation & deduplication", () => {
       isAnswerRelevantToClarification(
         "Are there specific user authentication or role-based access control requirements for patients, doctors, and clinic administrators?",
         "Patients log in with mobile OTP and doctors/admins use email and password with RBAC.",
+      ),
+    ).toBe(true);
+  });
+
+  it("reconciles linked and unlinked UNCLEAR requirements once matching clarifications are resolved and no open blocker remains", () => {
+    const bakeryReq = {
+      id: "req-bakery-pay",
+      description: "Online payments for bakery cake pre-orders and custom deposits.",
+      classification: "UNCLEAR",
+      clarificationStatus: "OPEN",
+      unresolvedDecisions: ["Which payment gateway should be integrated for online payments?"],
+    };
+
+    // While a matching clarification is still OPEN, requirement stays unresolved
+    expect(
+      shouldReconcileRequirementFromClarifications(
+        bakeryReq,
+        [{ requirementId: null, question: "Which payment gateway should be integrated for online payments?" }],
+        [],
+      ),
+    ).toBe(false);
+
+    // Once the matching clarification is RESOLVED and no OPEN match remains, reconcile the requirement
+    expect(
+      shouldReconcileRequirementFromClarifications(
+        bakeryReq,
+        [],
+        [{ requirementId: null, question: "Which payment gateway should be integrated for online payments?" }],
       ),
     ).toBe(true);
   });

@@ -97,6 +97,7 @@ function IntakeContent() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const pendingStartKeyRef = useRef<{ signature: string; key: string } | null>(null);
 
   const [linkToken, setLinkToken] = useState(urlToken);
   const [showTokenRecovery, setShowTokenRecovery] = useState(false);
@@ -261,7 +262,12 @@ function IntakeContent() {
     }
 
     setSubmitting(true);
-    const idempotencyKey = createIdempotencyKey("intake-start");
+    const signature = `${trimmedToken}::${combinedDesc}`;
+    const idempotencyKey =
+      pendingStartKeyRef.current?.signature === signature
+        ? pendingStartKeyRef.current.key
+        : createIdempotencyKey("intake-start");
+    pendingStartKeyRef.current = { signature, key: idempotencyKey };
 
     try {
       const payload = (await publicIntakeApi.start(
@@ -269,6 +275,7 @@ function IntakeContent() {
         { projectName: resolvedName, content: combinedDesc },
         idempotencyKey,
       )) as PublicIntakeStartPayload;
+      pendingStartKeyRef.current = null;
 
       const { sessionToken, response } = payload;
       const now = new Date().toISOString();

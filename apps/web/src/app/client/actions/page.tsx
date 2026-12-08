@@ -14,6 +14,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { ClientShell } from "@/components/client/ClientShell";
+import { ClientStepGuide } from "@/components/client/ClientStepGuide";
 import { GlassCard, GradientButton } from "@/components/dashboard/glass-primitives";
 import { useClientPortalData } from "@/hooks/use-client-portal";
 import { clientAuthenticatedApi } from "@/lib/api/client-portal";
@@ -172,6 +173,24 @@ export default function ClientActionsPage() {
       onSelectProject={setSelectedProjectId}
     >
       <div className="space-y-4">
+        <ClientStepGuide
+          pageTitle="Your Next Steps"
+          purpose="Collects every open business question, skipped interview prompt, and pending review action in one place."
+          actionRequired={
+            totalPendingCount > 0
+              ? `Answer the ${totalPendingCount} open item(s) below using plain language.`
+              : "You have no open questions right now."
+          }
+          reachesDeveloper="Every answer is saved with evidence, updates related requirements automatically, and notifies your developer."
+          nextStep={
+            totalPendingCount > 0
+              ? "Once you submit your answers, CLARIVO reconciles open blockers so your developer can share the agreement."
+              : "Your developer can now finalize the brief and share an official snapshot for your approval."
+          }
+          nextActor={totalPendingCount > 0 ? "You (Client)" : "Your Developer"}
+          primaryActionHref={`/client/brief${qs}`}
+          primaryActionLabel="Open Project Brief"
+        />
         {/* Category Tabs */}
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/95 bg-white/75 p-2.5 shadow-2xs">
           <div className="flex flex-wrap gap-1.5">

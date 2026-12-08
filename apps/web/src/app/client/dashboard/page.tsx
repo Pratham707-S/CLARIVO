@@ -4,6 +4,7 @@ import Link from "next/link";
 import { motion, useReducedMotion } from "framer-motion";
 import { AlertCircle, ArrowRight, FolderKanban, Lock, RefreshCw, Sparkles } from "lucide-react";
 import { ClientShell } from "@/components/client/ClientShell";
+import { ClientStepGuide } from "@/components/client/ClientStepGuide";
 import { GlassCard, GradientButton } from "@/components/dashboard/glass-primitives";
 import { ProjectJourneyStepper, PROJECT_STAGES } from "@/components/client/overview/ProjectJourneyStepper";
 import { ProjectOverviewSkeleton } from "@/components/client/overview/ProjectOverviewSkeleton";
@@ -293,6 +294,44 @@ export default function ClientDashboardPage() {
       }
     >
       <div className="space-y-4">
+        <ClientStepGuide
+          pageTitle="Project Overview"
+          purpose="Shows your project's current stage, recorded scope, and any pending decisions in one plain-language dashboard."
+          actionRequired={
+            actions.length > 0
+              ? `Complete your ${actions.length} open next step(s) so your developer has everything needed.`
+              : latestSharedSnapshot && agreement?.status !== "APPROVED"
+                ? "Review the shared project brief on the Agreement page."
+                : "Check your project summary or continue discovery if anything is missing."
+          }
+          reachesDeveloper="Everything you confirm in discovery, requirements, and next steps syncs automatically to your developer's workspace."
+          nextStep={
+            agreement?.status === "APPROVED"
+              ? "Both parties have approved the final brief. You can download the Final Approved PDF anytime."
+              : latestSharedSnapshot
+                ? "Your developer shared a snapshot for review. Once both sides approve, the agreement is finalized."
+                : activeStatus === "COMPLETED"
+                  ? "Your developer is reviewing your requirements to prepare an official agreement snapshot."
+                  : "Finish your AI discovery conversation so your developer receives a complete project brief."
+          }
+          nextActor={
+            agreement?.status === "APPROVED"
+              ? "Complete"
+              : actions.length > 0 || Boolean(latestSharedSnapshot)
+                ? "You (Client)"
+                : "Your Developer"
+          }
+          primaryActionHref={
+            latestSharedSnapshot
+              ? `/client/agreement${selectedProjectId ? `?projectId=${encodeURIComponent(selectedProjectId)}` : ""}`
+              : actions.length > 0
+                ? `/client/actions${selectedProjectId ? `?projectId=${encodeURIComponent(selectedProjectId)}` : ""}`
+                : `/client/interview${selectedProjectId ? `?projectId=${encodeURIComponent(selectedProjectId)}` : ""}`
+          }
+          primaryActionLabel={
+            latestSharedSnapshot ? "Open Agreement" : actions.length > 0 ? "Review Next Steps" : "Continue Discovery"
+          }
+        />
         <ProjectSummaryHero
           projectName={activeProjectName}
           description={facts.objective ?? aiSummary}

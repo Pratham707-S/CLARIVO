@@ -53,4 +53,24 @@ describe("extractRecordedProjectFacts", () => {
     expect(facts.exclusions.length).toBeGreaterThanOrEqual(2);
     expect(facts.futureScope.some((item) => /Phase 2/i.test(item))).toBe(true);
   });
+
+  it("keeps order thresholds separate from the latest explicit project budget", () => {
+    const messages = [
+      { content: "My total project budget is INR 90,000, and I want the website completed within 60 days." },
+      { content: "Add cash on delivery, but only for orders below INR 2,000." },
+    ];
+    const requirements = [{ description: "COD only for orders below INR 2,000." }];
+    expect(extractRecordedProjectFacts({ messages, requirements }).budget).toBe("INR 90,000");
+    expect(extractRecordedProjectFacts({ requirements }).budget).toBeNull();
+    expect(
+      extractRecordedProjectFacts({
+        briefContent: { budget: "INR 90,000", timeline: "60 days" },
+        requirements,
+        messages: [
+          ...messages,
+          { content: "Actually, increase the total project budget to INR 1,10,000. The deadline remains 60 days." },
+        ],
+      }),
+    ).toMatchObject({ budget: "INR 1,10,000", timeline: "60 days" });
+  });
 });

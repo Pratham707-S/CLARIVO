@@ -122,6 +122,11 @@ export interface BriefDraftView {
   projectType?: string;
   targetPlatforms?: string[];
   targetAudience?: string[];
+  targetUsers?: string[];
+  budget?: string | null;
+  timeline?: string | null;
+  exclusions?: string[];
+  futureScope?: string[];
   estimatedBudget?: string;
   expectedTimeline?: string;
   technologyPreferences?: string[];

@@ -46,6 +46,10 @@ export default function ClientDashboardPage() {
   const reportStatus = clientView?.report?.status ?? intakeSession?.report?.status ?? null;
   const facts = extractRecordedProjectFacts({
     briefContent: brief ? (brief as unknown as Record<string, unknown>) : null,
+    messages:
+      intakeSession?.projectId === selectedProjectId
+        ? intakeSession.messages.filter((message) => message.role === "CLIENT")
+        : [],
     requirements,
   });
 

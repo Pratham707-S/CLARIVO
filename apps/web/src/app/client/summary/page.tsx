@@ -91,11 +91,21 @@ export default function ClientSummaryPage() {
   const reportStatus = clientView?.report?.status ?? intakeSession?.report?.status ?? "NOT_STARTED";
   const facts = extractRecordedProjectFacts({
     briefContent: clientView?.brief ? (clientView.brief as unknown as Record<string, unknown>) : null,
+    messages:
+      intakeSession?.projectId === selectedProjectId
+        ? intakeSession.messages.filter((message) => message.role === "CLIENT")
+        : [],
     requirements,
   });
+  const recordedScope = [
+    ...(clientView?.brief?.exclusions ?? []),
+    ...(clientView?.brief?.futureScope ?? []),
+    ...facts.exclusions,
+    ...facts.futureScope,
+  ];
   const excludedOrFutureCount = Math.max(
     excludedOrFuture.length,
-    facts.exclusions.length + facts.futureScope.length,
+    new Set(recordedScope).size,
   );
   const summaryText =
     facts.objective ||

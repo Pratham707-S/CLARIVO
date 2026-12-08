@@ -1,3 +1,5 @@
+import { findExplicitProjectBudget } from "@clarivo/contracts";
+
 export type StructuredProjectFacts = {
   budget: string | null;
   timeline: string | null;
@@ -60,6 +62,10 @@ export function extractStructuredProjectFacts(
 
   for (const message of messages) {
     const text = message.content;
+    const explicitInMessage = findExplicitProjectBudget(text);
+    if (explicitInMessage) {
+      explicitBudget = explicitInMessage;
+    }
 
     for (const match of text.matchAll(SCALE_PATTERN)) {
       const value = match[0].trim().replace(/\s+/g, " ");

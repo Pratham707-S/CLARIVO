@@ -1,3 +1,5 @@
+import { findExplicitProjectBudget } from "@clarivo/contracts";
+
 export interface ExtractedProjectFacts {
   objective: string | null;
   budget: string | null;
@@ -148,7 +150,21 @@ export function extractRecordedProjectFacts(params: {
     }
   }
 
-  const budget = structuredBudget ?? explicitBudget ?? fallbackBudget;
+  const latestExplicitClientBudget = (params.messages ?? []).reduce<string | null>(
+    (acc, message) => findExplicitProjectBudget(message.content) ?? acc,
+    null,
+  );
+  const explicitScopeBudget = (params.requirements ?? []).reduce<string | null>(
+    (acc, requirement) => findExplicitProjectBudget(requirement.description) ?? acc,
+    null,
+  );
+  const budget =
+    latestExplicitClientBudget ??
+    structuredBudget ??
+    explicitScopeBudget ??
+    findExplicitProjectBudget(objective ?? "") ??
+    explicitBudget ??
+    fallbackBudget;
   const timeline = structuredTimeline ?? explicitTimeline ?? fallbackTimeline;
 
   const audienceSet = new Set<string>([

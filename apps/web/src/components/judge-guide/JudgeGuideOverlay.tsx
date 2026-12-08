@@ -78,6 +78,7 @@ export function JudgeGuideOverlay() {
 
   const portal = detectPortalFromPath(pathname);
   const isSuppressedRoute = portal === "auth" || portal === "public";
+  const isClientInterview = pathname === "/client/interview";
 
   // Escape key closes the guide cleanly while preserving progress
   useEffect(() => {
@@ -158,7 +159,7 @@ export function JudgeGuideOverlay() {
   // Closed state: compact floating Resume pill
   if (state.closed) {
     return (
-      <div className="fixed right-4 bottom-4 z-50">
+      <div className={cn("fixed right-4 z-[70]", isClientInterview ? "top-20" : "bottom-4")}>
         <button
           type="button"
           onClick={resumeGuide}
@@ -282,7 +283,7 @@ export function JudgeGuideOverlay() {
   const cardWidth = 304;
   let tooltipStyle: React.CSSProperties = {
     right: 16,
-    bottom: 16,
+    ...(isClientInterview ? { top: 80 } : { bottom: 16 }),
     width: cardWidth,
   };
   let pointerSide: GuideArrowDirection = currentStep.arrow;
@@ -396,7 +397,8 @@ export function JudgeGuideOverlay() {
         style={isMobile ? undefined : tooltipStyle}
         className={cn(
           "pointer-events-auto fixed z-[70] rounded-2xl border-2 border-[#93C5FD] bg-white/97 p-3.5 shadow-[0_24px_56px_-16px_rgba(37,99,235,0.34),inset_0_1px_0_rgba(255,255,255,0.95)] backdrop-blur-2xl",
-          isMobile && "right-3 bottom-3 left-3 p-3.5",
+          isMobile && "right-3 left-3 p-3.5",
+          isMobile && (isClientInterview ? "top-20 max-h-[45dvh] overflow-y-auto" : "bottom-3"),
         )}
       >
         {/* Prominent directional pointer arrow aimed directly at the target */}

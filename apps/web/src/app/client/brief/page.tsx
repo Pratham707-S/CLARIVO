@@ -63,16 +63,22 @@ export default function ClientBriefPage() {
     () =>
       extractRecordedProjectFacts({
         briefContent: brief ? (brief as unknown as Record<string, unknown>) : null,
+        messages:
+          intakeSession?.projectId === selectedProjectId
+            ? intakeSession.messages.filter((message) => message.role === "CLIENT")
+            : [],
         requirements,
       }),
-    [brief, requirements],
+    [brief, intakeSession, requirements, selectedProjectId],
   );
 
   // Separate In Scope, Explicitly Excluded, Future Phase, Unresolved Scope
   const scopeBreakdown = useMemo(() => {
     const rawScope = brief?.scope ?? [];
-    const excluded = rawScope.filter((s) => isExcluded(s));
-    const future = rawScope.filter((s) => !isExcluded(s) && isFuturePhase(s));
+    const excluded = Array.from(new Set([...(brief?.exclusions ?? []), ...rawScope.filter(isExcluded)]));
+    const future = Array.from(
+      new Set([...(brief?.futureScope ?? []), ...rawScope.filter((s) => !isExcluded(s) && isFuturePhase(s))]),
+    );
     const inScope = rawScope.filter((s) => !isExcluded(s) && !isFuturePhase(s));
     const ambiguities = brief?.scopeAmbiguities ?? [];
     return { inScope, excluded, future, ambiguities };

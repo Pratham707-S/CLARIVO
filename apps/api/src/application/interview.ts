@@ -63,14 +63,50 @@ export async function getInterviewView(prisma: PrismaClient, sessionId: string) 
 export async function getInterviewSummary(prisma: PrismaClient, sessionId: string) {
   const session = await prisma.interviewSession.findUnique({
     where: { id: sessionId },
-    include: { turns: { orderBy: { sequence: "asc" } }, questions: { orderBy: { sequence: "asc" } } },
+    include: {
+      turns: { orderBy: { sequence: "asc" } },
+      questions: { orderBy: { sequence: "asc" } },
+      responses: {
+        where: { status: "PROCESSED" },
+        select: { id: true, turnId: true, interpretation: true, processedAt: true, createdAt: true },
+      },
+    },
   });
   if (!session) throw new AppError("INTERVIEW_NOT_FOUND", "The requested interview could not be found.", 404);
   const blockers = await prisma.projectBlocker.count({ where: { projectId: session.projectId, status: "OPEN" } });
+
+  const responseByTurnId = new Map(session.responses.map((r) => [r.turnId, r]));
+  const normalizedTurns: typeof session.turns = [];
+  for (let i = 0; i < session.turns.length; i += 1) {
+    const turn = session.turns[i]!;
+    normalizedTurns.push(turn);
+    if (turn.role !== "CLIENT") continue;
+    const nextTurn = session.turns[i + 1];
+    if (nextTurn?.role === "ASSISTANT") continue;
+    const resp = responseByTurnId.get(turn.id);
+    const interp =
+      resp?.interpretation && typeof resp.interpretation === "object" && !Array.isArray(resp.interpretation)
+        ? (resp.interpretation as Record<string, unknown>)
+        : null;
+    const assistantMessage =
+      typeof interp?.assistantMessage === "string" ? interp.assistantMessage.trim() : "";
+    if (assistantMessage) {
+      normalizedTurns.push({
+        id: `ai-resp-${resp!.id}`,
+        sessionId: turn.sessionId,
+        sequence: turn.sequence,
+        role: "ASSISTANT",
+        content: assistantMessage,
+        sourceMessageId: null,
+        createdAt: resp!.processedAt ?? resp!.createdAt,
+      });
+    }
+  }
+
   return {
     sessionId,
     status: session.status,
-    turns: session.turns,
+    turns: normalizedTurns,
     questions: session.questions,
     remainingCriticalBlockers: blockers,
     summary: session.summary,
@@ -552,6 +588,27 @@ async function finalizeResponse(
         processedAt: new Date(),
       },
     });
+    const assistantReply = interpretation.assistantMessage?.trim();
+    if (assistantReply) {
+      const [maxTurn, latestTurn] = await Promise.all([
+        transaction.interviewTurn.aggregate({ where: { sessionId: input.sessionId }, _max: { sequence: true } }),
+        transaction.interviewTurn.findFirst({
+          where: { sessionId: input.sessionId },
+          orderBy: { sequence: "desc" },
+          select: { role: true, content: true },
+        }),
+      ]);
+      if (!(latestTurn?.role === "ASSISTANT" && latestTurn.content.trim() === assistantReply)) {
+        await transaction.interviewTurn.create({
+          data: {
+            sessionId: input.sessionId,
+            sequence: (maxTurn._max.sequence ?? 0) + 1,
+            role: "ASSISTANT",
+            content: assistantReply,
+          },
+        });
+      }
+    }
     await transaction.interviewSession.update({
       where: { id: input.sessionId },
       data: {
@@ -830,9 +887,19 @@ async function createQuestionIfRelevant(
         ...(clarificationId ? { clarificationId } : {}),
       },
     });
-    await transaction.interviewTurn.create({
-      data: { sessionId, sequence: (maxTurn._max.sequence ?? 0) + 1, role: "ASSISTANT", content: question },
+    const latestTurn = await transaction.interviewTurn.findFirst({
+      where: { sessionId },
+      orderBy: { sequence: "desc" },
+      select: { role: true, content: true },
     });
+    const alreadyShownInLatestAssistant =
+      latestTurn?.role === "ASSISTANT" &&
+      (latestTurn.content.trim() === question.trim() || latestTurn.content.includes(question.trim()));
+    if (!alreadyShownInLatestAssistant) {
+      await transaction.interviewTurn.create({
+        data: { sessionId, sequence: (maxTurn._max.sequence ?? 0) + 1, role: "ASSISTANT", content: question },
+      });
+    }
     return created;
   });
 }

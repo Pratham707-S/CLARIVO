@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import { clarivoApi } from "@/lib/api/endpoints";
 import {
   clearGuideState,
   createInitialGuideState,
@@ -326,6 +327,26 @@ export function JudgeGuideProvider({ children }: { children: ReactNode }) {
     clearGuideState();
     setState(null);
   }, []);
+
+  // Remove stale Resume Guide / overlay on authenticated non-demo workspaces
+  useEffect(() => {
+    if (!state?.active) return;
+    if (!pathname.startsWith("/dashboard") && !pathname.startsWith("/client")) return;
+    let cancelled = false;
+    void clarivoApi.auth
+      .me()
+      .then(({ user }) => {
+        if (!cancelled && user && !user.email.endsWith("@demo.clarivo.invalid")) {
+          clearGuide();
+        }
+      })
+      .catch(() => {
+        // Unauthenticated public intake session: preserve demo guide state
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [clearGuide, pathname, state?.active]);
 
   const continueFullDemo = useCallback(() => {
     updateState((prev) => {

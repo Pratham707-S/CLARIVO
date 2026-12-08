@@ -15,6 +15,7 @@ import {
   createPublicIntakeTelegramLinkFromSession,
   createPublicIntakeTelegramLinkFromToken,
   completePublicIntake,
+  findSession,
   getPublicIntakeClientView,
   getPublicIntakeSession,
   revokeIntakeLink,
@@ -22,6 +23,7 @@ import {
   skipPublicIntakeQuestion,
   submitPublicIntakeMessage,
 } from "../../application/intake.js";
+import { getSnapshot, pdfExport } from "../../application/agreement.js";
 import type { Env } from "../../config/env.js";
 import { getTelegramBotStatus } from "../../integrations/telegram.js";
 import { projectMembership, requireRole } from "../../application/projects.js";
@@ -264,6 +266,30 @@ export function intakeRouter(dependencies: {
             deepLink: `https://t.me/${encodeURIComponent(botUsername)}?start=${encodeURIComponent(result.telegram.token)}`,
           },
         });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.get(
+    "/api/v1/public/intake/sessions/:sessionId/brief-snapshots/:snapshotId/export",
+    async (request, response, next) => {
+      try {
+        const access = await findSession(dependencies.prisma, param(request.params.sessionId), sessionToken(request));
+        const snapshot = await getSnapshot(dependencies.prisma, access.projectId, param(request.params.snapshotId));
+        const project = await dependencies.prisma.project.findUnique({
+          where: { id: access.projectId },
+          select: { name: true },
+        });
+        const pdfBytes = pdfExport(snapshot, project?.name ?? "CLARIVO Project");
+        const slug = (project?.name ?? "clarivo-project").toLowerCase().replace(/[^a-z0-9]+/g, "-");
+        response.setHeader("Content-Type", "application/pdf");
+        response.setHeader(
+          "Content-Disposition",
+          `attachment; filename="${slug}-brief-v${snapshot.version}.pdf"`,
+        );
+        response.send(Buffer.from(pdfBytes));
       } catch (error) {
         next(error);
       }

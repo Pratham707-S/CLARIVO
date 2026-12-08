@@ -1,6 +1,13 @@
 import { z } from "zod";
 
 export { findExplicitProjectBudget } from "./project-budget.js";
+export {
+  buildProjectBriefPdf,
+  type BriefDocumentStage,
+  type BriefPdfDecision,
+  type BriefPdfInput,
+  type BriefPdfRequirement,
+} from "./brief-pdf.js";
 
 export const ApiErrorSchema = z.object({
   error: z.object({ code: z.string(), message: z.string(), requestId: z.string() }),

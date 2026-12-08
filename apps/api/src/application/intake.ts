@@ -583,7 +583,7 @@ async function findValidLink(prisma: PrismaClient, token: string) {
   return link;
 }
 
-async function findSession(prisma: PrismaClient, sessionId: string, sessionToken: string) {
+export async function findSession(prisma: PrismaClient, sessionId: string, sessionToken: string) {
   const session = await prisma.intakeSession.findFirst({
     where: {
       OR: [{ id: sessionId }, { interviewSessionId: sessionId }],

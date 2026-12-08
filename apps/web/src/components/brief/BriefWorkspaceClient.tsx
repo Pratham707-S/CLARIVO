@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { extractRecordedProjectFacts } from "@/lib/client/extract-project-facts";
+import { downloadSnapshotBriefPdf, downloadWorkingDraftBriefPdf } from "@/lib/client/download-brief-pdf";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -686,6 +687,47 @@ export function BriefWorkspaceClient() {
                       <Send className="h-3.5 w-3.5" />
                     )}
                     <span>{latestSnapshot ? "Create & Share New Snapshot" : "Create & Share Snapshot"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (latestSnapshot && data.selectedProjectId) {
+                        void downloadSnapshotBriefPdf({
+                          projectId: data.selectedProjectId,
+                          snapshotId: latestSnapshot.id,
+                          snapshotVersion: latestSnapshot.version,
+                          projectName: data.project?.name ?? "CLARIVO Project",
+                        });
+                      } else {
+                        downloadWorkingDraftBriefPdf({
+                          projectName: data.project?.name ?? "CLARIVO Project",
+                          summary: objective,
+                          objective,
+                          targetUsers: effectiveAudience,
+                          requirements: requirements.map((r) => ({
+                            description: r.description,
+                            classification: r.classification,
+                            approvalStatus: r.approvalStatus,
+                            version: r.version,
+                          })),
+                          includedScope: scope,
+                          excludedScope: recordedFacts.exclusions,
+                          futureScope: recordedFacts.futureScope,
+                          deliverables,
+                          budget: recordedFacts.budget,
+                          timeline: recordedFacts.timeline,
+                          constraints,
+                          clientResponsibilities: list(content.clientResponsibilities),
+                          developerResponsibilities: list(content.developerResponsibilities),
+                          acceptanceCriteria: list(content.acceptanceCriteria),
+                          agreementStatus: agreement?.status ?? "DRAFT",
+                        });
+                      }
+                    }}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-indigo-200 bg-white px-3 py-2 text-xs font-semibold text-[#4F46E5] hover:bg-indigo-50"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>{agreement?.status === "APPROVED" ? "Download Final Brief (PDF)" : "Download Brief (PDF)"}</span>
                   </button>
                   {isDemoDeveloper && data.selectedProjectId ? (
                     <button

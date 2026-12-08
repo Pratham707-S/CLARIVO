@@ -140,9 +140,10 @@ export function JudgeGuideProvider({ children }: { children: ReactNode }) {
     [updateState],
   );
 
-  // Automatic route/state corroboration for action-driven transitions
+  // Automatic route/state corroboration for action-driven transitions (only once per step; never override manual Previous)
   useEffect(() => {
     if (!state?.active || !currentStep || suppressAutoAdvanceRef.current) return;
+    if (state.completedStepIds.includes(currentStep.id)) return;
     const portal = detectPortalFromPath(pathname);
     if (portal === "auth" || portal === "public") return;
 

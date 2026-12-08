@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { useReducedMotion } from "framer-motion";
 import {
@@ -80,7 +80,9 @@ export function JudgeGuideOverlay() {
     continueFullDemo,
   } = useJudgeGuide();
 
+  const cardRef = useRef<HTMLElement | null>(null);
   const [targetRect, setTargetRect] = useState<TargetRect | null>(null);
+  const [cardHeight, setCardHeight] = useState(320);
   const [viewport, setViewport] = useState({ width: 1440, height: 900 });
   const [copiedSample, setCopiedSample] = useState(false);
   const [mobileCollapsed, setMobileCollapsed] = useState(false);
@@ -150,6 +152,15 @@ export function JudgeGuideOverlay() {
       observer.disconnect();
     };
   }, [currentStep, isQuickComplete, isSuppressedRoute, pathname, portal, prefersReducedMotion, projectMismatch, state?.active, state?.closed]);
+
+  useLayoutEffect(() => {
+    if (cardRef.current) {
+      const h = cardRef.current.offsetHeight;
+      if (h > 0 && Math.abs(h - cardHeight) > 4) {
+        setCardHeight(h);
+      }
+    }
+  });
 
   if (!state?.active || isSuppressedRoute) return null;
 
@@ -228,9 +239,8 @@ export function JudgeGuideOverlay() {
     );
   }
 
-  // Compute clamped floating tooltip coordinates + actual pointer direction
-  const cardWidth = 328;
-  const cardHeight = 290;
+  // Compute clamped floating tooltip coordinates + actual pointer direction using real measured cardHeight
+  const cardWidth = 304;
   let tooltipStyle: React.CSSProperties = {
     right: 16,
     bottom: 16,
@@ -270,7 +280,12 @@ export function JudgeGuideOverlay() {
       pointerSide = "up";
     };
 
-    if (currentStep.arrow === "left" && fitsRight) placeRight();
+    const isClientFormStep = currentStep.id === "step-08" || currentStep.id === "step-10";
+    if (isClientFormStep && fitsLeft) placeLeft();
+    else if (isClientFormStep && fitsRight) placeRight();
+    else if (currentStep.id === "step-06" && fitsAbove) placeAbove();
+    else if (currentStep.id === "step-06" && fitsBelow) placeBelow();
+    else if (currentStep.arrow === "left" && fitsRight) placeRight();
     else if (currentStep.arrow === "right" && fitsLeft) placeLeft();
     else if (currentStep.arrow === "up" && fitsBelow) placeBelow();
     else if (currentStep.arrow === "down" && fitsAbove && targetRect.top > viewport.height * 0.48) placeAbove();
@@ -334,6 +349,7 @@ export function JudgeGuideOverlay() {
 
       {/* Floating Glass Tooltip Card (or collapsible bottom card on mobile) */}
       <aside
+        ref={cardRef}
         data-tour-card="active"
         data-tour-arrow={pointerSide}
         role="region"

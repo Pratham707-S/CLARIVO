@@ -221,7 +221,7 @@ describe("final EGRR persistence verification", () => {
 
     const persisted = await prisma.requirement.findUniqueOrThrow({
       where: { id: requirementId },
-      include: { versions: true, evidence: true },
+      include: { versions: { orderBy: { version: "asc" } }, evidence: true },
     });
     expect(persisted.versions.map((version) => version.approvalStatus)).toContain("APPROVED");
     expect(persisted.versions.at(-1)?.approvalStatus).toBe("PENDING");

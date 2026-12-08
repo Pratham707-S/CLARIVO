@@ -9,6 +9,7 @@ import { ClarivoApiError } from "@/lib/api/errors";
 import { getStoredDeveloperProjectId, setStoredDeveloperProjectId } from "@/lib/developer/selected-project";
 import { projectPortalApi, type ProjectOverviewResponse } from "@/lib/api/portal-endpoints";
 import { DEMO_SESSION_STORAGE_KEY } from "@/components/onboarding/DemoAccess";
+import { useJudgeGuide } from "@/components/judge-guide/JudgeGuideProvider";
 import { DashboardBackground } from "./DashboardBackground";
 import { DashboardOverview } from "./DashboardOverview";
 import { DashboardShell } from "./DashboardShell";
@@ -26,6 +27,7 @@ function makeIdempotencyKey(prefix: string): string {
 
 export function DashboardWorkspaceClient() {
   const router = useRouter();
+  const { reportProjectContext, markActionCorroborated } = useJudgeGuide();
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const [authChecked, setAuthChecked] = useState(false);
@@ -286,6 +288,8 @@ export function DashboardWorkspaceClient() {
     try {
       const { project } = await clarivoApi.projects.create(trimmed, makeIdempotencyKey("proj"));
       setSelectedProjectId(project.id);
+      reportProjectContext(project.id, project.name);
+      markActionCorroborated("step-03", `Created ${project.name}`);
       setNewProjectName("");
       setNewProjectModalOpen(false);
       await loadWorkspaceData();
@@ -490,6 +494,7 @@ export function DashboardWorkspaceClient() {
 
             <input
               type="text"
+              data-tour-target="dev-new-project-card"
               value={newProjectName}
               onChange={(e) => setNewProjectName(e.target.value)}
               placeholder="e.g. Clinic Booking Platform"
@@ -509,7 +514,12 @@ export function DashboardWorkspaceClient() {
               >
                 Cancel
               </button>
-              <GradientButton size="sm" onClick={() => void handleCreateProject()} disabled={creatingProject}>
+              <GradientButton
+                data-tour-target="dev-create-project-btn"
+                size="sm"
+                onClick={() => void handleCreateProject()}
+                disabled={creatingProject}
+              >
                 {creatingProject ? "Creating..." : "Create Project"}
               </GradientButton>
             </div>

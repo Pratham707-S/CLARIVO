@@ -1,0 +1,437 @@
+"use client";
+
+import { useEffect, useLayoutEffect, useState } from "react";
+import { usePathname } from "next/navigation";
+import { useReducedMotion } from "framer-motion";
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Compass,
+  Copy,
+  RotateCcw,
+  SkipForward,
+  Sparkles,
+  X,
+} from "lucide-react";
+import { detectPortalFromPath } from "@/lib/judge-guide/storage";
+import type { GuideArrowDirection } from "@/lib/judge-guide/types";
+import { cn } from "@/lib/utils/cn";
+import { useJudgeGuide } from "./JudgeGuideProvider";
+
+interface TargetRect {
+  top: number;
+  left: number;
+  width: number;
+  height: number;
+}
+
+function ArrowBadge({ direction, stepNumber }: { direction: GuideArrowDirection; stepNumber: number }) {
+  const Icon =
+    direction === "up"
+      ? ArrowUp
+      : direction === "down"
+        ? ArrowDown
+        : direction === "left"
+          ? ArrowLeft
+          : ArrowRight;
+  return (
+    <span className="inline-flex items-center gap-1 rounded-full bg-[linear-gradient(135deg,#2563EB_0%,#7C3AED_100%)] px-2 py-0.5 text-[10.5px] font-bold text-white shadow-xs">
+      <Icon className="h-3 w-3" aria-hidden="true" />
+      <span>#{stepNumber}</span>
+    </span>
+  );
+}
+
+export function JudgeGuideOverlay() {
+  const pathname = usePathname() ?? "/";
+  const prefersReducedMotion = useReducedMotion();
+  const {
+    state,
+    currentStep,
+    modeSteps,
+    currentIndex,
+    isQuickComplete,
+    projectMismatch,
+    canAdvance,
+    nextStep,
+    prevStep,
+    skipStep,
+    closeGuide,
+    resumeGuide,
+    restartGuide,
+    continueFullDemo,
+  } = useJudgeGuide();
+
+  const [targetRect, setTargetRect] = useState<TargetRect | null>(null);
+  const [viewport, setViewport] = useState({ width: 1440, height: 900 });
+  const [copiedSample, setCopiedSample] = useState(false);
+  const [mobileCollapsed, setMobileCollapsed] = useState(false);
+
+  const portal = detectPortalFromPath(pathname);
+  const isSuppressedRoute = portal === "auth" || portal === "public";
+
+  // Escape key closes the guide cleanly while preserving progress
+  useEffect(() => {
+    if (!state?.active || state.closed || isSuppressedRoute) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        closeGuide();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [closeGuide, isSuppressedRoute, state?.active, state?.closed]);
+
+  useEffect(() => {
+    setCopiedSample(false);
+  }, [currentStep?.id]);
+
+  useLayoutEffect(() => {
+    if (!state?.active || state.closed || !currentStep || isSuppressedRoute || projectMismatch || isQuickComplete) {
+      setTargetRect(null);
+      return;
+    }
+    if (portal !== currentStep.portal) {
+      setTargetRect(null);
+      return;
+    }
+
+    const updateRect = (scrollIfNeeded = false) => {
+      setViewport({ width: window.innerWidth, height: window.innerHeight });
+      const el =
+        (document.querySelector(currentStep.targetSelector) as HTMLElement | null) ??
+        (currentStep.fallbackSelector
+          ? (document.querySelector(currentStep.fallbackSelector) as HTMLElement | null)
+          : null);
+      if (!el) {
+        setTargetRect(null);
+        return;
+      }
+      const rect = el.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) {
+        setTargetRect(null);
+        return;
+      }
+      if (scrollIfNeeded && (rect.top < 64 || rect.bottom > window.innerHeight - 64)) {
+        el.scrollIntoView({ behavior: prefersReducedMotion ? "auto" : "smooth", block: "center", inline: "nearest" });
+      }
+      setTargetRect({ top: rect.top, left: rect.left, width: rect.width, height: rect.height });
+    };
+
+    updateRect(true);
+    const onUpdate = () => updateRect(false);
+    window.addEventListener("scroll", onUpdate, true);
+    window.addEventListener("resize", onUpdate);
+    const observer = new MutationObserver(onUpdate);
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true });
+
+    return () => {
+      window.removeEventListener("scroll", onUpdate, true);
+      window.removeEventListener("resize", onUpdate);
+      observer.disconnect();
+    };
+  }, [currentStep, isQuickComplete, isSuppressedRoute, pathname, portal, prefersReducedMotion, projectMismatch, state?.active, state?.closed]);
+
+  if (!state?.active || isSuppressedRoute) return null;
+
+  // Closed state: compact floating Resume pill
+  if (state.closed) {
+    return (
+      <div className="fixed right-4 bottom-4 z-50">
+        <button
+          type="button"
+          onClick={resumeGuide}
+          className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-[#DBEAFE] bg-white/95 px-4 py-2 text-[12.5px] font-semibold text-[#0F172A] shadow-[0_14px_34px_-12px_rgba(37,99,235,0.35)] backdrop-blur-xl transition hover:border-[#2563EB] hover:text-[#2563EB] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB]"
+          aria-label="Resume Judge Guided Demo"
+        >
+          <Compass className="h-4 w-4 text-[#2563EB]" />
+          <span>Resume Guide ({currentIndex + 1}/{modeSteps.length})</span>
+        </button>
+      </div>
+    );
+  }
+
+  if (!currentStep) return null;
+
+  const isMobile = viewport.width < 640;
+  const portalBadge =
+    currentStep.portal === "developer"
+      ? "Demo Developer"
+      : currentStep.portal === "client"
+        ? "Demo Client"
+        : "Judge Demo";
+
+  // Quick Demo completion summary card
+  if (isQuickComplete) {
+    return (
+      <div
+        role="dialog"
+        aria-label="Quick Guided Demo Complete"
+        className="fixed right-4 bottom-4 z-50 w-[min(420px,calc(100vw-2rem))] rounded-2xl border border-[#DBEAFE] bg-white/95 p-5 shadow-[0_22px_50px_-16px_rgba(37,99,235,0.3)] backdrop-blur-2xl"
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div className="inline-flex items-center gap-2 rounded-full bg-[#EDE9FE] px-2.5 py-1 text-[11px] font-bold text-[#7C3AED]">
+            <Sparkles className="h-3.5 w-3.5" />
+            <span>Quick Guided Demo Complete</span>
+          </div>
+          <button
+            type="button"
+            onClick={closeGuide}
+            aria-label="Close Guide"
+            className="cursor-pointer rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <p className="mt-3 text-[13.5px] leading-relaxed font-medium text-[#0F172A]">
+          You have experienced how CLARIVO converts client conversations into traceable project requirements and keeps
+          developers informed when the scope changes.
+        </p>
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={continueFullDemo}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[linear-gradient(135deg,#2563EB_0%,#7C3AED_100%)] px-3.5 py-2 text-[12.5px] font-semibold text-white shadow-sm hover:brightness-105"
+          >
+            <span>Continue Full Demo</span>
+            <ArrowRight className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => restartGuide("quick")}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-[12px] font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            <span>Restart</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // Compute clamped floating tooltip coordinates on desktop when target is present
+  const cardWidth = 360;
+  const cardHeight = 250;
+  let tooltipStyle: React.CSSProperties = {
+    right: 16,
+    bottom: 16,
+  };
+
+  if (!isMobile && targetRect) {
+    const gap = 14;
+    let top = targetRect.top;
+    let left = targetRect.left;
+
+    if (currentStep.arrow === "down") {
+      // Tooltip above target
+      top = targetRect.top - cardHeight - gap;
+      left = targetRect.left + targetRect.width / 2 - cardWidth / 2;
+      if (top < 12) top = targetRect.top + targetRect.height + gap;
+    } else if (currentStep.arrow === "up") {
+      // Tooltip below target
+      top = targetRect.top + targetRect.height + gap;
+      left = targetRect.left + targetRect.width / 2 - cardWidth / 2;
+      if (top + cardHeight > viewport.height - 12) top = Math.max(12, targetRect.top - cardHeight - gap);
+    } else if (currentStep.arrow === "left") {
+      // Tooltip right of target
+      top = targetRect.top;
+      left = targetRect.left + targetRect.width + gap;
+      if (left + cardWidth > viewport.width - 12) left = Math.max(12, targetRect.left - cardWidth - gap);
+    } else {
+      // arrow === "right": tooltip left of target
+      top = targetRect.top;
+      left = targetRect.left - cardWidth - gap;
+      if (left < 12) left = Math.min(viewport.width - cardWidth - 12, targetRect.left + targetRect.width + gap);
+    }
+
+    top = Math.max(12, Math.min(viewport.height - cardHeight - 12, top));
+    left = Math.max(12, Math.min(viewport.width - cardWidth - 12, left));
+    tooltipStyle = { top, left, width: cardWidth };
+  }
+
+  const wrongPortal = portal !== currentStep.portal;
+
+  async function handleCopySample() {
+    if (!currentStep?.samplePrompt) return;
+    try {
+      await navigator.clipboard.writeText(currentStep.samplePrompt.text);
+      setCopiedSample(true);
+      setTimeout(() => setCopiedSample(false), 1800);
+    } catch {
+      // Ignore clipboard failure
+    }
+  }
+
+  return (
+    <>
+      {/* Non-blocking target spotlight outline */}
+      {targetRect && !wrongPortal && !projectMismatch ? (
+        <div
+          aria-hidden="true"
+          className={cn(
+            "pointer-events-none fixed z-40 rounded-2xl border-2 border-[#2563EB] shadow-[0_0_0_4px_rgba(219,234,254,0.75),0_12px_30px_-10px_rgba(124,58,237,0.35)] transition-all duration-200",
+            !prefersReducedMotion && "animate-pulse",
+          )}
+          style={{
+            top: Math.max(4, targetRect.top - 5),
+            left: Math.max(4, targetRect.left - 5),
+            width: targetRect.width + 10,
+            height: targetRect.height + 10,
+          }}
+        >
+          <span className="absolute -top-3 -left-2 rounded-full bg-[#2563EB] px-2 py-0.5 text-[10px] font-bold text-white shadow-xs">
+            {currentStep.stepNumber}
+          </span>
+        </div>
+      ) : null}
+
+      {/* Floating Glass Tooltip Card (or collapsible bottom card on mobile) */}
+      <aside
+        role="region"
+        aria-label={`Judge Guided Demo Step ${currentIndex + 1} of ${modeSteps.length}`}
+        style={isMobile ? undefined : tooltipStyle}
+        className={cn(
+          "pointer-events-auto fixed z-50 rounded-2xl border border-[#DBEAFE] bg-white/95 p-4 shadow-[0_22px_50px_-16px_rgba(37,99,235,0.28),inset_0_1px_0_rgba(255,255,255,0.95)] backdrop-blur-2xl",
+          isMobile && "right-3 bottom-3 left-3 p-3.5",
+        )}
+      >
+        {/* Header row */}
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <ArrowBadge direction={currentStep.arrow} stepNumber={currentStep.stepNumber} />
+            <span className="rounded-full bg-[#DBEAFE]/80 px-2 py-0.5 text-[10.5px] font-semibold text-[#2563EB]">
+              {portalBadge}
+            </span>
+            <span className="text-[11px] font-semibold text-[#64748B]">
+              {currentIndex + 1} / {modeSteps.length}
+            </span>
+          </div>
+          <div className="flex items-center gap-1">
+            {isMobile ? (
+              <button
+                type="button"
+                onClick={() => setMobileCollapsed((prev) => !prev)}
+                className="cursor-pointer rounded-lg px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-100"
+              >
+                {mobileCollapsed ? "Expand" : "Minimize"}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => restartGuide()}
+              title="Restart Guide"
+              aria-label="Restart Guide"
+              className="cursor-pointer rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-2 focus-visible:outline-[#2563EB]"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={closeGuide}
+              title="Close Guide (Esc)"
+              aria-label="Close Guide"
+              className="cursor-pointer rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-2 focus-visible:outline-[#2563EB]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Progress bar */}
+        <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-slate-100">
+          <div
+            className="h-full rounded-full bg-[linear-gradient(90deg,#2563EB_0%,#7C3AED_100%)] transition-all duration-300"
+            style={{ width: `${Math.round(((currentIndex + 1) / modeSteps.length) * 100)}%` }}
+          />
+        </div>
+
+        {!isMobile || !mobileCollapsed ? (
+          <>
+            <h4 className="mt-2.5 text-[14px] font-bold text-[#0F172A]">{currentStep.heading}</h4>
+            <p className="mt-1 text-[12.5px] leading-relaxed text-[#475569]">{currentStep.copy}</p>
+
+            {projectMismatch ? (
+              <p className="mt-2 rounded-xl border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11.5px] font-medium text-amber-900">
+                Active project differs from demo project{state.projectName ? ` (${state.projectName})` : ""}. Switch back to
+                continue this walkthrough.
+              </p>
+            ) : wrongPortal ? (
+              <p className="mt-2 rounded-xl border border-[#DBEAFE] bg-[#EFF6FF] px-2.5 py-1.5 text-[11.5px] font-medium text-[#1E40AF]">
+                Expected portal: <strong>{portalBadge}</strong>
+                {state.projectName ? ` · ${state.projectName}` : ""}. Switch to that tab or screen to continue.
+              </p>
+            ) : !targetRect ? (
+              <p className="mt-2 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11.5px] text-slate-600">
+                Waiting for <strong>{currentStep.advanceWhen}</strong> on {currentStep.routeMatch}.
+              </p>
+            ) : null}
+
+            {currentStep.crossTabInstruction ? (
+              <p className="mt-2 rounded-xl border border-[#EDE9FE] bg-[#F5F3FF] px-2.5 py-1.5 text-[11.5px] font-medium text-[#5B21B6]">
+                {currentStep.crossTabInstruction}
+              </p>
+            ) : null}
+
+            {currentStep.samplePrompt ? (
+              <div className="mt-2.5 rounded-xl border border-slate-200 bg-slate-50/80 p-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-slate-600">{currentStep.samplePrompt.label}</span>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopySample()}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-[#2563EB] hover:bg-blue-50"
+                  >
+                    {copiedSample ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                    <span>{copiedSample ? "Copied" : "Copy sample"}</span>
+                  </button>
+                </div>
+                <p className="mt-1 line-clamp-2 text-[11px] text-slate-600">{currentStep.samplePrompt.text}</p>
+              </div>
+            ) : null}
+
+            {/* Controls */}
+            <div className="mt-3 flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={prevStep}
+                disabled={currentIndex === 0}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11.5px] font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+                <span>Previous</span>
+              </button>
+
+              <div className="flex items-center gap-1.5">
+                {currentStep.optional ? (
+                  <button
+                    type="button"
+                    onClick={skipStep}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11.5px] font-semibold text-slate-600 hover:bg-slate-50"
+                  >
+                    <SkipForward className="h-3 w-3" />
+                    <span>Skip</span>
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={nextStep}
+                  disabled={!canAdvance}
+                  title={!canAdvance ? `Complete first: ${currentStep.advanceWhen}` : currentStep.nextActionLabel}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-[linear-gradient(135deg,#2563EB_0%,#7C3AED_100%)] px-3 py-1.5 text-[11.5px] font-semibold text-white shadow-xs hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  <span>Next</span>
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          </>
+        ) : null}
+      </aside>
+    </>
+  );
+}

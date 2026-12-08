@@ -224,7 +224,9 @@ export default function ClientActionsPage() {
         ) : totalPendingCount === 0 && !showSuggestions ? (
           <GlassCard strong className="p-8 text-center">
             <CheckCircle2 className="mx-auto h-8 w-8 text-emerald-600" />
-            <h2 className="mt-3 text-[18px] font-bold text-[#0f172a]">Nothing needed from you right now</h2>
+            <h2 data-tour-target="client-actions-empty" className="mt-3 text-[18px] font-bold text-[#0f172a]">
+              Nothing needed from you right now
+            </h2>
             <p className="mt-1.5 text-[13.5px] text-[#475569]">
               All business questions are answered. Your developer can review the plan and share the final agreement.
             </p>
@@ -236,7 +238,7 @@ export default function ClientActionsPage() {
             </Link>
           </GlassCard>
         ) : (
-          <div className="space-y-4">
+          <div data-tour-target="client-actions-list" className="space-y-4">
             {/* Business Questions */}
             {showQuestions && businessQuestions.length > 0 ? (
               <div className="space-y-3">
@@ -278,6 +280,7 @@ export default function ClientActionsPage() {
                             <div className="flex justify-end">
                               <GradientButton
                                 size="sm"
+                                data-tour-target="client-actions-save"
                                 disabled={submittingId === item.id || !(answers[item.id] ?? "").trim()}
                                 onClick={() => void handleAnswerClarification(item.id)}
                               >

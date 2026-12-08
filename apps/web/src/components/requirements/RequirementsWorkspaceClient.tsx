@@ -843,7 +843,13 @@ function RequirementInspectorPanel(props: {
               Version {requirement.version}
             </span>
           </div>
-          <h2 className="mt-2 text-[15px] font-bold text-[#0F172A]">Requirement Inspector</h2>
+          <h2
+            data-tour-target="dev-requirement-inspector"
+            data-tour-corroborated={requirement.evidence.length > 0 ? "step-12" : undefined}
+            className="mt-2 text-[15px] font-bold text-[#0F172A]"
+          >
+            Requirement Inspector
+          </h2>
           <p className="text-[11px] text-[#64748B]">{label(requirement.category)}</p>
         </div>
         <button

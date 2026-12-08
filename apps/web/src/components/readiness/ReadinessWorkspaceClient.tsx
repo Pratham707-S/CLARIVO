@@ -490,7 +490,7 @@ function ReadinessContent({
           </div>
         </GlassCard>
 
-        <GlassCard strong className="border-rose-200/80 p-5">
+        <GlassCard strong data-tour-target="dev-readiness-blockers" className="border-rose-200/80 p-5">
           <div className="flex items-center justify-between">
             <h2 className="flex items-center gap-2 text-[15px] font-bold text-[#0F172A]">
               <AlertTriangle className="h-4 w-4 text-rose-500" /> Critical Blockers

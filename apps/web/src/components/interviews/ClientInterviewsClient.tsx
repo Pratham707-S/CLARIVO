@@ -620,7 +620,7 @@ export function ClientInterviewsClient() {
             }
             rightTitle="Live Analysis"
             rightPanel={
-              <div className="space-y-4">
+              <div data-tour-target="dev-interviews-live-analysis" className="space-y-4">
                 <div className="flex items-center justify-between">
                   <span className="text-[12px] text-[#64748B]">Persisted project signals</span>
                   <PortalStatusPill tone="emerald" dot>
@@ -691,7 +691,10 @@ export function ClientInterviewsClient() {
                   </div>
                   {intakeLink ? (
                     <div className="space-y-1.5">
-                      <div className="flex gap-1.5 rounded-[10px] border border-white/90 bg-white/80 p-1.5">
+                      <div
+                        data-tour-corroborated="step-05"
+                        className="flex gap-1.5 rounded-[10px] border border-white/90 bg-white/80 p-1.5"
+                      >
                         <input
                           readOnly
                           value={intakeLink.url}
@@ -700,6 +703,7 @@ export function ClientInterviewsClient() {
                         />
                         <button
                           type="button"
+                          data-tour-target="dev-copy-client-link"
                           onClick={() => void handleCopy()}
                           className="cursor-pointer rounded-md bg-[#DBEAFE] px-2 py-1 text-[#2563EB]"
                           aria-label="Copy client link"
@@ -712,6 +716,7 @@ export function ClientInterviewsClient() {
                   ) : (
                     <button
                       type="button"
+                      data-tour-target="dev-create-client-link"
                       onClick={() => void handleCreateLink()}
                       disabled={linking}
                       className="inline-flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-[10px] border border-[#BFDBFE] bg-[#DBEAFE]/70 px-3 py-2 text-[12px] font-semibold text-[#1D4ED8] hover:bg-[#DBEAFE] disabled:opacity-60"

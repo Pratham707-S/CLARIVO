@@ -3,7 +3,8 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { AlertCircle, ArrowRight, Code2, KeyRound, Loader2, MessageSquare, Play, Sparkles, Zap } from "lucide-react";
+import { AlertCircle, ArrowRight, Code2, Compass, KeyRound, Loader2, MessageSquare, Play, Sparkles, Zap } from "lucide-react";
+import { useJudgeGuide } from "@/components/judge-guide/JudgeGuideProvider";
 import { ClarivoApiError, clarivoApi } from "@/lib/api";
 import { cn } from "@/lib/utils/cn";
 
@@ -12,6 +13,7 @@ export const DEMO_SESSION_STORAGE_KEY = "clarivo_demo_session";
 export function DemoAccess() {
   const router = useRouter();
   const prefersReducedMotion = useReducedMotion();
+  const { startGuide, state: guideState, resumeGuide, markActionCorroborated, nextStep } = useJudgeGuide();
   const [expanded, setExpanded] = useState(false);
   const [activeTab, setActiveTab] = useState<"developer" | "client">("developer");
 
@@ -120,7 +122,17 @@ export function DemoAccess() {
           <span className="hidden h-8 w-px bg-slate-300/60 sm:inline-block" aria-hidden="true" />
           <button
             type="button"
-            onClick={() => setExpanded((prev) => !prev)}
+            data-tour-target="entry-demo-toggle"
+            onClick={() => {
+              setExpanded((prev) => {
+                const next = !prev;
+                if (next && guideState?.active && guideState.currentStepId === "step-01") {
+                  markActionCorroborated("step-01", "Demo role choices expanded");
+                  nextStep();
+                }
+                return next;
+              });
+            }}
             aria-expanded={expanded}
             className="inline-flex h-11 w-full shrink-0 cursor-pointer items-center justify-center gap-2 rounded-full border border-white/90 bg-white/65 px-5 text-[14px] font-semibold text-[#10152E] shadow-[0_8px_20px_-10px_rgba(37,99,235,0.22),inset_0_1px_0_rgba(255,255,255,0.95)] backdrop-blur-md transition-all duration-200 hover:-translate-y-0.5 hover:bg-white/90 hover:text-[#2563EB] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] sm:w-auto"
           >
@@ -208,6 +220,57 @@ export function DemoAccess() {
               </div>
             ) : null}
 
+            {/* Guided Walkthrough Modes (Interactive Demo Only) */}
+            <div className="mt-4 flex flex-col justify-between gap-3 rounded-2xl border border-[#DBEAFE] bg-[linear-gradient(135deg,rgba(239,246,255,0.9)_0%,rgba(245,243,255,0.85)_100%)] p-3.5 sm:flex-row sm:items-center">
+              <div className="flex items-start gap-2.5">
+                <Compass className="mt-0.5 h-4 w-4 shrink-0 text-[#2563EB]" />
+                <div>
+                  <p className="text-[12.5px] font-bold text-[#0F172A]">Guided Judge Walkthrough</p>
+                  <p className="text-[11.5px] text-[#475569]">
+                    Step-by-step arrows across Developer and Client portals using real AI and persisted data.
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {guideState?.active ? (
+                  <button
+                    type="button"
+                    onClick={resumeGuide}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#2563EB]/30 bg-white px-3 py-1.5 text-[12px] font-semibold text-[#2563EB] shadow-xs hover:bg-blue-50"
+                  >
+                    <Compass className="h-3.5 w-3.5" />
+                    <span>Resume Guide</span>
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => {
+                    startGuide("quick");
+                    markActionCorroborated("step-01", "Quick Guided Demo started");
+                    setActiveTab("developer");
+                    void handleTryAsDeveloper();
+                  }}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[linear-gradient(135deg,#2563EB_0%,#7C3AED_100%)] px-3.5 py-1.5 text-[12px] font-semibold text-white shadow-xs hover:brightness-105"
+                >
+                  <Zap className="h-3.5 w-3.5" />
+                  <span>Quick Guided Demo (4–6 min)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    startGuide("complete");
+                    markActionCorroborated("step-01", "Complete Guided Demo started");
+                    setActiveTab("developer");
+                    void handleTryAsDeveloper();
+                  }}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#7C3AED]/30 bg-white px-3.5 py-1.5 text-[12px] font-semibold text-[#7C3AED] shadow-xs hover:bg-violet-50"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>Complete Guided Demo</span>
+                </button>
+              </div>
+            </div>
+
             {activeTab === "developer" ? (
               <div className="mt-4 flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
                 <div className="max-w-xl">
@@ -221,6 +284,7 @@ export function DemoAccess() {
 
                 <button
                   type="button"
+                  data-tour-target="entry-open-dev-demo"
                   onClick={handleTryAsDeveloper}
                   disabled={launchingDeveloper}
                   className="inline-flex shrink-0 cursor-pointer items-center gap-2 rounded-full bg-[linear-gradient(135deg,#2563EB_0%,#7047EB_100%)] px-6 py-3 text-[13.5px] font-semibold text-white shadow-[0_10px_24px_-6px_rgba(37,99,235,0.45)] transition-all hover:-translate-y-0.5 hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-65 disabled:hover:translate-y-0"

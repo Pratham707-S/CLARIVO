@@ -975,6 +975,7 @@ function IntakeContent() {
               >
                 <motion.button
                   type="button"
+                  data-tour-target="client-intake-submit"
                   disabled={submitting}
                   {...(!prefersReducedMotion ? { whileHover: { y: -2 }, whileTap: { scale: 0.985 } } : {})}
                   onClick={handleWebsiteCardClick}

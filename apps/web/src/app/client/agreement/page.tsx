@@ -188,7 +188,7 @@ export default function ClientAgreementPage() {
               </p>
             </div>
 
-            <div className="grid gap-2.5 sm:grid-cols-5">
+            <div data-tour-target="client-agreement-card" className="grid gap-2.5 sm:grid-cols-5">
               {(() => {
                 const discoveryDone = activeStatus === "COMPLETED" || confirmedCount > 0 || Boolean(brief);
                 const devReviewDone =

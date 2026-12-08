@@ -412,6 +412,8 @@ export function BriefWorkspaceClient() {
                 </span>
                 <button
                   type="button"
+                  data-tour-target="dev-snapshot-agreement-tab"
+                  data-tour-corroborated={latestSnapshot ? "step-30" : undefined}
                   onClick={() => setActiveTab("snapshot")}
                   className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[linear-gradient(135deg,#2563EB_0%,#7047EB_100%)] px-3.5 py-2 text-xs font-semibold text-white shadow-sm hover:brightness-105"
                 >
@@ -422,7 +424,7 @@ export function BriefWorkspaceClient() {
             </GlassCard>
 
             {/* 7-Tab Brief Document Navigation */}
-            <div className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-white/95 bg-white/75 p-2 shadow-2xs backdrop-blur-md">
+            <div data-tour-target="dev-brief-tabs" className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-white/95 bg-white/75 p-2 shadow-2xs backdrop-blur-md">
               {(
                 [
                   ["overview", "Overview"],
@@ -651,6 +653,7 @@ export function BriefWorkspaceClient() {
                 <div className="mt-3 flex flex-wrap gap-2">
                   <button
                     type="button"
+                    data-tour-target="dev-snapshot-share-btn"
                     disabled={creatingSnapshot}
                     onClick={() => void handleCreateAndShareSnapshot()}
                     className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[linear-gradient(135deg,#2563EB_0%,#7047EB_100%)] px-3.5 py-2 text-xs font-semibold text-white shadow-sm hover:brightness-105 disabled:opacity-50"

@@ -164,6 +164,7 @@ export function DashboardSidebar({
           {/* New Project CTA */}
           <div className="mt-3.5">
             <GradientButton
+              data-tour-target="dev-new-project-cta"
               onClick={onNewProject}
               size="sm"
               className={cn("h-9 w-full rounded-[10px] text-[12.5px]", isCompact ? "px-0" : "")}
@@ -194,6 +195,7 @@ export function DashboardSidebar({
                         <Link
                           key={item.id}
                           href={buildHref(item)}
+                          data-tour-target={item.id === "interviews" ? "dev-nav-interviews" : undefined}
                           onClick={() => {
                             onSelectNav?.(item.id);
                             if (isMobileDrawer) onCloseMobile?.();

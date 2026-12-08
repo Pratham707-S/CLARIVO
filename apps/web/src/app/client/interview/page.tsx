@@ -991,6 +991,7 @@ export default function ClientInterviewPage() {
 
                 <GradientButton
                   size="sm"
+                  data-tour-target="client-finish-discovery"
                   className="rounded-full"
                   disabled={completing || sending || session?.status !== "ACTIVE"}
                   onClick={() => void handleFinishDiscovery()}
@@ -1536,6 +1537,10 @@ export default function ClientInterviewPage() {
 
                       <textarea
                         ref={composerRef}
+                        data-tour-target="client-interview-composer"
+                        data-tour-corroborated={
+                          !sending && messages.some((t) => t.role === "CLIENT") ? "step-10" : undefined
+                        }
                         rows={2}
                         disabled={isInputDisabled}
                         value={draft}
@@ -1555,6 +1560,9 @@ export default function ClientInterviewPage() {
                         }
                         className="w-full resize-none bg-transparent px-2.5 py-1 text-[14px] text-[#0f172a] placeholder:text-[#94a3b8] focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
                       />
+                      {!sending && messages.filter((t) => t.role === "CLIENT").length >= 2 ? (
+                        <span data-tour-corroborated="step-15" className="sr-only" />
+                      ) : null}
                       <div className="mt-1 flex items-center justify-between gap-2 pt-1.5">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <button

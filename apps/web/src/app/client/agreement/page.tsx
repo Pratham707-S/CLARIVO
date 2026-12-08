@@ -24,8 +24,10 @@ import { ClientShell } from "@/components/client/ClientShell";
 import { GlassCard, GradientButton } from "@/components/dashboard/glass-primitives";
 import { useClientPortalData } from "@/hooks/use-client-portal";
 import { clientAuthenticatedApi } from "@/lib/api/client-portal";
+import { publicIntakeApi } from "@/lib/api/intake-endpoints";
 import { clarivoApi } from "@/lib/api/endpoints";
 import { ClarivoApiError } from "@/lib/api/errors";
+import { savePendingClientAuthContext, saveStoredIntakeSession } from "@/lib/client/intake-session-store";
 import { cn } from "@/lib/utils/cn";
 
 function decisionLabel(decision?: string | null): string {
@@ -49,6 +51,7 @@ export default function ClientAgreementPage() {
 
   const [reason, setReason] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [linkingAccount, setLinkingAccount] = useState(false);
   const [switchingDeveloper, setSwitchingDeveloper] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const isDemoClient = Boolean(user?.email.startsWith("judge-client-") && user?.email.endsWith("@demo.clarivo.invalid"));
@@ -123,6 +126,32 @@ export default function ClientAgreementPage() {
       setError(err instanceof ClarivoApiError ? err.message : "Could not record your agreement decision.");
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function handleLinkAccount() {
+    if (!intakeSession?.sessionId || !intakeSession?.sessionToken || !selectedProjectId) return;
+    setLinkingAccount(true);
+    setError(null);
+    try {
+      const claimed = await publicIntakeApi.claim(
+        intakeSession.sessionId,
+        intakeSession.sessionToken,
+        `/client/agreement?projectId=${encodeURIComponent(selectedProjectId)}`,
+      );
+      const rest = { ...intakeSession };
+      delete rest.sessionToken;
+      saveStoredIntakeSession({
+        ...rest,
+        mode: "authenticated",
+        projectId: claimed.projectId,
+        updatedAt: new Date().toISOString(),
+      });
+      await refresh();
+    } catch (err) {
+      setError(err instanceof ClarivoApiError ? err.message : "Could not link your account to this agreement.");
+    } finally {
+      setLinkingAccount(false);
     }
   }
 
@@ -482,14 +511,38 @@ export default function ClientAgreementPage() {
                   ) : null}
                   <button
                     type="button"
-                    disabled={submitting || !user}
+                    disabled={submitting || !user || Boolean(agreement && agreement.clientUserId !== user.id)}
+                    title={
+                      !user
+                        ? "Link or sign in with a registered client account to request changes."
+                        : agreement && agreement.clientUserId !== user.id
+                          ? "Only the linked registered client account can submit agreement decisions."
+                          : undefined
+                    }
                     onClick={() => void handleDecision("REJECTED")}
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-[10px] border border-rose-200 bg-white px-4 py-2 text-[13px] font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-[10px] border border-rose-200 bg-white px-4 py-2 text-[13px] font-semibold text-rose-700 hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     <XCircle className="h-4 w-4" />
                     <span>Request Changes</span>
                   </button>
-                  <GradientButton disabled={submitting || !user} onClick={() => void handleDecision("APPROVED")}>
+                  <GradientButton
+                    disabled={
+                      submitting ||
+                      !user ||
+                      Boolean(agreement && agreement.clientUserId !== user.id) ||
+                      clientView?.readinessSummary?.status === "BLOCKED"
+                    }
+                    title={
+                      !user
+                        ? "Link or sign in with a registered client account to approve."
+                        : agreement && agreement.clientUserId !== user.id
+                          ? "Only the linked registered client account can approve."
+                          : clientView?.readinessSummary?.status === "BLOCKED"
+                            ? "Approve Agreement is disabled until readiness blockers are resolved."
+                            : undefined
+                    }
+                    onClick={() => void handleDecision("APPROVED")}
+                  >
                     {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
                     <span>Approve Agreement</span>
                   </GradientButton>
@@ -497,9 +550,81 @@ export default function ClientAgreementPage() {
               </div>
 
               {!user ? (
-                <div className="mt-3 rounded-[10px] border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-[12.5px] text-amber-900">
-                  Official agreement sign-off requires a registered, linked client account and is unavailable in guest
-                  mode. You can continue reviewing the shared plan snapshot in read-only guest mode.
+                <div className="mt-3 flex flex-col justify-between gap-3 rounded-[10px] border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-[12.5px] text-amber-900 sm:flex-row sm:items-center">
+                  <span>
+                    Official agreement sign-off requires a registered, linked client account and is unavailable in guest
+                    mode. Link a client account to approve Snapshot v{snapshot.version} while preserving your discovery
+                    progress.
+                  </span>
+                  <div className="flex shrink-0 flex-wrap gap-2">
+                    <Link
+                      href={`/login?next=${encodeURIComponent(`/client/agreement${selectedProjectId ? `?projectId=${selectedProjectId}` : ""}`)}&claimIntake=1`}
+                      onClick={() =>
+                        savePendingClientAuthContext({
+                          next: `/client/agreement${selectedProjectId ? `?projectId=${selectedProjectId}` : ""}`,
+                          ...(intakeSession?.sessionId ? { sessionId: intakeSession.sessionId } : {}),
+                          ...(intakeSession?.sessionToken ? { sessionToken: intakeSession.sessionToken } : {}),
+                          ...(selectedProjectId ?? intakeSession?.projectId
+                            ? { projectId: (selectedProjectId ?? intakeSession?.projectId)! }
+                            : {}),
+                        })
+                      }
+                      className="rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-[12px] font-semibold text-[#0f172a] hover:bg-amber-100/50"
+                    >
+                      Sign In to Link
+                    </Link>
+                    <Link
+                      href={`/signup?next=${encodeURIComponent(`/client/agreement${selectedProjectId ? `?projectId=${selectedProjectId}` : ""}`)}&claimIntake=1`}
+                      onClick={() =>
+                        savePendingClientAuthContext({
+                          next: `/client/agreement${selectedProjectId ? `?projectId=${selectedProjectId}` : ""}`,
+                          ...(intakeSession?.sessionId ? { sessionId: intakeSession.sessionId } : {}),
+                          ...(intakeSession?.sessionToken ? { sessionToken: intakeSession.sessionToken } : {}),
+                          ...(selectedProjectId ?? intakeSession?.projectId
+                            ? { projectId: (selectedProjectId ?? intakeSession?.projectId)! }
+                            : {}),
+                        })
+                      }
+                      className="rounded-lg bg-[#7C3AED] px-3 py-1.5 text-[12px] font-semibold text-white hover:brightness-105"
+                    >
+                      Create Account & Link
+                    </Link>
+                  </div>
+                </div>
+              ) : agreement && agreement.clientUserId !== user.id ? (
+                <div className="mt-3 flex flex-col justify-between gap-3 rounded-[10px] border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-[12.5px] text-amber-900 sm:flex-row sm:items-center">
+                  <span>
+                    {agreement.clientUserId
+                      ? "This agreement is linked to a different registered client account."
+                      : "Your account is signed in, but not yet linked as the registered client participant on this agreement."}
+                  </span>
+                  {!agreement.clientUserId && intakeSession?.sessionId && intakeSession?.sessionToken ? (
+                    <button
+                      type="button"
+                      disabled={linkingAccount}
+                      onClick={() => void handleLinkAccount()}
+                      className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-[#7C3AED] px-3 py-1.5 text-[12px] font-semibold text-white hover:brightness-105 disabled:opacity-50"
+                    >
+                      {linkingAccount ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                      <span>Link My Account to Agreement</span>
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {clientView?.readinessSummary && clientView.readinessSummary.blockingCount > 0 ? (
+                <div className="mt-3 rounded-[10px] border border-rose-200 bg-rose-50/80 px-3.5 py-2.5 text-[12.5px] text-rose-900">
+                  <p className="font-bold">
+                    Approve Agreement is disabled ({clientView.readinessSummary.blockingCount} readiness blocker
+                    {clientView.readinessSummary.blockingCount === 1 ? "" : "s"} remaining):
+                  </p>
+                  {clientView.readinessSummary.blockingChecks?.length ? (
+                    <ul className="mt-1 space-y-1 text-[12px] text-rose-800">
+                      {clientView.readinessSummary.blockingChecks.map((check) => (
+                        <li key={check.code}>• {check.details}</li>
+                      ))}
+                    </ul>
+                  ) : null}
                 </div>
               ) : null}
 

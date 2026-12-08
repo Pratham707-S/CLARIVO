@@ -194,8 +194,12 @@ export async function getProjectClientView(
           status: readiness.status,
           blockingCount: readiness.checks.filter((c) => !c.passed && c.blocking).length,
           pendingApprovalCount: requirements.filter(
-            (r) => r.classification !== "SUGGESTED" && r.approvalStatus !== "APPROVED",
+            (r) => r.classification !== "SUGGESTED" && r.approvalStatus !== "APPROVED" && r.approvalStatus !== "REJECTED",
           ).length,
+          blockingChecks: readiness.checks
+            .filter((c) => !c.passed && c.blocking)
+            .slice(0, 12)
+            .map((c) => ({ code: c.code, label: c.label, details: c.details })),
         }
       : null,
     activity,

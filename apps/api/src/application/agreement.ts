@@ -34,7 +34,10 @@ export async function generateBriefSnapshot(prisma: PrismaClient, input: { proje
     clientResponsibilities: arrayValue(draft.clientResponsibilities),
     developerResponsibilities: arrayValue(draft.developerResponsibilities),
     deliveryExpectations: arrayValue(draft.deliveryExpectations),
-    requirements: project.requirements.map((requirement) => ({
+    agreementClientUserId: project.members[0]?.userId ?? null,
+    requirements: project.requirements
+      .filter((requirement) => requirement.approvalStatus !== "REJECTED")
+      .map((requirement) => ({
       requirementId: requirement.id,
       version: requirement.version,
       description: requirement.description,
@@ -65,17 +68,33 @@ export async function generateBriefSnapshot(prisma: PrismaClient, input: { proje
         where: { projectId_contentHash: { projectId: input.projectId, contentHash } },
         include: { agreement: { include: { decisions: true } } },
       });
-      if (existing) return existing;
+      const existingAgreement = existing?.agreement;
+      if (
+        existing &&
+        existingAgreement &&
+        existingAgreement.status !== "INVALIDATED" &&
+        existingAgreement.status !== "REJECTED" &&
+        existingAgreement.clientUserId === (project.members[0]?.userId ?? null)
+      ) {
+        return existing;
+      }
       const last = await transaction.briefSnapshot.findFirst({
         where: { projectId: input.projectId },
         orderBy: { version: "desc" },
       });
+      const nextVersion = (last?.version ?? 0) + 1;
+      const finalContent = existing
+        ? { ...content, republishSequence: nextVersion }
+        : content;
+      const finalHash = existing
+        ? createHash("sha256").update(stableStringify(finalContent)).digest("hex")
+        : contentHash;
       const snapshot = await transaction.briefSnapshot.create({
         data: {
           projectId: input.projectId,
-          version: (last?.version ?? 0) + 1,
-          content: content as Prisma.InputJsonValue,
-          contentHash,
+          version: nextVersion,
+          content: finalContent as Prisma.InputJsonValue,
+          contentHash: finalHash,
           createdByUserId: input.actorId,
         },
       });

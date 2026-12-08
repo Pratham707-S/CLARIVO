@@ -421,6 +421,7 @@ export const clarivoApi = {
           id: string;
           status: string;
           snapshotId: string;
+          clientUserId?: string | null;
           decisions: Array<{
             id: string;
             party: string;
@@ -454,6 +455,7 @@ export const clarivoApi = {
           id: string;
           status: string;
           snapshotId: string;
+          clientUserId?: string | null;
           decisions: Array<{
             party: string;
             decision: string;

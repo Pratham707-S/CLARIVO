@@ -243,6 +243,7 @@ export interface ClientViewResponse {
     status: "READY" | "BLOCKED" | "NEEDS_REVIEW";
     blockingCount: number;
     pendingApprovalCount: number;
+    blockingChecks?: Array<{ code: string; label: string; details: string }>;
   } | null;
   activity: ClientAuditEvent[];
 }

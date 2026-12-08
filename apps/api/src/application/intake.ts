@@ -401,7 +401,11 @@ export async function claimPublicIntakeSession(
     }
 
     await transaction.projectAgreement.updateMany({
-      where: { projectId: access.projectId, clientUserId: null },
+      where: {
+        projectId: access.projectId,
+        clientUserId: null,
+        status: { in: ["PENDING", "PARTIALLY_APPROVED"] },
+      },
       data: { clientUserId: input.userId },
     });
 

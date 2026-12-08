@@ -638,9 +638,21 @@ export function BriefWorkspaceClient() {
                       <AlertTriangle className="h-3.5 w-3.5 text-rose-600" />
                       {blockingChecks.length} unresolved blocker{blockingChecks.length === 1 ? "" : "s"}
                     </p>
-                    <ul className="mt-1.5 space-y-1 text-[11.5px] text-rose-800">
+                    <ul className="mt-1.5 space-y-1.5 text-[11.5px] text-rose-800">
                       {blockingChecks.map((check) => (
-                        <li key={check.code}>• {check.details}</li>
+                        <li key={check.code} className="flex flex-wrap items-baseline justify-between gap-2">
+                          <span>
+                            • <strong className="font-semibold text-rose-950">{check.label}:</strong> {check.details}
+                          </span>
+                          {check.requirementIds[0] && data.selectedProjectId ? (
+                            <Link
+                              href={`/dashboard/requirements?projectId=${encodeURIComponent(data.selectedProjectId)}&requirementId=${encodeURIComponent(check.requirementIds[0])}`}
+                              className="shrink-0 font-bold text-[#4F46E5] hover:underline"
+                            >
+                              Inspect & Resolve →
+                            </Link>
+                          ) : null}
+                        </li>
                       ))}
                     </ul>
                     <div className="mt-2 flex flex-wrap gap-2 text-[11.5px] font-bold">
@@ -744,6 +756,21 @@ export function BriefWorkspaceClient() {
                           <span>Request Changes</span>
                         </button>
                       </div>
+                      {readiness?.status === "BLOCKED" ? (
+                        <p className="text-[11.5px] font-medium text-rose-700">
+                          Approve Snapshot is disabled until the {blockingChecks.length} blocking readiness item
+                          {blockingChecks.length === 1 ? "" : "s"} above {blockingChecks.length === 1 ? "is" : "are"} resolved.
+                        </p>
+                      ) : agreement.status === "APPROVED" ? (
+                        <p className="text-[11.5px] font-medium text-emerald-700">
+                          Both parties have approved Snapshot v{latestSnapshot.version}.
+                        </p>
+                      ) : !agreement.clientUserId ? (
+                        <p className="text-[11.5px] font-medium text-amber-800">
+                          No registered client account is linked to this agreement yet. Once the client links an account,
+                          you can republish a snapshot if needed for client sign-off.
+                        </p>
+                      ) : null}
                     </div>
                   </div>
                 ) : null}

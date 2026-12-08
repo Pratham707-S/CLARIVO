@@ -91,6 +91,13 @@ export function JudgeGuideOverlay() {
     setCopiedSample(false);
   }, [currentStep?.id]);
 
+  useEffect(() => {
+    const syncViewport = () => setViewport({ width: window.innerWidth, height: window.innerHeight });
+    syncViewport();
+    window.addEventListener("resize", syncViewport);
+    return () => window.removeEventListener("resize", syncViewport);
+  }, []);
+
   useLayoutEffect(() => {
     if (!state?.active || state.closed || !currentStep || isSuppressedRoute || projectMismatch || isQuickComplete) {
       setTargetRect(null);
@@ -228,10 +235,21 @@ export function JudgeGuideOverlay() {
     let left = targetRect.left;
 
     if (currentStep.arrow === "down") {
-      // Tooltip above target
-      top = targetRect.top - cardHeight - gap;
-      left = targetRect.left + targetRect.width / 2 - cardWidth / 2;
-      if (top < 12) top = targetRect.top + targetRect.height + gap;
+      // Prefer side placement if target is wide/bottom-anchored (avoids covering inputs above)
+      if (targetRect.left + targetRect.width + gap + cardWidth <= viewport.width - 12) {
+        top = targetRect.top;
+        left = targetRect.left + targetRect.width + gap;
+      } else if (targetRect.left - cardWidth - gap >= 12) {
+        top = targetRect.top;
+        left = targetRect.left - cardWidth - gap;
+      } else if (targetRect.top - cardHeight - gap >= 12) {
+        // Dock to top-right when centered above would overlap form fields/chat
+        top = 16;
+        left = viewport.width - cardWidth - 16;
+      } else {
+        top = targetRect.top + targetRect.height + gap;
+        left = targetRect.left + targetRect.width / 2 - cardWidth / 2;
+      }
     } else if (currentStep.arrow === "up") {
       // Tooltip below target
       top = targetRect.top + targetRect.height + gap;
@@ -312,15 +330,13 @@ export function JudgeGuideOverlay() {
             </span>
           </div>
           <div className="flex items-center gap-1">
-            {isMobile ? (
-              <button
-                type="button"
-                onClick={() => setMobileCollapsed((prev) => !prev)}
-                className="cursor-pointer rounded-lg px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-100"
-              >
-                {mobileCollapsed ? "Expand" : "Minimize"}
-              </button>
-            ) : null}
+            <button
+              type="button"
+              onClick={() => setMobileCollapsed((prev) => !prev)}
+              className="cursor-pointer rounded-lg px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-100"
+            >
+              {mobileCollapsed ? "Expand" : "Minimize"}
+            </button>
             <button
               type="button"
               onClick={() => restartGuide()}
@@ -350,7 +366,7 @@ export function JudgeGuideOverlay() {
           />
         </div>
 
-        {!isMobile || !mobileCollapsed ? (
+        {!mobileCollapsed ? (
           <>
             <h4 className="mt-2.5 text-[14px] font-bold text-[#0F172A]">{currentStep.heading}</h4>
             <p className="mt-1 text-[12.5px] leading-relaxed text-[#475569]">{currentStep.copy}</p>

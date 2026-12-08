@@ -245,8 +245,7 @@ export function DemoAccess() {
                 <button
                   type="button"
                   onClick={() => {
-                    startGuide("quick");
-                    markActionCorroborated("step-01", "Quick Guided Demo started");
+                    startGuide("quick", "step-02");
                     setActiveTab("developer");
                     void handleTryAsDeveloper();
                   }}
@@ -258,8 +257,7 @@ export function DemoAccess() {
                 <button
                   type="button"
                   onClick={() => {
-                    startGuide("complete");
-                    markActionCorroborated("step-01", "Complete Guided Demo started");
+                    startGuide("complete", "step-02");
                     setActiveTab("developer");
                     void handleTryAsDeveloper();
                   }}

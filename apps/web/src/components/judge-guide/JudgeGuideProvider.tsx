@@ -29,7 +29,7 @@ interface JudgeGuideContextValue {
   isQuickComplete: boolean;
   projectMismatch: boolean;
   canAdvance: boolean;
-  startGuide: (mode: GuideMode) => void;
+  startGuide: (mode: GuideMode, initialStepId?: string) => void;
   nextStep: () => void;
   prevStep: () => void;
   skipStep: () => void;
@@ -47,7 +47,7 @@ export function JudgeGuideProvider({ children }: { children: ReactNode }) {
   const pathname = usePathname() ?? "/";
   const router = useRouter();
   const [urlProjectId, setUrlProjectId] = useState<string | null>(null);
-  const [state, setState] = useState<JudgeGuideState | null>(() => readGuideState());
+  const [state, setState] = useState<JudgeGuideState | null>(null);
   const [corroboratedIds, setCorroboratedIds] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
@@ -224,8 +224,18 @@ export function JudgeGuideProvider({ children }: { children: ReactNode }) {
   }, [corroboratedIds, currentStep, state?.completedStepIds]);
 
   const startGuide = useCallback(
-    (mode: GuideMode) => {
+    (mode: GuideMode, initialStepId?: string) => {
       const initial = createInitialGuideState(mode);
+      if (initialStepId) {
+        const target = JUDGE_GUIDE_STEPS.find((s) => s.id === initialStepId);
+        if (target) {
+          initial.currentStepId = target.id;
+          initial.expectedPortal = target.portal;
+          if (initialStepId !== "step-01") {
+            initial.completedStepIds = ["step-01"];
+          }
+        }
+      }
       setCorroboratedIds({});
       writeGuideState(initial);
       setState(initial);

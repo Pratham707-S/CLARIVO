@@ -336,4 +336,44 @@ describe("Gemini interview contract boundary", () => {
     expect(ev?.sourceMessageId).toBe("source-unicode");
     expect(Array.from(sourceText).slice(ev!.startOffset, ev!.endOffset).join("")).toBe(quotation);
   });
+
+  it("derives exact offsets for ₹80,000 budget quotation in gym intake message", () => {
+    const sourceText =
+      "Reports should be generated manually on demand. We want to launch within 45 days with a budget of ₹80,000, initially supporting 500 members.";
+    const quotation = "budget of ₹80,000";
+    const provider = parseProviderInterviewResponse({
+      intent: "ANSWER",
+      summary: "Confirmed 45-day launch and ₹80,000 budget.",
+      assistantMessage: "Got it, noted the ₹80,000 budget and 45-day launch target.",
+      proposals: [
+        {
+          candidateReference: "candidate-1",
+          description: "Launch within 45 days with a budget of ₹80,000.",
+          classification: "CONFIRMED",
+          evidenceQuotations: [quotation],
+          unresolvedDecisions: [],
+          changeReason: "Confirmed launch timeline and budget.",
+        },
+      ],
+      nextQuestion: null,
+      conversationAction: "ACKNOWLEDGE_ONLY",
+      answersCurrentQuestion: true,
+      requiresHumanReview: false,
+    });
+    const adapted = adaptProviderInterviewResponse(provider, {
+      projectId: "project-1",
+      sessionId: "session-1",
+      question: "What is your budget and timeline?",
+      response: sourceText,
+      responseSourceMessageId: "source-inr",
+      requirements: [
+        { id: "requirement-1", description: "Timeline and budget.", classification: "UNCLEAR", unresolvedDecisions: [] },
+      ],
+      previousTurns: [],
+      recentSourceMessages: [{ id: "source-inr", channel: "website-intake", content: sourceText }],
+    });
+    const ev = adapted.requirementProposals[0]?.evidence[0];
+    expect(ev).toBeDefined();
+    expect(Array.from(sourceText).slice(ev!.startOffset, ev!.endOffset).join("")).toBe(quotation);
+  });
 });

@@ -1,4 +1,5 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
+import { extractStructuredProjectFacts } from "./project-facts.js";
 import { AppError } from "../http/errors.js";
 
 export async function enqueueReportRefresh(prisma: PrismaClient, projectId: string, sourceVersion: number) {
@@ -92,6 +93,7 @@ export async function refreshDraftReport(prisma: PrismaClient, projectId: string
     include: {
       briefDraft: true,
       requirements: { include: { evidence: true }, orderBy: { createdAt: "asc" } },
+      messages: { orderBy: { createdAt: "asc" }, select: { content: true } },
       clarifications: { orderBy: [{ priority: "asc" }, { createdAt: "asc" }] },
       conflicts: { orderBy: { createdAt: "asc" } },
       dependencies: { orderBy: { createdAt: "asc" } },
@@ -153,6 +155,7 @@ export async function refreshDraftReport(prisma: PrismaClient, projectId: string
     })),
     interviewSessionId: project.interviewSessions[0]?.id ?? null,
     interviewStatus: project.interviewSessions[0]?.status ?? null,
+    structuredFacts: extractStructuredProjectFacts(project.messages),
     generatedBy: "CLARIVO_BACKEND",
   } satisfies Prisma.InputJsonValue;
 

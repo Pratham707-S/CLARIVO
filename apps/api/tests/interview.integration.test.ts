@@ -882,4 +882,118 @@ describe("adaptive client interview", () => {
     const reqs = await prisma.requirement.findMany({ where: { projectId } });
     expect(reqs).toHaveLength(2);
   });
+
+  it("returns conversational interview responses without blocking on slow downstream analysis and recovers failed turns idempotently", async () => {
+    const { submitInterviewResponse } = await import("../src/application/interview.js");
+    const { AIProviderError } = await import("../src/integrations/ai/provider.js");
+    const suffix = `nonblock-${Date.now()}`;
+    const app = createApp({ prisma, aiProvider: new ConversationExtractionProvider() });
+    const owner = await register(app, `nonblock-owner-${suffix}@example.com`);
+    const me = await owner.agent.get("/api/v1/auth/me");
+    const ownerUserId = me.body.user.id as string;
+    const proj = await owner.agent
+      .post("/api/v1/projects")
+      .set("x-csrf-token", owner.csrf)
+      .set("idempotency-key", `${suffix}-p`)
+      .send({ name: "Gym Nonblocking Project" });
+    const projectId = proj.body.project.id as string;
+    const created = await owner.agent
+      .post(`/api/v1/projects/${projectId}/interviews`)
+      .set("x-csrf-token", owner.csrf)
+      .set("idempotency-key", `${suffix}-s`)
+      .send({});
+    const sessionId = created.body.session.id as string;
+
+    let failFirst = true;
+    const slowProvider: AIProvider = {
+      async analyze(input) {
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        return {
+          projectObjective: "Gym management platform",
+          requirements: [
+            {
+              description: "Launch within 45 days with a budget of ₹80,000 for 500 members.",
+              category: "FUNCTIONAL",
+              classification: "CONFIRMED",
+              evidence: [
+                {
+                  sourceMessageId: input.messages[0]!.id,
+                  quotation: "budget of ₹80,000",
+                  startOffset: Array.from(input.messages[0]!.content.slice(0, input.messages[0]!.content.indexOf("budget of ₹80,000"))).length,
+                  endOffset:
+                    Array.from(input.messages[0]!.content.slice(0, input.messages[0]!.content.indexOf("budget of ₹80,000"))).length +
+                    Array.from("budget of ₹80,000").length,
+                },
+              ],
+              unresolvedDecisions: [],
+              dependencyCandidates: [],
+              contradictionCandidates: [],
+            },
+          ],
+          clarificationQuestions: [],
+          clientResponsibilities: [],
+          scopeAmbiguities: [],
+          briefDraft: {
+            objective: "Gym management platform",
+            scope: ["Membership & bookings"],
+            deliverables: ["Web app"],
+            nonFunctionalRequirements: [],
+            clientResponsibilities: [],
+            unresolvedDecisions: [],
+          },
+        };
+      },
+      async interpretInterview() {
+        if (failFirst) {
+          failFirst = false;
+          throw new AIProviderError("AI_UNAVAILABLE", "Transient 503", true);
+        }
+        return {
+          intent: "ANSWER",
+          summary: "Captured 45-day timeline and ₹80,000 budget.",
+          assistantMessage: "Got it — 45 days and a ₹80,000 budget for 500 members.",
+          requirementProposals: [],
+          nextQuestion: null,
+          conversationAction: "ACKNOWLEDGE_ONLY",
+          answersCurrentQuestion: true,
+          requiresHumanReview: false,
+        };
+      },
+    };
+
+    const msgContent = "We want to launch within 45 days with a budget of ₹80,000, supporting 500 members.";
+    await expect(
+      submitInterviewResponse(
+        { prisma, provider: slowProvider, model: "gemini-3.5-flash-lite", backgroundAnalysis: true },
+        {
+          sessionId,
+          userId: ownerUserId,
+          content: msgContent,
+          expectedStateVersion: 1,
+          idempotencyKey: `${suffix}-idem`,
+        },
+      ),
+    ).rejects.toMatchObject({ code: "AI_UNAVAILABLE" });
+
+    const t0 = Date.now();
+    const recovered = await submitInterviewResponse(
+      { prisma, provider: slowProvider, model: "gemini-3.5-flash-lite", backgroundAnalysis: true },
+      {
+        sessionId,
+        userId: ownerUserId,
+        content: msgContent,
+        expectedStateVersion: 1,
+        idempotencyKey: `${suffix}-idem`,
+      },
+    );
+    const elapsedMs = Date.now() - t0;
+    expect(elapsedMs).toBeLessThan(450);
+    expect((recovered as { analysisStatus?: string }).analysisStatus).toBe("IN_PROGRESS");
+
+    await new Promise((resolve) => setTimeout(resolve, 1800));
+    const sources = await prisma.sourceMessage.findMany({ where: { projectId } });
+    const reqs = await prisma.requirement.findMany({ where: { projectId } });
+    expect(sources).toHaveLength(1);
+    expect(reqs).toHaveLength(1);
+  });
 });

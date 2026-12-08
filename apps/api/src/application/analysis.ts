@@ -636,7 +636,7 @@ async function persistAnalysis(
       data: { status: "completed", response: result },
     });
     return result;
-  });
+  }, { maxWait: 10000, timeout: 30000 });
 }
 
 function tokenizeDescription(value: string): Set<string> {

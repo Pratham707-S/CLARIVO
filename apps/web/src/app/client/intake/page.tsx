@@ -27,11 +27,13 @@ import { DashboardBackground } from "@/components/dashboard/DashboardBackground"
 import { GradientButton } from "@/components/dashboard/glass-primitives";
 import { ClarivoLogo } from "@/components/shared/ClarivoLogo";
 import { publicIntakeApi } from "@/lib/api/intake-endpoints";
+import { clarivoApi, type AuthUser } from "@/lib/api/endpoints";
 import { ClarivoApiError } from "@/lib/api/errors";
 import type { PublicIntakeStartPayload } from "@/lib/api/client-portal";
 import {
   createIdempotencyKey,
   loadStoredIntakeSession,
+  savePendingClientAuthContext,
   saveStoredIntakeSession,
   type StoredIntakeMessage,
 } from "@/lib/client/intake-session-store";
@@ -90,6 +92,7 @@ function IntakeContent() {
   const searchParams = useSearchParams();
   const prefersReducedMotion = useReducedMotion();
   const urlToken = searchParams.get("token")?.trim() ?? "";
+  const queryProjectId = searchParams.get("projectId")?.trim() ?? "";
   const telegramDeepLink = searchParams.get("telegram")?.trim() ?? "";
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -111,6 +114,8 @@ function IntakeContent() {
   const [error, setError] = useState<{ code?: string; message: string } | null>(null);
   const [telegramNotice, setTelegramNotice] = useState<string | null>(null);
   const [existingStatus, setExistingStatus] = useState<"NONE" | "ACTIVE" | "COMPLETED">("NONE");
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(queryProjectId || null);
 
   // Subtle mouse-responsive parallax for 3D floating cards
   const mouseX = useMotionValue(0);
@@ -130,7 +135,20 @@ function IntakeContent() {
     const existing = loadStoredIntakeSession();
     if (existing) {
       setExistingStatus(existing.session?.status === "COMPLETED" ? "COMPLETED" : "ACTIVE");
+      if (existing.projectId) setActiveProjectId(existing.projectId);
     }
+    let cancelled = false;
+    void clarivoApi.auth
+      .me()
+      .then(({ user }) => {
+        if (!cancelled) setAuthUser(user);
+      })
+      .catch(() => {
+        if (!cancelled) setAuthUser(null);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [urlToken]);
 
   useEffect(() => {
@@ -342,12 +360,13 @@ function IntakeContent() {
   function handleWebsiteCardClick() {
     setSelectedChannel("website");
     setTelegramNotice(null);
+    const qs = activeProjectId ? `?projectId=${encodeURIComponent(activeProjectId)}` : "";
     if (existingStatus === "COMPLETED") {
-      router.push("/client/summary");
+      router.push(`/client/summary${qs}`);
       return;
     }
-    if (existingStatus === "ACTIVE" && !description.trim()) {
-      router.push("/client/interview");
+    if (existingStatus === "ACTIVE") {
+      router.push(`/client/interview${qs}`);
       return;
     }
     if (description.trim().length >= 20 && linkToken.trim()) {
@@ -383,6 +402,14 @@ function IntakeContent() {
         const res = await publicIntakeApi.telegramLinkFromSession(stored.sessionId, stored.sessionToken);
         setTelegramDeepLinkUrl(res.telegram.deepLink);
         window.open(res.telegram.deepLink, "_blank", "noopener,noreferrer");
+        return;
+      }
+
+      if (authUser && activeProjectId) {
+        const res = await clarivoApi.projects.createClientTelegramLink(activeProjectId, createIdempotencyKey("tg-auth"));
+        const deepLink = `https://t.me/GetClarivoBot?start=${encodeURIComponent(res.telegram.token)}`;
+        setTelegramDeepLinkUrl(deepLink);
+        window.open(deepLink, "_blank", "noopener,noreferrer");
         return;
       }
 
@@ -515,19 +542,54 @@ function IntakeContent() {
             {existingStatus !== "NONE" ? (
               <button
                 type="button"
-                onClick={() => router.push(existingStatus === "COMPLETED" ? "/client/summary" : "/client/interview")}
+                onClick={() => {
+                  const qs = activeProjectId ? `?projectId=${encodeURIComponent(activeProjectId)}` : "";
+                  router.push(existingStatus === "COMPLETED" ? `/client/summary${qs}` : `/client/interview${qs}`);
+                }}
                 className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#ddd6fe] bg-white/85 px-3.5 py-1.5 text-[12.5px] font-semibold text-[#5b3fd6] shadow-xs backdrop-blur-md transition hover:bg-white"
               >
                 <span>{existingStatus === "COMPLETED" ? "View Summary" : "Resume Discovery"}</span>
                 <ArrowRight className="h-3.5 w-3.5" />
               </button>
             ) : null}
-            <Link
-              href="/login?next=/client"
-              className="inline-flex items-center rounded-full border border-slate-300/80 bg-white/75 px-5 py-1.5 text-[13.5px] font-semibold text-[#0B1026] shadow-[0_6px_18px_-8px_rgba(112,71,235,0.28)] backdrop-blur-md transition hover:border-[#7047EB]/45 hover:bg-white"
-            >
-              Sign In
-            </Link>
+            {authUser ? (
+              <Link
+                href={`/client/dashboard${activeProjectId ? `?projectId=${encodeURIComponent(activeProjectId)}` : ""}`}
+                className="inline-flex items-center rounded-full border border-slate-300/80 bg-white/75 px-5 py-1.5 text-[13.5px] font-semibold text-[#0B1026] shadow-[0_6px_18px_-8px_rgba(112,71,235,0.28)] backdrop-blur-md transition hover:border-[#7047EB]/45 hover:bg-white"
+              >
+                My Dashboard
+              </Link>
+            ) : (
+              <Link
+                href={(() => {
+                  const targetPath = linkToken.trim()
+                    ? `/client/intake?token=${encodeURIComponent(linkToken.trim())}`
+                    : activeProjectId
+                      ? `/client/intake?projectId=${encodeURIComponent(activeProjectId)}`
+                      : "/client/intake";
+                  const stored = typeof window !== "undefined" ? loadStoredIntakeSession() : null;
+                  const claimPart = stored?.mode === "public" && stored.sessionToken ? "&claimIntake=1" : "";
+                  return `/login?next=${encodeURIComponent(targetPath)}${claimPart}`;
+                })()}
+                onClick={() => {
+                  const targetPath = linkToken.trim()
+                    ? `/client/intake?token=${encodeURIComponent(linkToken.trim())}`
+                    : activeProjectId
+                      ? `/client/intake?projectId=${encodeURIComponent(activeProjectId)}`
+                      : "/client/intake";
+                  const stored = loadStoredIntakeSession();
+                  savePendingClientAuthContext({
+                    next: targetPath,
+                    ...(stored?.sessionId ? { sessionId: stored.sessionId } : {}),
+                    ...(stored?.sessionToken ? { sessionToken: stored.sessionToken } : {}),
+                    ...(activeProjectId ?? stored?.projectId ? { projectId: (activeProjectId ?? stored?.projectId)! } : {}),
+                  });
+                }}
+                className="inline-flex items-center rounded-full border border-slate-300/80 bg-white/75 px-5 py-1.5 text-[13.5px] font-semibold text-[#0B1026] shadow-[0_6px_18px_-8px_rgba(112,71,235,0.28)] backdrop-blur-md transition hover:border-[#7047EB]/45 hover:bg-white"
+              >
+                Sign In
+              </Link>
+            )}
           </div>
         </div>
       </motion.header>

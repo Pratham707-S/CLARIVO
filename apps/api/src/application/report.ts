@@ -118,11 +118,16 @@ export async function refreshDraftReport(prisma: PrismaClient, projectId: string
       .map((item) => ({ id: item.id, sourceMessageId: item.sourceMessageId, quotation: item.quotation })),
     unresolvedDecisions: arrayValue(requirement.unresolvedDecisions),
   }));
+  const structuredFacts = extractStructuredProjectFacts(project.messages);
   const content = {
     ...previous,
     projectTitle: project.name,
     objective: previous.objective ?? previous.projectSummary ?? null,
     projectSummary: previous.projectSummary ?? previous.objective ?? null,
+    budget: structuredFacts.budget,
+    timeline: structuredFacts.timeline,
+    exclusions: structuredFacts.exclusions,
+    futureScope: structuredFacts.futureScope,
     requirements,
     confirmedRequirements: requirements.filter((item) => item.classification === "CONFIRMED"),
     unclearRequirements: requirements.filter((item) => item.classification === "UNCLEAR"),
@@ -155,7 +160,7 @@ export async function refreshDraftReport(prisma: PrismaClient, projectId: string
     })),
     interviewSessionId: project.interviewSessions[0]?.id ?? null,
     interviewStatus: project.interviewSessions[0]?.status ?? null,
-    structuredFacts: extractStructuredProjectFacts(project.messages),
+    structuredFacts,
     generatedBy: "CLARIVO_BACKEND",
   } satisfies Prisma.InputJsonValue;
 

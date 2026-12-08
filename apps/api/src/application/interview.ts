@@ -77,6 +77,35 @@ export async function getInterviewSummary(prisma: PrismaClient, sessionId: strin
   };
 }
 
+const pendingTrailingAnalysis = new Set<string>();
+
+function scheduleTrailingAnalysis(
+  dependencies: InterviewDependencies,
+  projectId: string,
+  stateVersion: number,
+) {
+  if (pendingTrailingAnalysis.has(projectId)) return;
+  pendingTrailingAnalysis.add(projectId);
+  const attempt = async (remaining: number) => {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    try {
+      await runProjectAnalysis(dependencies, {
+        projectId,
+        idempotencyKey: `interview-analysis-${projectId}-trailing-${Date.now()}`,
+      });
+      await enqueueReportRefresh(dependencies.prisma, projectId, stateVersion);
+      pendingTrailingAnalysis.delete(projectId);
+    } catch (error) {
+      if (error instanceof AppError && error.code === "ANALYSIS_IN_PROGRESS" && remaining > 1) {
+        void attempt(remaining - 1);
+      } else {
+        pendingTrailingAnalysis.delete(projectId);
+      }
+    }
+  };
+  void attempt(6);
+}
+
 export async function submitInterviewResponse(
   dependencies: InterviewDependencies,
   input: {
@@ -93,7 +122,6 @@ export async function submitInterviewResponse(
     .update(
       JSON.stringify({
         content: input.content,
-        expectedStateVersion: input.expectedStateVersion,
         questionId: input.questionId,
       }),
     )
@@ -599,7 +627,9 @@ async function finalizeResponse(
         idempotencyKey: `interview-analysis-${input.sessionId}-${session.stateVersion}`,
       });
     } catch (error) {
-      if (!(error instanceof AppError && error.code === "ANALYSIS_IN_PROGRESS")) {
+      if (error instanceof AppError && error.code === "ANALYSIS_IN_PROGRESS") {
+        scheduleTrailingAnalysis(dependencies, result.projectId, session.stateVersion);
+      } else {
         throw error;
       }
     }

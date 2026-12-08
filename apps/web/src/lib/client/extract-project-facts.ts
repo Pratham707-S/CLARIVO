@@ -44,15 +44,22 @@ export function extractRecordedProjectFacts(params: {
     asString(content.summary) ??
     null;
 
-  const structuredBudget = asString(content.budget) ?? asString(content.estimatedBudget);
-  const budgetMatch = corpus.match(
-    /(?:(?:₹|\$|£)\s?\d[\d,]*(?:\.\d+)?|\b(?:Rs\.?|INR|USD|EUR)\s?\d[\d,]*(?:\.\d+)?)(?:\s?(?:k|K|lakhs?|crore))?/i,
-  );
-  const budget = structuredBudget ?? budgetMatch?.[0] ?? null;
+  const factsObj =
+    content.structuredFacts && typeof content.structuredFacts === "object" && !Array.isArray(content.structuredFacts)
+      ? (content.structuredFacts as Record<string, unknown>)
+      : {};
 
-  const structuredTimeline = asString(content.timeline) ?? asString(content.expectedTimeline);
-  const timelineMatch = corpus.match(/\b\d+\s+(?:days?|weeks?|months?|years?)\b/i);
-  const timeline = structuredTimeline ?? timelineMatch?.[0] ?? null;
+  const structuredBudget = asString(factsObj.budget) ?? asString(content.budget) ?? asString(content.estimatedBudget);
+  const budgetMatches = Array.from(
+    corpus.matchAll(
+      /(?:(?:₹|\$|£|€)\s*\d[\d,]*(?:\.\d+)?|\b(?:Rs\.?|INR|USD|EUR)\s+\d[\d,]*(?:\.\d+)?)(?:\s?(?:k|K|lakhs?|crore)\b)?/gi,
+    ),
+  );
+  const budget = structuredBudget ?? budgetMatches.at(-1)?.[0]?.trim() ?? null;
+
+  const structuredTimeline = asString(factsObj.timeline) ?? asString(content.timeline) ?? asString(content.expectedTimeline);
+  const timelineMatches = Array.from(corpus.matchAll(/\b\d+\s+(?:days?|weeks?|months?|years?)\b/gi));
+  const timeline = structuredTimeline ?? timelineMatches.at(-1)?.[0]?.trim() ?? null;
 
   const structuredAudience = [
     ...asStringArray(content.targetAudience),

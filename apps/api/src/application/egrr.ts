@@ -233,7 +233,7 @@ export async function updateClarification(
         if (remainingOpen === 0) {
           await transaction.requirement.update({
             where: { id: clarification.requirementId },
-            data: { clarificationStatus: "RESOLVED" },
+            data: { clarificationStatus: "RESOLVED", unresolvedDecisions: [] },
           });
         }
       }

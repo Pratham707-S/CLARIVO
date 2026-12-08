@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import { AnalysisOutputSchema, type AnalysisOutput } from "@clarivo/contracts";
 import { AppError } from "../http/errors.js";
-import { filterNewClarifications, reconcileProjectClarifications } from "./clarification-reconciliation.js";
+import { filterNewClarifications, isSemanticallySimilarQuestion, reconcileProjectClarifications } from "./clarification-reconciliation.js";
 import { resolveEvidenceOffsets, validateEvidence } from "./evidence.js";
 import { AIProviderError, type AIProvider } from "../integrations/ai/provider.js";
 import { writeVersion } from "./egrr.js";
@@ -256,6 +256,9 @@ async function persistAnalysis(
         ),
       );
       const validEvidence = validations.filter((item) => item.status === "VALID");
+      const clientUnresolvedDecisions = candidate.unresolvedDecisions.filter(
+        (decision) => !isDeveloperOwnedTechnicalDecision(decision),
+      );
       let classification =
         candidate.classification === "CONFIRMED" && validEvidence.length === 0 ? "UNCLEAR" : candidate.classification;
       if (isDeferredScopeDescription(candidate.description) || (classification === "CONFIRMED" && isPureExclusionDescription(candidate.description))) {
@@ -356,10 +359,10 @@ async function persistAnalysis(
               approvalStatus: "PENDING",
               classification,
               validationStatus: nextValidationStatus,
-              unresolvedDecisions: candidate.unresolvedDecisions,
+              unresolvedDecisions: clientUnresolvedDecisions,
               dependencyCandidates: candidate.dependencyCandidates,
               contradictionCandidates: candidate.contradictionCandidates,
-              clarificationStatus: candidate.unresolvedDecisions.length > 0 ? "OPEN" : "DISMISSED",
+              clarificationStatus: clientUnresolvedDecisions.length > 0 ? "OPEN" : "DISMISSED",
             },
           });
           await transaction.requirementVersion.create({
@@ -409,10 +412,10 @@ async function persistAnalysis(
                     : validEvidence.length === validations.length
                       ? "VALID"
                       : "INVALID",
-                unresolvedDecisions: candidate.unresolvedDecisions,
+                unresolvedDecisions: clientUnresolvedDecisions,
                 dependencyCandidates: candidate.dependencyCandidates,
                 contradictionCandidates: candidate.contradictionCandidates,
-                clarificationStatus: candidate.unresolvedDecisions.length > 0 ? "OPEN" : "DISMISSED",
+                clarificationStatus: clientUnresolvedDecisions.length > 0 ? "OPEN" : "DISMISSED",
               },
             });
           if (newEvidence.length > 0) await transaction.requirementEvidence.createMany({ data: newEvidence });
@@ -439,8 +442,8 @@ async function persistAnalysis(
               : validEvidence.length === validations.length
                 ? "VALID"
                 : "INVALID",
-          clarificationStatus: candidate.unresolvedDecisions.length > 0 ? "OPEN" : "DISMISSED",
-          unresolvedDecisions: candidate.unresolvedDecisions,
+          clarificationStatus: clientUnresolvedDecisions.length > 0 ? "OPEN" : "DISMISSED",
+          unresolvedDecisions: clientUnresolvedDecisions,
           dependencyCandidates: candidate.dependencyCandidates,
           contradictionCandidates: candidate.contradictionCandidates,
         },
@@ -531,7 +534,7 @@ async function persistAnalysis(
       }),
     ]);
     const filteredClarifications = filterNewClarifications(
-      output.clarificationQuestions,
+      output.clarificationQuestions.filter((q) => !isDeveloperOwnedTechnicalDecision(q.question)),
       existingClarifications,
       openConflicts,
     );
@@ -545,13 +548,75 @@ async function persistAnalysis(
         })),
       });
     }
-    const existingDraft = await transaction.briefDraft.findUnique({ where: { projectId } });
-    const structuredFacts = extractStructuredProjectFacts(messages);
+    // FINAL-03: Ensure every requirement's client-owned unresolvedDecisions has an actionable OPEN clarification
+    const reqsWithDecisions = await transaction.requirement.findMany({
+      where: { projectId },
+      select: { id: true, unresolvedDecisions: true },
+    });
+    const allClarificationsNow = await transaction.clarification.findMany({
+      where: { projectId },
+      select: { id: true, question: true, status: true, requirementId: true },
+    });
+    const decisionClarifications: Array<{
+      projectId: string;
+      analysisRunId: string;
+      requirementId: string;
+      question: string;
+      priority: "HIGH" | "MEDIUM" | "LOW";
+    }> = [];
+    for (const req of reqsWithDecisions) {
+      const decisions = Array.isArray(req.unresolvedDecisions)
+        ? req.unresolvedDecisions.filter((d): d is string => typeof d === "string" && d.trim().length > 0)
+        : [];
+      for (const decision of decisions) {
+        if (isDeveloperOwnedTechnicalDecision(decision)) continue;
+        const questionText = decision.trim().endsWith("?")
+          ? decision.trim()
+          : `Please clarify or decide: ${decision.trim()}`;
+        const alreadyCovered = [...allClarificationsNow, ...decisionClarifications].some(
+          (c) =>
+            isSemanticallySimilarQuestion(c.question, questionText) ||
+            isSemanticallySimilarQuestion(c.question, decision),
+        );
+        if (!alreadyCovered) {
+          decisionClarifications.push({
+            projectId,
+            analysisRunId: runId,
+            requirementId: req.id,
+            question: questionText,
+            priority: "HIGH",
+          });
+        }
+      }
+    }
+    if (decisionClarifications.length > 0 && filteredClarifications.length === 0) {
+      await transaction.clarification.createMany({ data: decisionClarifications });
+    }
+    const [existingDraft, latestMessages, latestClarifications] = await Promise.all([
+      transaction.briefDraft.findUnique({ where: { projectId } }),
+      transaction.sourceMessage.findMany({ where: { projectId }, orderBy: { createdAt: "asc" } }),
+      transaction.clarification.findMany({
+        where: { projectId },
+        orderBy: [{ priority: "asc" }, { createdAt: "asc" }],
+      }),
+    ]);
+    const structuredFacts = extractStructuredProjectFacts(latestMessages);
     const briefContent = {
       ...output.briefDraft,
+      objective: output.briefDraft.objective ?? output.projectObjective,
       projectObjective: output.projectObjective,
       scopeAmbiguities: output.scopeAmbiguities,
+      budget: structuredFacts.budget,
+      timeline: structuredFacts.timeline,
+      exclusions: structuredFacts.exclusions,
+      futureScope: structuredFacts.futureScope,
       structuredFacts,
+      clarifications: latestClarifications.map((item) => ({
+        id: item.id,
+        question: item.question,
+        priority: item.priority,
+        status: item.status,
+      })),
     };
     if (!existingDraft)
       await transaction.briefDraft.create({ data: { projectId, analysisRunId: runId, content: briefContent } });
@@ -640,6 +705,15 @@ function isCompoundRedundantCandidate(
   }
 
   return matchedReqCount >= 2 && coveredRoots.size / candidateRoots.length >= 0.85;
+}
+
+function isDeveloperOwnedTechnicalDecision(text: string): boolean {
+  const lower = text.toLowerCase();
+  const developerDelegatePattern =
+    /\b(for the developer to decide|developer decision|developer decisions|developer should choose|within our budget)\b/i;
+  const infraPattern =
+    /\b(hosting|database infrastructure|email provider|email infrastructure|smtp|authentication implementation|tech stack|technical architecture)\b/i;
+  return developerDelegatePattern.test(lower) || (infraPattern.test(lower) && /\b(decide|choose|select|provider|implementation)\b/i.test(lower));
 }
 
 function normalizeComparisonToken(token: string): string {

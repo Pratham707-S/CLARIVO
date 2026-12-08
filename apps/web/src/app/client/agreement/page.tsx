@@ -190,8 +190,11 @@ export default function ClientAgreementPage() {
 
             <div className="grid gap-2.5 sm:grid-cols-5">
               {(() => {
-                const discoveryDone = activeStatus === "COMPLETED" || Boolean(brief);
-                const devReviewDone = Boolean(brief);
+                const discoveryDone = activeStatus === "COMPLETED" || confirmedCount > 0 || Boolean(brief);
+                const devReviewDone =
+                  Boolean(snapshot) ||
+                  (requirements.length > 0 &&
+                    requirements.every((r) => r.approvalStatus === "APPROVED" || r.approvalStatus === "REJECTED"));
                 const steps = [
                   { label: "1. Discovery complete", done: discoveryDone, current: !discoveryDone },
                   { label: "2. Developer review", done: devReviewDone, current: discoveryDone && !devReviewDone },

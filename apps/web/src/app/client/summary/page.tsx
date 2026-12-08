@@ -13,6 +13,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { ClientShell } from "@/components/client/ClientShell";
+import { ClientStepGuide } from "@/components/client/ClientStepGuide";
 import { GlassCard, GradientButton } from "@/components/dashboard/glass-primitives";
 import { useClientPortalData } from "@/hooks/use-client-portal";
 import { extractRecordedProjectFacts } from "@/lib/client/extract-project-facts";
@@ -133,6 +134,24 @@ export default function ClientSummaryPage() {
       onSelectProject={setSelectedProjectId}
     >
       <div className="space-y-4">
+        <ClientStepGuide
+          pageTitle="Discovery Summary"
+          purpose="Summarizes the goals, budget, timeline, and scope captured from your AI discovery conversation."
+          actionRequired="Check that your project goals, budget, timeline, and out-of-scope items look accurate."
+          reachesDeveloper="Your developer sees this exact summary alongside your confirmed requirements and supporting quotes."
+          nextStep={
+            unresolvedDecisions.length > 0 || unclear.length > 0
+              ? "Answer any open clarifications on Next Steps so your developer can finalize the brief."
+              : "Your developer reviews your confirmed scope and prepares an official brief snapshot for agreement."
+          }
+          nextActor={unresolvedDecisions.length > 0 || unclear.length > 0 ? "You (Client)" : "Your Developer"}
+          primaryActionHref={
+            unresolvedDecisions.length > 0 || unclear.length > 0 ? `/client/actions${qs}` : `/client/requirements${qs}`
+          }
+          primaryActionLabel={
+            unresolvedDecisions.length > 0 || unclear.length > 0 ? "Answer Open Questions" : "Inspect Requirements"
+          }
+        />
         {/* Compact Completion Banner */}
         <GlassCard data-tour-target="client-discovery-summary" strong className="p-5">
           <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">

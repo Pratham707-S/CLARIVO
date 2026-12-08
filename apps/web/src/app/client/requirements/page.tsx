@@ -22,6 +22,7 @@ import {
   X,
 } from "lucide-react";
 import { ClientShell } from "@/components/client/ClientShell";
+import { ClientStepGuide } from "@/components/client/ClientStepGuide";
 import { GlassCard, GradientButton } from "@/components/dashboard/glass-primitives";
 import { useClientPortalData } from "@/hooks/use-client-portal";
 import {
@@ -220,6 +221,24 @@ export default function ClientRequirementsPage() {
       }
     >
       <div className="space-y-4">
+        <ClientStepGuide
+          pageTitle="Project Requirements"
+          purpose="Lists every feature, quality limit, and deliverable extracted from your conversation, separated from optional AI suggestions."
+          actionRequired={
+            unresolvedCount > 0
+              ? `Review ${unresolvedCount} item(s) marked unclear or missing and resolve any open questions.`
+              : "Click any requirement to inspect the exact client quote and verify nothing important was missed."
+          }
+          reachesDeveloper="Your developer reviews and approves each evidence-backed requirement before locking an official snapshot."
+          nextStep={
+            developerReviewedCount < confirmedCount
+              ? "Your developer will review remaining confirmed items and share an official agreement snapshot."
+              : "All confirmed items are developer-reviewed. Check Project Brief or Agreement for final sign-off."
+          }
+          nextActor={unresolvedCount > 0 ? "You (Client)" : developerReviewedCount < confirmedCount ? "Your Developer" : "Both Parties"}
+          primaryActionHref={unresolvedCount > 0 ? `/client/actions${selectedProjectId ? `?projectId=${encodeURIComponent(selectedProjectId)}` : ""}` : `/client/brief${selectedProjectId ? `?projectId=${encodeURIComponent(selectedProjectId)}` : ""}`}
+          primaryActionLabel={unresolvedCount > 0 ? "Resolve Open Questions" : "View Project Brief"}
+        />
         {loading ? (
           <GlassCard className="p-8 text-center">
             <Loader2 className="mx-auto h-6 w-6 animate-spin text-[#4F46E5]" />

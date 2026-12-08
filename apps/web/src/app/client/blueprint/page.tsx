@@ -16,6 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { ClientShell } from "@/components/client/ClientShell";
+import { ClientStepGuide } from "@/components/client/ClientStepGuide";
 import {
   ClientBlueprintCanvas,
   type ClientGraphNodeData,
@@ -334,6 +335,16 @@ export default function ClientBlueprintPage() {
       }
     >
       <div className={cn("space-y-4", fullscreen ? "fixed inset-0 z-50 overflow-y-auto bg-[#EEF2FF] p-5" : "")}>
+        <ClientStepGuide
+          pageTitle="Visual Blueprint"
+          purpose="Turns your confirmed requirements into an easy-to-follow user journey, module map, and architecture preview."
+          actionRequired="Switch tabs or filter by user role to verify the flow matches how your team and customers will use the product."
+          reachesDeveloper="Your developer uses this same structure and approved technical plan to build your system."
+          nextStep="If something in the journey looks incomplete, add details in AI Discovery or review the Project Brief."
+          nextActor={actions.length > 0 ? "You (Client)" : "Your Developer"}
+          primaryActionHref={`/client/brief${selectedProjectId ? `?projectId=${encodeURIComponent(selectedProjectId)}` : ""}`}
+          primaryActionLabel="Open Project Brief"
+        />
         {/* Tabs + Role Selector */}
         <GlassCard className="flex flex-wrap items-center justify-between gap-3 p-3">
           <div data-tour-target="client-blueprint-tabs" className="flex flex-wrap gap-1.5">

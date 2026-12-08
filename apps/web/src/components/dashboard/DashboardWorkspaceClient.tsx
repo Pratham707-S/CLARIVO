@@ -83,7 +83,16 @@ export function DashboardWorkspaceClient() {
         return next;
       });
 
-      const targetProjects = fetchedProjects.slice(0, 8);
+      const storedId = getStoredDeveloperProjectId();
+      const targetIds = new Set<string>();
+      if (storedId && fetchedProjects.some((p) => p.id === storedId)) {
+        targetIds.add(storedId);
+      }
+      for (const p of fetchedProjects) {
+        if (targetIds.size >= 4) break;
+        targetIds.add(p.id);
+      }
+      const targetProjects = fetchedProjects.filter((p) => targetIds.has(p.id));
       const overviewEntries = await Promise.all(
         targetProjects.map(async (p) => {
           const [overviewResult, telegramResult] = await Promise.allSettled([
@@ -152,10 +161,12 @@ export function DashboardWorkspaceClient() {
             setWorkspaceExpanded(true);
           }
         }
-        const me = await clarivoApi.auth.me(controller.signal);
-        setUser(me.user);
+        const [meResult] = await Promise.all([
+          clarivoApi.auth.me(controller.signal),
+          loadWorkspaceData(controller.signal),
+        ]);
+        setUser(meResult.user);
         setAuthChecked(true);
-        await loadWorkspaceData(controller.signal);
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") return;
         setUser(null);

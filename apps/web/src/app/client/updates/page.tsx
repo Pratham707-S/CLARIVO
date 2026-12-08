@@ -12,6 +12,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { ClientShell } from "@/components/client/ClientShell";
+import { ClientStepGuide } from "@/components/client/ClientStepGuide";
 import { GlassCard } from "@/components/dashboard/glass-primitives";
 import { useClientPortalData } from "@/hooks/use-client-portal";
 import { cn } from "@/lib/utils/cn";
@@ -148,6 +149,20 @@ export default function ClientUpdatesPage() {
       }
     >
       <div className="space-y-4">
+        <ClientStepGuide
+          pageTitle="What Changed"
+          purpose="Tracks every scope revision and milestone in plain language so you always know what changed and why."
+          actionRequired="Check Requirement Changes to see word-by-word updates, or view the Activity Feed for timestamps."
+          reachesDeveloper="Every revision is recorded with source evidence for both you and your developer."
+          nextStep={
+            agreement?.status === "APPROVED"
+              ? "Your agreement is approved. Any material scope change will invalidate the old approval and require a fresh snapshot."
+              : "Continue reviewing updates or visit the Agreement page when your developer shares a snapshot."
+          }
+          nextActor={agreement?.status === "APPROVED" ? "Complete" : actions.length > 0 ? "You (Client)" : "Your Developer"}
+          primaryActionHref={`/client/agreement${selectedProjectId ? `?projectId=${encodeURIComponent(selectedProjectId)}` : ""}`}
+          primaryActionLabel="Open Agreement"
+        />
         {/* Compact Lifecycle Journey Card */}
         <GlassCard strong className="p-4 sm:p-5">
           <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">

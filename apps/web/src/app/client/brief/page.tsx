@@ -16,6 +16,7 @@ import {
   Users,
 } from "lucide-react";
 import { ClientShell } from "@/components/client/ClientShell";
+import { ClientStepGuide } from "@/components/client/ClientStepGuide";
 import { GlassCard, GradientButton } from "@/components/dashboard/glass-primitives";
 import { useClientPortalData } from "@/hooks/use-client-portal";
 import { extractRecordedProjectFacts } from "@/lib/client/extract-project-facts";
@@ -244,6 +245,28 @@ export default function ClientBriefPage() {
       }
     >
       <div className="space-y-4">
+        <ClientStepGuide
+          pageTitle="Project Brief"
+          purpose="Shows your complete structured scope document, clearly separating a working draft from an officially shared snapshot."
+          actionRequired="Review each section (Scope, Deliverables, Constraints, Responsibilities) and download a PDF copy if needed."
+          reachesDeveloper="Your developer generates and shares an immutable snapshot from this brief once readiness checks pass."
+          nextStep={
+            clientView?.agreement?.status === "APPROVED"
+              ? "Your brief is officially approved by both parties. Download the Final Approved Brief PDF above."
+              : snapshot
+                ? "A shared snapshot is ready for review on the Agreement page."
+                : "Your developer will resolve any remaining review checks and share Snapshot v1 for your sign-off."
+          }
+          nextActor={
+            clientView?.agreement?.status === "APPROVED"
+              ? "Complete"
+              : snapshot
+                ? "You (Client)"
+                : "Your Developer"
+          }
+          primaryActionHref={`/client/agreement${qs}`}
+          primaryActionLabel={snapshot ? "Review & Sign Agreement" : "Check Agreement Status"}
+        />
         {loading ? (
           <GlassCard className="h-64 animate-pulse p-6">
             <div />

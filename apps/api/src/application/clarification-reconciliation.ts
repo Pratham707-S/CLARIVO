@@ -239,6 +239,33 @@ export function filterNewClarifications<T extends { question: string; priority: 
   return accepted;
 }
 
+export function shouldReconcileRequirementFromClarifications(
+  requirement: {
+    id: string;
+    description: string;
+    classification: string;
+    clarificationStatus: string;
+    unresolvedDecisions: string[];
+  },
+  openClarifications: Array<{ requirementId: string | null; question: string }>,
+  resolvedClarifications: Array<{ requirementId: string | null; question: string }>,
+): boolean {
+  if (requirement.classification !== "UNCLEAR" && requirement.clarificationStatus !== "OPEN") {
+    return false;
+  }
+  const hasOpenMatch = openClarifications.some(
+    (c) => c.requirementId === requirement.id || isSemanticallySimilarQuestion(c.question, requirement.description),
+  );
+  if (hasOpenMatch) return false;
+
+  return resolvedClarifications.some(
+    (c) =>
+      c.requirementId === requirement.id ||
+      isSemanticallySimilarQuestion(c.question, requirement.description) ||
+      requirement.unresolvedDecisions.some((decision) => isSemanticallySimilarQuestion(c.question, decision)),
+  );
+}
+
 export async function reconcileProjectClarifications(
   prisma: PrismaClient,
   input: {
@@ -323,9 +350,21 @@ export async function reconcileProjectClarifications(
       where: { projectId: input.projectId, requirementId, status: "OPEN" },
     });
     if (remainingOpen === 0) {
+      const linkedReq = await prisma.requirement.findUnique({
+        where: { id: requirementId },
+        include: { evidence: true },
+      });
+      if (!linkedReq) return;
+      const hasValidEvidence = linkedReq.evidence.some(
+        (ev) => ev.version === linkedReq.version && ev.validationStatus === "VALID" && ev.semanticSupport,
+      );
       await prisma.requirement.update({
         where: { id: requirementId },
-        data: { clarificationStatus: "RESOLVED", unresolvedDecisions: [] },
+        data: {
+          clarificationStatus: "RESOLVED",
+          unresolvedDecisions: [],
+          ...(linkedReq.classification === "UNCLEAR" && hasValidEvidence ? { classification: "CONFIRMED" } : {}),
+        },
       });
     }
   };
@@ -398,6 +437,58 @@ export async function reconcileProjectClarifications(
       });
       resolved += 1;
     }
+  }
+
+  // 2b. Reconcile any unlinked or still-flagged UNCLEAR / OPEN requirements whose clarifications are now RESOLVED.
+  const [remainingOpenClarifications, allResolvedClarifications, pendingRequirements] = await Promise.all([
+    prisma.clarification.findMany({
+      where: { projectId: input.projectId, status: "OPEN" },
+      select: { requirementId: true, question: true },
+    }),
+    prisma.clarification.findMany({
+      where: { projectId: input.projectId, status: "RESOLVED" },
+      select: { requirementId: true, question: true },
+    }),
+    prisma.requirement.findMany({
+      where: {
+        projectId: input.projectId,
+        approvalStatus: { not: "REJECTED" },
+        OR: [{ classification: "UNCLEAR" }, { clarificationStatus: "OPEN" }],
+      },
+      include: { evidence: true },
+    }),
+  ]);
+
+  for (const req of pendingRequirements) {
+    const unresolvedList = Array.isArray(req.unresolvedDecisions)
+      ? req.unresolvedDecisions.filter((d): d is string => typeof d === "string")
+      : [];
+    if (
+      !shouldReconcileRequirementFromClarifications(
+        {
+          id: req.id,
+          description: req.description,
+          classification: req.classification,
+          clarificationStatus: req.clarificationStatus,
+          unresolvedDecisions: unresolvedList,
+        },
+        remainingOpenClarifications,
+        allResolvedClarifications,
+      )
+    ) {
+      continue;
+    }
+    const hasValidEvidence = req.evidence.some(
+      (ev) => ev.version === req.version && ev.validationStatus === "VALID" && ev.semanticSupport,
+    );
+    await prisma.requirement.update({
+      where: { id: req.id },
+      data: {
+        clarificationStatus: "RESOLVED",
+        unresolvedDecisions: [],
+        ...(req.classification === "UNCLEAR" && hasValidEvidence ? { classification: "CONFIRMED" } : {}),
+      },
+    });
   }
 
   // 3. Reconcile SKIPPED interview questions if a later client message substantively answered them.

@@ -243,6 +243,10 @@ async function persistAnalysis(
   messages: Awaited<ReturnType<PrismaClient["sourceMessage"]["findMany"]>>,
 ) {
   return prisma.$transaction(async (transaction) => {
+    const resolvedClarifications = await transaction.clarification.findMany({
+      where: { projectId, status: "RESOLVED" },
+      select: { id: true, question: true },
+    });
     const createdRequirements = [];
     for (const candidate of output.requirements) {
       const normalizedEvidence = candidate.evidence.map((evidence) =>
@@ -257,7 +261,9 @@ async function persistAnalysis(
       );
       const validEvidence = validations.filter((item) => item.status === "VALID");
       const clientUnresolvedDecisions = candidate.unresolvedDecisions.filter(
-        (decision) => !isDeveloperOwnedTechnicalDecision(decision),
+        (decision) =>
+          !isDeveloperOwnedTechnicalDecision(decision) &&
+          !resolvedClarifications.some((rc) => isSemanticallySimilarQuestion(rc.question, decision)),
       );
       let classification =
         candidate.classification === "CONFIRMED" && validEvidence.length === 0 ? "UNCLEAR" : candidate.classification;
@@ -608,6 +614,8 @@ async function persistAnalysis(
       scopeAmbiguities: output.scopeAmbiguities,
       budget: structuredFacts.budget,
       timeline: structuredFacts.timeline,
+      targetUsers: structuredFacts.targetUsers,
+      targetAudience: structuredFacts.targetUsers,
       exclusions: structuredFacts.exclusions,
       futureScope: structuredFacts.futureScope,
       structuredFacts,

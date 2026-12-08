@@ -315,14 +315,29 @@ export async function reconcileProjectClarifications(
     canonicalOpen.push(item);
   }
 
-  // 2. Reconcile remaining OPEN clarifications against linked answered interview questions and later messages.
+  // 2. Reconcile remaining OPEN clarifications against already-RESOLVED clarifications, linked answered interview questions, and later messages.
+  const resolvedTopics = clarifications.filter((c) => c.status === "RESOLVED");
+  const clearLinkedRequirementIfResolved = async (requirementId: string | null) => {
+    if (!requirementId) return;
+    const remainingOpen = await prisma.clarification.count({
+      where: { projectId: input.projectId, requirementId, status: "OPEN" },
+    });
+    if (remainingOpen === 0) {
+      await prisma.requirement.update({
+        where: { id: requirementId },
+        data: { clarificationStatus: "RESOLVED", unresolvedDecisions: [] },
+      });
+    }
+  };
+
   for (const item of canonicalOpen) {
     const hasOpenConflict = openConflicts.some((c) => isSemanticallySimilarQuestion(c.description, item.question));
     if (hasOpenConflict) continue;
 
-    if (answeredClarificationIds.has(item.id)) {
+    if (answeredClarificationIds.has(item.id) || resolvedTopics.some((r) => isSemanticallySimilarQuestion(r.question, item.question))) {
       const latestMsg = messages[messages.length - 1];
       await prisma.clarification.update({ where: { id: item.id }, data: { status: "RESOLVED" } });
+      await clearLinkedRequirementIfResolved(item.requirementId);
       await prisma.auditEvent.create({
         data: {
           projectId: input.projectId,
@@ -367,6 +382,7 @@ export async function reconcileProjectClarifications(
 
     if (matchedEvidence && !stillFlaggedByAnalysis) {
       await prisma.clarification.update({ where: { id: item.id }, data: { status: "RESOLVED" } });
+      await clearLinkedRequirementIfResolved(item.requirementId);
       await prisma.auditEvent.create({
         data: {
           projectId: input.projectId,

@@ -57,6 +57,7 @@ export function JudgeGuideOverlay() {
     modeSteps,
     currentIndex,
     isQuickComplete,
+    isCompleteDone,
     projectMismatch,
     canAdvance,
     nextStep,
@@ -102,7 +103,7 @@ export function JudgeGuideOverlay() {
   }, []);
 
   useLayoutEffect(() => {
-    if (!state?.active || state.closed || !currentStep || isSuppressedRoute || projectMismatch || isQuickComplete) {
+    if (!state?.active || state.closed || !currentStep || isSuppressedRoute || projectMismatch || isQuickComplete || isCompleteDone) {
       setTargetRect(null);
       return;
     }
@@ -223,6 +224,54 @@ export function JudgeGuideOverlay() {
           >
             <RotateCcw className="h-3.5 w-3.5" />
             <span>Restart</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // Complete Guided Demo (33/33) completion card
+  if (isCompleteDone) {
+    return (
+      <div
+        role="dialog"
+        aria-label="Complete Guided Demo Finished"
+        className="fixed right-4 bottom-4 z-[70] w-[min(420px,calc(100vw-2rem))] rounded-2xl border border-[#DBEAFE] bg-white/95 p-5 shadow-[0_22px_50px_-16px_rgba(37,99,235,0.3)] backdrop-blur-2xl"
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div className="inline-flex items-center gap-2 rounded-full bg-emerald-100 px-2.5 py-1 text-[11px] font-bold text-emerald-800">
+            <Check className="h-3.5 w-3.5" />
+            <span>Complete Guided Demo Finished</span>
+          </div>
+          <button
+            type="button"
+            onClick={closeGuide}
+            aria-label="Close Guide"
+            className="cursor-pointer rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <h3 className="mt-3 text-[16px] font-bold text-[#0F172A]">33-step walkthrough completed</h3>
+        <p className="mt-1.5 text-[13px] leading-relaxed text-[#475569]">
+          You have completed the full Developer–Client guided walkthrough. Official project approval remains governed by
+          readiness checks and authorized account sign-off.
+        </p>
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => restartGuide("complete")}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[linear-gradient(135deg,#2563EB_0%,#7C3AED_100%)] px-3.5 py-2 text-[12px] font-semibold text-white shadow-xs hover:brightness-105"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            <span>Restart Complete Demo</span>
+          </button>
+          <button
+            type="button"
+            onClick={closeGuide}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-[12px] font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <span>Close</span>
           </button>
         </div>
       </div>

@@ -126,6 +126,8 @@ export async function refreshDraftReport(prisma: PrismaClient, projectId: string
     projectSummary: previous.projectSummary ?? previous.objective ?? null,
     budget: structuredFacts.budget,
     timeline: structuredFacts.timeline,
+    targetUsers: structuredFacts.targetUsers,
+    targetAudience: structuredFacts.targetUsers,
     exclusions: structuredFacts.exclusions,
     futureScope: structuredFacts.futureScope,
     requirements,

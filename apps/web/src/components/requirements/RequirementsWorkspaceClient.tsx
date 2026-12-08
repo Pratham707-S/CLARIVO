@@ -118,6 +118,7 @@ export function RequirementsWorkspaceClient() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const queryProjectId = searchParams.get("projectId");
+  const queryRequirementId = searchParams.get("requirementId");
   const [authChecked, setAuthChecked] = useState(false);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
@@ -126,7 +127,7 @@ export function RequirementsWorkspaceClient() {
   const [messages, setMessages] = useState<ProjectSourceMessage[]>([]);
   const [clarifications, setClarifications] = useState<ProjectClarificationItem[]>([]);
   const [dependencies, setDependencies] = useState<ProjectDependencyItem[]>([]);
-  const [selectedRequirementId, setSelectedRequirementId] = useState<string | null>(null);
+  const [selectedRequirementId, setSelectedRequirementId] = useState<string | null>(queryRequirementId);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("overview");
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("ALL");
@@ -168,17 +169,20 @@ export function RequirementsWorkspaceClient() {
       setRequirements(requirementsResult.requirements);
       setClarifications(clarificationsResult.clarifications);
       setDependencies(dependenciesResult.dependencies);
-      // Preserve current selection if it still exists; NEVER auto-reopen a dismissed inspector.
-      setSelectedRequirementId((current) =>
-        current && requirementsResult.requirements.some((item) => item.id === current) ? current : null,
-      );
+      // Preserve current selection (or URL deep-link requirementId) if it exists.
+      setSelectedRequirementId((current) => {
+        if (queryRequirementId && requirementsResult.requirements.some((item) => item.id === queryRequirementId)) {
+          return queryRequirementId;
+        }
+        return current && requirementsResult.requirements.some((item) => item.id === current) ? current : null;
+      });
     } catch (err) {
       setError(err instanceof ClarivoApiError || err instanceof Error ? err.message : "Unable to load requirements.");
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [queryRequirementId]);
 
   useEffect(() => {
     const controller = new AbortController();

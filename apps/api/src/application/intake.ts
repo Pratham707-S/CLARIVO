@@ -246,6 +246,30 @@ export async function answerPublicIntakeClarification(
         where: { clarificationId: existing.id, status: { in: ["OPEN", "SKIPPED"] } },
         data: { status: "ANSWERED", answeredAt: new Date() },
       });
+      if (existing.requirementId) {
+        const remainingOpen = await transaction.clarification.count({
+          where: { projectId: access.projectId, requirementId: existing.requirementId, status: "OPEN" },
+        });
+        if (remainingOpen === 0) {
+          const linkedReq = await transaction.requirement.findUnique({
+            where: { id: existing.requirementId },
+            include: { evidence: true },
+          });
+          if (linkedReq) {
+            const hasValidEvidence = linkedReq.evidence.some((ev) => ev.version === linkedReq.version);
+            await transaction.requirement.update({
+              where: { id: existing.requirementId },
+              data: {
+                clarificationStatus: "RESOLVED",
+                unresolvedDecisions: [],
+                ...(linkedReq.classification === "UNCLEAR" && hasValidEvidence
+                  ? { classification: "CONFIRMED" }
+                  : {}),
+              },
+            });
+          }
+        }
+      }
       await transaction.auditEvent.create({
         data: {
           projectId: access.projectId,

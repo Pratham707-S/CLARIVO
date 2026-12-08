@@ -40,6 +40,15 @@ function normalizeBriefDraft(
     version: briefDraft.version,
     updatedAt: briefDraft.updatedAt.toISOString(),
     objective: typeof content.objective === "string" ? content.objective : null,
+    budget: typeof content.budget === "string" ? content.budget : null,
+    timeline: typeof content.timeline === "string" ? content.timeline : null,
+    exclusions: asStringArray(content.exclusions),
+    futureScope: asStringArray(content.futureScope),
+    targetUsers: asStringArray(content.targetUsers ?? content.targetAudience),
+    structuredFacts:
+      content.structuredFacts && typeof content.structuredFacts === "object" && !Array.isArray(content.structuredFacts)
+        ? content.structuredFacts
+        : null,
     scope: asStringArray(content.scope),
     deliverables: asStringArray(content.deliverables),
     nonFunctionalRequirements: asStringArray(content.nonFunctionalRequirements),

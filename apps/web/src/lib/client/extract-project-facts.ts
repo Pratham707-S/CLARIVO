@@ -3,9 +3,42 @@ export interface ExtractedProjectFacts {
   budget: string | null;
   timeline: string | null;
   targetAudience: string[];
+  exclusions: string[];
+  futureScope: string[];
   platform: string | null;
   scale: string | null;
 }
+
+const BUDGET_PATTERN =
+  /(?:₹|\$|£|€|\b(?:rs\.?|inr|usd|eur)\b)\s*\d+(?:,\d+)*(?:\.\d{1,2})?(?:\s*(?:k|K|lakhs?|crore)\b)?/gi;
+const TIMELINE_PATTERN = /\b(\d+\s+(?:days?|weeks?|months?|years?))\b/gi;
+const EXPLICIT_BUDGET_CONTEXT = /\b(?:total\s+)?(?:project\s+)?budget\b|\bestimated\s+(?:budget|cost)\b/i;
+const INCIDENTAL_MONEY_CONTEXT =
+  /\b(?:cod|cash\s+on\s+delivery|up\s+to|above|below|per\s+order|minimum|maximum|membership\s+fee|monthly\s+fee|plan\s+price)\b/i;
+const EXPLICIT_TIMELINE_CONTEXT =
+  /\b(?:project\s+)?(?:deadline|timeline|deliver(?:y|ed)?|launch|go\s+live|release|complete|within)\b/i;
+const INCIDENTAL_TIME_CONTEXT =
+  /\b(?:reminder|reminders|before\s+(?:membership\s+)?expiry|after\s+expiry|prior\s+to|notice|notification|notifications|grace|trial|billing|renewal|subscription|membership\s+duration|every\s+\d+\s+days?)\b/i;
+const EXCLUSION_TRIGGER =
+  /\b(?:exclude|excluded|explicitly\s+exclude|do\s+not\s+want|don't\s+want|do\s+not\s+need|don't\s+need|do\s+not\s+support|not\s+required|not\s+needed|out\s+of\s+scope|without\b|no\s+(?:separate\s+)?(?:native\s+mobile|mobile\s+app|sms|whatsapp|debit|credit|scheduled\s+automatic))\b/i;
+const FUTURE_TRIGGER =
+  /\b(?:phase\s*(?:2|two)|future\s+(?:release|phase|scope)|later\s+phase|deferred|considered\s+later|post-launch)\b/i;
+
+const ROLE_PATTERNS: Array<{ pattern: RegExp; label: string }> = [
+  { pattern: /\bgym\s+members?\b/i, label: "Gym Members" },
+  { pattern: /\bmembers?\b/i, label: "Members" },
+  { pattern: /\breception\s+staff\b/i, label: "Reception Staff" },
+  { pattern: /\bstaff\b/i, label: "Staff" },
+  { pattern: /\btrainers?\b/i, label: "Trainers" },
+  { pattern: /\badministrators?\b|\badmins?\b/i, label: "Administrators" },
+  { pattern: /\bgym\s+owners?\b|\bworkshop\s+owners?\b|\bowners?\b/i, label: "Owners" },
+  { pattern: /\bcustomers?\b/i, label: "Customers" },
+  { pattern: /\bmechanics?\b/i, label: "Mechanics" },
+  { pattern: /\bclients?\b/i, label: "Clients" },
+  { pattern: /\bpatients?\b/i, label: "Patients" },
+  { pattern: /\bdoctors?\b/i, label: "Doctors" },
+  { pattern: /\bstudents?\b/i, label: "Students" },
+];
 
 function asString(value: unknown): string | null {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
@@ -50,29 +83,83 @@ export function extractRecordedProjectFacts(params: {
       : {};
 
   const structuredBudget = asString(factsObj.budget) ?? asString(content.budget) ?? asString(content.estimatedBudget);
-  const budgetMatches = Array.from(
-    corpus.matchAll(
-      /(?:(?:₹|\$|£|€)\s*\d[\d,]*(?:\.\d+)?|\b(?:Rs\.?|INR|USD|EUR)\s+\d[\d,]*(?:\.\d+)?)(?:\s?(?:k|K|lakhs?|crore)\b)?/gi,
-    ),
-  );
-  const budget = structuredBudget ?? budgetMatches.at(-1)?.[0]?.trim() ?? null;
+  const structuredTimeline =
+    asString(factsObj.timeline) ?? asString(content.timeline) ?? asString(content.expectedTimeline);
 
-  const structuredTimeline = asString(factsObj.timeline) ?? asString(content.timeline) ?? asString(content.expectedTimeline);
-  const timelineMatches = Array.from(corpus.matchAll(/\b\d+\s+(?:days?|weeks?|months?|years?)\b/gi));
-  const timeline = structuredTimeline ?? timelineMatches.at(-1)?.[0]?.trim() ?? null;
+  let explicitBudget: string | null = null;
+  let fallbackBudget: string | null = null;
+  let explicitTimeline: string | null = null;
+  let fallbackTimeline: string | null = null;
+  const exclusionSet = new Set<string>([
+    ...asStringArray(factsObj.exclusions),
+    ...asStringArray(content.exclusions),
+    ...asStringArray(content.outOfScope),
+  ]);
+  const futureSet = new Set<string>([
+    ...asStringArray(factsObj.futureScope),
+    ...asStringArray(content.futureScope),
+  ]);
 
-  const structuredAudience = [
+  const messageSources =
+    (params.messages ?? []).length > 0
+      ? (params.messages ?? []).map((m) => m.content)
+      : [corpus];
+
+  for (const source of messageSources) {
+    const clauses = source
+      .split(/(?<=[.!?])\s+|\n+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    for (const clause of clauses) {
+      const clean = clause.replace(/\.$/, "").trim();
+      if (!clean) continue;
+
+      const isExplicitBudgetClause = EXPLICIT_BUDGET_CONTEXT.test(clean);
+      const isIncidentalMoney = INCIDENTAL_MONEY_CONTEXT.test(clean) && !isExplicitBudgetClause;
+      for (const match of clean.matchAll(BUDGET_PATTERN)) {
+        const value = match[0].trim();
+        if (!value) continue;
+        if (isExplicitBudgetClause) explicitBudget = value;
+        else if (!isIncidentalMoney) fallbackBudget = value;
+      }
+
+      const isIncidentalTime = INCIDENTAL_TIME_CONTEXT.test(clean);
+      const isExplicitTimeClause = EXPLICIT_TIMELINE_CONTEXT.test(clean) && !isIncidentalTime;
+      if (!isIncidentalTime || isExplicitTimeClause) {
+        for (const match of clean.matchAll(TIMELINE_PATTERN)) {
+          const value = match[1]?.trim();
+          if (!value) continue;
+          if (isExplicitTimeClause) explicitTimeline = value;
+          else if (!isIncidentalTime) fallbackTimeline = value;
+        }
+      }
+
+      if ((params.messages ?? []).length > 0) {
+        if (FUTURE_TRIGGER.test(clean)) {
+          futureSet.add(clean);
+        } else if (
+          EXCLUSION_TRIGGER.test(clean) ||
+          /^no\s+[^.!?]+\b(?:required|needed|in\s+the\s+first\s+release|supported|allowed)\b/i.test(clean)
+        ) {
+          exclusionSet.add(clean);
+        }
+      }
+    }
+  }
+
+  const budget = structuredBudget ?? explicitBudget ?? fallbackBudget;
+  const timeline = structuredTimeline ?? explicitTimeline ?? fallbackTimeline;
+
+  const audienceSet = new Set<string>([
+    ...asStringArray(factsObj.targetUsers),
     ...asStringArray(content.targetAudience),
     ...asStringArray(content.targetUsers),
-  ];
-  const audienceSet = new Set(structuredAudience);
-  if (audienceSet.size === 0) {
-    const roleMatches = corpus.match(/\b(members?|trainers?|reception(?:\s+staff)?|gym\s+owners?|admins?|clients?|customers?|students?|patients?|doctors?)\b/gi);
-    if (roleMatches) {
-      for (const match of roleMatches.slice(0, 4)) {
-        const normalized = match.charAt(0).toUpperCase() + match.slice(1).toLowerCase();
-        audienceSet.add(normalized);
-      }
+  ]);
+  for (const { pattern, label } of ROLE_PATTERNS) {
+    if (pattern.test(corpus)) {
+      if (label === "Members" && /\bgym\s+members?\b/i.test(corpus)) continue;
+      audienceSet.add(label);
     }
   }
 
@@ -93,6 +180,8 @@ export function extractRecordedProjectFacts(params: {
     budget,
     timeline,
     targetAudience: Array.from(audienceSet),
+    exclusions: Array.from(exclusionSet),
+    futureScope: Array.from(futureSet),
     platform,
     scale,
   };

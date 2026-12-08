@@ -32,6 +32,7 @@ interface JudgeGuideContextValue {
   modeSteps: GuideStepDefinition[];
   currentIndex: number;
   isQuickComplete: boolean;
+  isCompleteDone: boolean;
   projectMismatch: boolean;
   canAdvance: boolean;
   startGuide: (mode: GuideMode, initialStepId?: string) => void;
@@ -108,6 +109,13 @@ export function JudgeGuideProvider({ children }: { children: ReactNode }) {
       state.mode === "quick" &&
       state.currentStepId === "step-16" &&
       state.completedStepIds.includes("step-16"),
+  );
+
+  const isCompleteDone = Boolean(
+    state?.active &&
+      state.mode === "complete" &&
+      state.currentStepId === "step-33" &&
+      state.completedStepIds.includes("step-33"),
   );
 
   const markActionCorroborated = useCallback(
@@ -339,6 +347,7 @@ export function JudgeGuideProvider({ children }: { children: ReactNode }) {
       modeSteps,
       currentIndex,
       isQuickComplete,
+      isCompleteDone,
       projectMismatch,
       canAdvance,
       startGuide,
@@ -359,6 +368,7 @@ export function JudgeGuideProvider({ children }: { children: ReactNode }) {
       modeSteps,
       currentIndex,
       isQuickComplete,
+      isCompleteDone,
       projectMismatch,
       canAdvance,
       startGuide,

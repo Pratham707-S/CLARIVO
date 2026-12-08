@@ -93,6 +93,10 @@ export default function ClientSummaryPage() {
     briefContent: clientView?.brief ? (clientView.brief as unknown as Record<string, unknown>) : null,
     requirements,
   });
+  const excludedOrFutureCount = Math.max(
+    excludedOrFuture.length,
+    facts.exclusions.length + facts.futureScope.length,
+  );
   const summaryText =
     facts.objective ||
     intakeSession?.lastInterpretation?.summary ||
@@ -169,7 +173,7 @@ export default function ClientSummaryPage() {
                 <FactChip label="Platform" value={facts.platform} />
               ) : null}
               {facts.targetAudience.length > 0 ? (
-                <FactChip label="Target Users" value={facts.targetAudience.slice(0, 3).join(", ")} />
+                <FactChip label="Target Users" value={facts.targetAudience.join(", ")} />
               ) : null}
             </div>
           ) : null}
@@ -184,7 +188,7 @@ export default function ClientSummaryPage() {
             tone="amber"
           />
           <SummaryMetric label="AI Suggestions" value={suggested.length} tone="violet" />
-          <SummaryMetric label="Excluded / Future" value={excludedOrFuture.length} tone="slate" />
+          <SummaryMetric label="Excluded / Future" value={excludedOrFutureCount} tone="slate" />
         </div>
 
         {/* Report Status Strip */}

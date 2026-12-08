@@ -231,9 +231,18 @@ export async function updateClarification(
           where: { projectId: input.projectId, requirementId: clarification.requirementId, status: "OPEN" },
         });
         if (remainingOpen === 0) {
+          const linkedReq = await transaction.requirement.findUnique({
+            where: { id: clarification.requirementId },
+            include: { evidence: true },
+          });
+          const hasValidEvidence = Boolean(linkedReq?.evidence.some((ev) => ev.version === linkedReq.version));
           await transaction.requirement.update({
             where: { id: clarification.requirementId },
-            data: { clarificationStatus: "RESOLVED", unresolvedDecisions: [] },
+            data: {
+              clarificationStatus: "RESOLVED",
+              unresolvedDecisions: [],
+              ...(linkedReq?.classification === "UNCLEAR" && hasValidEvidence ? { classification: "CONFIRMED" } : {}),
+            },
           });
         }
       }

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { extractRecordedProjectFacts } from "@/lib/client/extract-project-facts";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -162,18 +163,25 @@ export function BriefWorkspaceClient() {
   const [expandedRiskGroup, setExpandedRiskGroup] = useState<string | null>(null);
 
   const recordedFacts = useMemo(() => {
+    const extracted = extractRecordedProjectFacts({
+      briefContent: content,
+      requirements,
+      messages: data.project?.messages ?? [],
+    });
     const corpus = (data.project?.messages ?? []).map((m) => m.content).join(" ");
-    const budgetMatch = corpus.match(/(?:₹|Rs\.?|INR|\$|USD)\s?[\d,]+(?:\.\d+)?(?:\s?(?:k|K|lakhs?|crore))?/i);
-    const timelineMatch = corpus.match(/\b\d+\s+(?:days?|weeks?|months?)\b/i);
     const branchMatch = corpus.match(/\b\d+\s+(?:branches|locations|centers|gyms)\b/i);
     const usersMatch = corpus.match(/\b\d[\d,]*\+?\s+(?:users|members|customers|clients|staff|students)\b/i);
     return {
-      budget: budgetMatch?.[0] ?? null,
-      timeline: timelineMatch?.[0] ?? null,
+      budget: extracted.budget,
+      timeline: extracted.timeline,
       branches: branchMatch?.[0] ?? null,
       users: usersMatch?.[0] ?? null,
+      audience: extracted.targetAudience,
+      exclusions: extracted.exclusions,
+      futureScope: extracted.futureScope,
     };
-  }, [data.project?.messages]);
+  }, [content, data.project?.messages, requirements]);
+  const effectiveAudience = audience.length > 0 ? audience : recordedFacts.audience;
 
   const riskGroups = useMemo(() => {
     const awaitingReview = requirements.filter((r) => r.approvalStatus === "PENDING");
@@ -525,10 +533,12 @@ export function BriefWorkspaceClient() {
               <div className="grid gap-4 md:grid-cols-2">
                 <BriefSection title="Scope Boundaries & Constraints">
                   <TwoColumn title="In scope" items={scope} />
+                  <TwoColumn title="Explicit exclusions" items={recordedFacts.exclusions} />
+                  <TwoColumn title="Future phase / deferred" items={recordedFacts.futureScope} />
                   <TwoColumn title="Constraints" items={constraints} />
                 </BriefSection>
                 <BriefSection title="Target Users & Audience">
-                  <ItemList items={audience} empty="The client audience is not recorded yet." />
+                  <ItemList items={effectiveAudience} empty="The client audience is not recorded yet." />
                 </BriefSection>
               </div>
             ) : null}

@@ -36,4 +36,21 @@ describe("extractRecordedProjectFacts", () => {
     expect(facts.timeline).toBeNull();
     expect(facts.scale).toBeNull();
   });
+
+  it("prioritizes explicit budget/deadline over reminder intervals, COD caps, and partial words, and extracts exclusions + full audience", () => {
+    const facts = extractRecordedProjectFacts({
+      briefContent: { objective: "Gym management platform for gym members, staff, and administrators." },
+      messages: [
+        { content: "Send email reminders 7 days and 1 day before membership expiry. No SMS notifications or WhatsApp notifications." },
+        { content: "My total project budget is INR 80,000. Project deadline is 45 days. Support COD up to INR 1,000." },
+        { content: "Exclude native mobile apps, debit card and credit card payments. QR code attendance is deferred for Phase 2." },
+      ],
+    });
+
+    expect(facts.budget).toBe("INR 80,000");
+    expect(facts.timeline).toBe("45 days");
+    expect(facts.targetAudience).toEqual(expect.arrayContaining(["Gym Members", "Staff", "Administrators"]));
+    expect(facts.exclusions.length).toBeGreaterThanOrEqual(2);
+    expect(facts.futureScope.some((item) => /Phase 2/i.test(item))).toBe(true);
+  });
 });

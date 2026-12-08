@@ -19,6 +19,7 @@ import { demoRouter } from "./http/routes/demo.js";
 import { technicalPlanningRouter } from "./http/routes/technical-planning.js";
 import { analystRouter } from "./http/routes/analyst.js";
 import { invitationsRouter } from "./http/routes/invitations.js";
+import { connectionsRouter } from "./http/routes/connections.js";
 
 export function createApp(
   options: { prisma?: ReturnType<typeof createPrismaClient>; aiProvider?: AIProvider } = {},
@@ -52,15 +53,16 @@ export function createApp(
   app.use(demoRouter({ prisma, secureCookies: env.NODE_ENV === "production" }));
   app.use(authRouter({ prisma, secureCookies: env.NODE_ENV === "production" }));
   app.use(invitationsRouter({ prisma, secureCookies: env.NODE_ENV === "production" }));
+  app.use(connectionsRouter({ prisma, secureCookies: env.NODE_ENV === "production" }));
   app.use(projectsRouter({ prisma }));
   app.use(analysisRouter({ prisma, provider, model: env.GEMINI_MODEL }));
   app.use(technicalPlanningRouter({ prisma, provider, model: env.GEMINI_MODEL }));
   app.use(analystRouter({ prisma, provider, model: env.GEMINI_MODEL }));
-  app.use(egrrRouter({ prisma }));
+  app.use(egrrRouter({ prisma, provider, model: env.GEMINI_MODEL }));
   app.use(interviewRouter({ prisma, provider, model: env.GEMINI_MODEL }));
   app.use(agreementRouter({ prisma }));
   app.use(telegramRouter({ prisma, env, provider }));
-  app.use(intakeRouter({ prisma, provider, model: env.GEMINI_MODEL }));
+  app.use(intakeRouter({ prisma, provider, model: env.GEMINI_MODEL, env }));
   app.use(reportsRouter({ prisma }));
   app.use((_request, response) =>
     response.status(404).json({

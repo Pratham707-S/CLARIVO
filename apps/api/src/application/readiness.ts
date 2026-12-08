@@ -13,6 +13,7 @@ export async function evaluateReadiness(prisma: PrismaClient, input: ReadinessIn
       dependencies: { where: { status: "VALIDATED" } },
       blockers: { where: { status: "OPEN" } },
       briefDraft: true,
+      interviewSessions: { include: { questions: { where: { status: "SKIPPED" } } } },
     },
   });
   if (!project) throw new AppError("PROJECT_NOT_FOUND", "The requested project could not be found.", 404);
@@ -54,7 +55,12 @@ export async function evaluateReadiness(prisma: PrismaClient, input: ReadinessIn
       project.requirements.length > 0 ? null : "Analyze the client source before requesting agreement.",
   });
 
-  for (const requirement of project.requirements) {
+  const activeRequirements = deduplicateRequirementsForReadiness(project.requirements);
+
+  for (const requirement of activeRequirements) {
+    if (requirement.approvalStatus === "REJECTED") {
+      continue;
+    }
     const validEvidence = requirement.evidence.filter(
       (evidence) =>
         evidence.version === requirement.version && evidence.validationStatus === "VALID" && evidence.semanticSupport,
@@ -65,27 +71,34 @@ export async function evaluateReadiness(prisma: PrismaClient, input: ReadinessIn
       requirement.validationStatus === "INVALID";
     const suggested = requirement.classification === "SUGGESTED";
     const approved = requirement.approvalStatus === "APPROVED";
+    const shortDesc =
+      requirement.description.length > 72
+        ? `${requirement.description.slice(0, 69)}...`
+        : requirement.description;
+    const specificDetails = suggested
+      ? "This is an optional AI suggestion and is not treated as a confirmed requirement."
+      : requirement.classification === "UNCLEAR"
+        ? `"${shortDesc}" needs client clarification or developer review before approval.`
+        : requirement.classification === "MISSING"
+          ? `"${shortDesc}" is missing required scope details.`
+          : requirement.validationStatus === "INVALID" || validEvidence.length === 0
+            ? `"${shortDesc}" lacks valid current-version source evidence.`
+            : !approved
+              ? `"${shortDesc}" is evidence-backed and awaiting developer approval.`
+              : "The requirement is approved and evidence-backed.";
     addCheck({
       code: `REQUIREMENT_${requirement.id}`,
-      label: `Requirement ${requirement.id}`,
+      label: shortDesc,
       passed: suggested || (!unresolved && approved && validEvidence.length > 0),
       blocking: !suggested,
-      details: suggested
-        ? "This is an optional AI suggestion and is not treated as a confirmed requirement."
-        : unresolved
-          ? "The requirement has unresolved classification or evidence."
-          : !approved
-            ? "The requirement still needs authorized human approval."
-            : validEvidence.length === 0
-              ? "The approved requirement has no valid current-version evidence."
-              : "The requirement is approved and evidence-backed.",
+      details: specificDetails,
       requirementIds: [requirement.id],
       evidenceIds: validEvidence.map((evidence) => evidence.id),
       recommendedAction: suggested
         ? "Keep this suggestion outside the confirmed scope or resolve it explicitly."
         : approved && !unresolved && validEvidence.length > 0
           ? null
-          : `Review requirement ${requirement.id}.`,
+          : `Review "${shortDesc}".`,
     });
   }
 
@@ -103,6 +116,27 @@ export async function evaluateReadiness(prisma: PrismaClient, input: ReadinessIn
     evidenceIds: [],
     recommendedAction:
       highClarifications.length === 0 ? null : "Resolve every high-priority clarification with source evidence.",
+  });
+
+  const skippedQuestions = project.interviewSessions.flatMap((session) => session.questions);
+  const criticalSkippedQuestions = skippedQuestions.filter((question) => question.priority === "HIGH");
+  addCheck({
+    code: "SKIPPED_INTERVIEW_QUESTIONS",
+    label: "Skipped interview decisions",
+    passed: skippedQuestions.length === 0,
+    blocking: criticalSkippedQuestions.length > 0,
+    details:
+      skippedQuestions.length === 0
+        ? "No interview question has been left unanswered."
+        : `${skippedQuestions.length} interview question(s) still need a client decision.${criticalSkippedQuestions.length > 0 ? ` ${criticalSkippedQuestions.length} is critical.` : ""}`,
+    requirementIds: criticalSkippedQuestions.flatMap((question) =>
+      question.requirementId ? [question.requirementId] : [],
+    ),
+    evidenceIds: [],
+    recommendedAction:
+      skippedQuestions.length === 0
+        ? null
+        : "Revisit every skipped interview question before confirming the project plan.",
   });
 
   const openConflicts = project.requirements.flatMap((requirement) => requirement.conflicts);
@@ -181,13 +215,27 @@ export async function evaluateReadiness(prisma: PrismaClient, input: ReadinessIn
   });
 
   for (const blocker of project.blockers) {
+    const linkedRequirement = blocker.requirementId
+      ? project.requirements.find((r) => r.id === blocker.requirementId)
+      : undefined;
+    const isStaleRequirementBlocker =
+      blocker.kind === "REQUIREMENT" &&
+      linkedRequirement &&
+      linkedRequirement.classification !== "MISSING" &&
+      linkedRequirement.classification !== "UNCLEAR" &&
+      linkedRequirement.validationStatus !== "INVALID";
+    if (isStaleRequirementBlocker) continue;
     if (blocker.requirementId) blockingRequirementIds.add(blocker.requirementId);
+    const details =
+      linkedRequirement && blocker.description.includes(linkedRequirement.id)
+        ? blocker.description.replace(`Requirement ${linkedRequirement.id}`, `"${linkedRequirement.description.slice(0, 72)}"`)
+        : blocker.description;
     addCheck({
       code: `PROJECT_BLOCKER_${blocker.id}`,
       label: "Existing project blocker",
       passed: false,
       blocking: true,
-      details: blocker.description,
+      details,
       requirementIds: blocker.requirementId ? [blocker.requirementId] : [],
       evidenceIds: [],
       recommendedAction: "Resolve the existing project blocker before agreement.",
@@ -217,6 +265,39 @@ export async function evaluateReadiness(prisma: PrismaClient, input: ReadinessIn
 
 export async function latestReadiness(prisma: PrismaClient, projectId: string) {
   return prisma.readinessEvaluation.findFirst({ where: { projectId }, orderBy: { createdAt: "desc" } });
+}
+
+function normalizeRequirementKey(description: string): string {
+  return description
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ");
+}
+
+function deduplicateRequirementsForReadiness<
+  T extends {
+    id: string;
+    description: string;
+    approvalStatus: string;
+    classification: string;
+    version: number;
+  },
+>(requirements: T[]): T[] {
+  const byKey = new Map<string, T>();
+  const rank = (item: T) =>
+    (item.approvalStatus === "APPROVED" ? 40 : item.approvalStatus === "REJECTED" ? -10 : 10) +
+    (item.classification === "CONFIRMED" ? 20 : 0) +
+    item.version;
+
+  for (const item of requirements) {
+    const key = normalizeRequirementKey(item.description);
+    const existing = byKey.get(key);
+    if (!existing || rank(item) > rank(existing)) {
+      byKey.set(key, item);
+    }
+  }
+  return Array.from(byKey.values());
 }
 
 function asRecord(value: unknown): Record<string, unknown> {

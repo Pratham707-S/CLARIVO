@@ -61,56 +61,50 @@ export function DashboardTopbar({
   const initials = isDemoWorkspace ? "GD" : rawLocalPart.slice(0, 2).toUpperCase();
 
   return (
-    <header className="relative z-20 flex items-center justify-between gap-3 rounded-[16px] border border-white/80 bg-[linear-gradient(145deg,rgba(255,255,255,0.52)_0%,rgba(238,242,255,0.42)_100%)] px-4 py-2.5 shadow-[0_8px_28px_rgba(99,102,241,0.08),inset_0_1px_0_rgba(255,255,255,0.88)] backdrop-blur-xl sm:px-5">
+    <header className="flex h-11 items-center justify-between gap-2 sm:h-12 sm:gap-3">
       {/* Left: Mobile drawer button + Workspace Heading */}
-      <div className="flex min-w-0 items-center gap-2.5">
+      <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-2.5">
         <button
           type="button"
           onClick={onOpenMobileSidebar}
           aria-label="Open navigation menu"
-          className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-[10px] border border-white/85 bg-white/60 text-[#10152E] lg:hidden"
+          className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-[10px] border border-white/90 bg-white/75 text-[#0F172A] lg:hidden"
         >
           <Menu className="h-4 w-4" />
         </button>
 
-        <div className="min-w-0">
-          <div className="flex items-center gap-1.5 sm:gap-2">
-            <h1 className="truncate text-[14px] font-bold tracking-tight text-[#10152E] sm:text-[16px]">
-              Project Workspace
-            </h1>
-            {isDemoWorkspace ? (
-              <span className="shrink-0 whitespace-nowrap rounded-md border border-blue-200 bg-blue-50/85 px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-wider text-[#2563EB] sm:px-2 sm:text-[10px]">
-                <span className="sm:hidden">Demo</span>
-                <span className="hidden sm:inline">Demo Workspace</span>
-              </span>
-            ) : previewMode ? (
-              <span className="shrink-0 rounded-md border border-[#DDD6FE] bg-white/75 px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-wider text-[#7047EB]">
-                Preview
-              </span>
-            ) : null}
-          </div>
-          <p className="hidden truncate text-[11.5px] text-[#526080] sm:block">
-            Turn client conversations into a clear, actionable project.
-          </p>
+        <div className="flex min-w-0 items-center gap-2">
+          <h1 className="truncate text-[14px] font-bold tracking-tight text-[#0F172A] sm:text-[15.5px]">
+            Project Workspace
+          </h1>
+          {isDemoWorkspace ? (
+            <span className="hidden shrink-0 items-center whitespace-nowrap rounded-full border border-[#BFDBFE] bg-[#DBEAFE]/80 px-2 py-0.5 text-[10px] font-bold tracking-wider text-[#1D4ED8] uppercase lg:inline-flex">
+              Demo Workspace
+            </span>
+          ) : previewMode ? (
+            <span className="hidden shrink-0 items-center whitespace-nowrap rounded-full border border-[#DDD6FE] bg-[#EDE9FE]/80 px-2 py-0.5 text-[10px] font-bold tracking-wider text-[#6D28D9] uppercase lg:inline-flex">
+              Preview
+            </span>
+          ) : null}
         </div>
       </div>
 
-      {/* Right: Search + Shortcut + Notifications + Mobile Analyst Toggle + Profile */}
-      <div className="flex shrink-0 items-center gap-2">
+      {/* Right: Search + Notifications + Mobile Analyst Toggle + Profile */}
+      <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
         <div className="relative hidden md:block">
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#526080]" />
+          <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[#64748B]" />
           <input
             ref={searchInputRef}
             type="search"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="Search projects, clients, reports..."
+            placeholder="Search projects, reports..."
             aria-label="Search projects"
-            className="h-9 w-56 rounded-[11px] border border-white/85 bg-white/55 pr-12 pl-8 text-[12.5px] text-[#10152E] placeholder:text-[#526080]/75 transition-all focus:w-72 focus:border-[#2563EB]/45 focus:bg-white/85 focus:outline-none"
+            className="h-9 w-40 rounded-[10px] border border-white/90 bg-white/70 pr-10 pl-8 text-[12.5px] text-[#0F172A] placeholder:text-[#64748B]/80 transition-all focus:w-56 focus:border-[#2563EB]/45 focus:bg-white focus:outline-none lg:w-56 lg:focus:w-64"
           />
           <kbd
             aria-hidden="true"
-            className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 rounded border border-slate-200/80 bg-white/75 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-[#526080]"
+            className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 rounded border border-[#E2E8F0] bg-white/85 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-[#64748B]"
           >
             ⌘K
           </kbd>
@@ -125,11 +119,11 @@ export function DashboardTopbar({
               setProfileOpen(false);
             }}
             aria-label="Notifications"
-            className="relative inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-[11px] border border-white/85 bg-white/55 text-[#526080] transition-colors hover:bg-white/85 hover:text-[#10152E]"
+            className="relative inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[10px] border border-white/90 bg-white/75 text-[#64748B] transition-colors hover:bg-white hover:text-[#0F172A] sm:h-9 sm:w-9"
           >
             <Bell className="h-4 w-4" />
             {notifications.length > 0 ? (
-              <span className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-[#7047EB] ring-2 ring-white" />
+              <span className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-[#7C3AED] ring-2 ring-white" />
             ) : null}
           </button>
 
@@ -140,19 +134,19 @@ export function DashboardTopbar({
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -4, scale: 0.98 }}
                 transition={{ duration: 0.16 }}
-                className="absolute right-0 mt-2 w-72 rounded-[14px] border border-white/90 bg-white/95 p-3.5 shadow-[0_18px_40px_-10px_rgba(37,99,235,0.2)] backdrop-blur-xl"
+                className="absolute right-0 mt-2 w-72 rounded-[14px] border border-white/95 bg-white/95 p-3.5 shadow-[0_18px_40px_-10px_rgba(37,99,235,0.2)] backdrop-blur-xl"
               >
-                <p className="text-[12px] font-bold text-[#10152E]">Workspace Notifications</p>
+                <p className="text-[12px] font-bold text-[#0F172A]">Workspace Notifications</p>
                 {notifications.length === 0 ? (
-                  <p className="mt-1 text-[11.5px] text-[#526080]">
+                  <p className="mt-1 text-[11.5px] text-[#64748B]">
                     No new notifications. Incoming AI reports and review alerts appear here.
                   </p>
                 ) : (
                   <ul className="mt-2 space-y-1.5">
                     {notifications.slice(0, 5).map((item) => (
-                      <li key={item.id} className="rounded-[10px] border border-slate-100 bg-slate-50/80 p-2">
-                        <p className="text-[12px] font-semibold text-[#10152E]">{item.title}</p>
-                        <p className="text-[11px] text-[#526080]">{item.detail}</p>
+                      <li key={item.id} className="rounded-[10px] border border-[#E2E8F0] bg-[#F8FAFC] p-2">
+                        <p className="text-[12px] font-semibold text-[#0F172A]">{item.title}</p>
+                        <p className="text-[11px] text-[#64748B]">{item.detail}</p>
                       </li>
                     ))}
                   </ul>
@@ -168,7 +162,7 @@ export function DashboardTopbar({
             onClick={onToggleAnalyst}
             aria-pressed={analystOpen}
             aria-label={analystOpen ? "Hide AI Analyst panel" : "Show AI Analyst panel"}
-            className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-[11px] border border-white/85 bg-white/60 px-2.5 text-[12px] font-semibold text-[#2563EB] transition-colors hover:bg-white xl:hidden"
+            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[10px] border border-white/90 bg-white/75 px-2 text-[12px] font-semibold text-[#2563EB] transition-colors hover:bg-white sm:h-9 sm:px-2.5 xl:hidden"
           >
             <Bot className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">AI Analyst</span>
@@ -184,18 +178,20 @@ export function DashboardTopbar({
               setNotificationsOpen(false);
             }}
             aria-label="User profile menu"
-            className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-[11px] border border-white/85 bg-white/60 px-2.5 text-left transition-colors hover:bg-white/90"
+            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[10px] border border-white/90 bg-white/75 px-1.5 text-left transition-colors hover:bg-white sm:h-9 sm:gap-2 sm:px-2.5"
           >
-            <span className="flex h-6.5 w-6.5 items-center justify-center rounded-full bg-gradient-to-br from-[#2563EB] to-[#7047EB] text-[10.5px] font-bold text-white">
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#2563EB] to-[#7C3AED] text-[10px] font-bold text-white sm:h-6.5 sm:w-6.5">
               {initials}
             </span>
             <span className="hidden leading-tight sm:block">
-              <span className="block max-w-[140px] truncate text-[12px] font-semibold text-[#10152E]">
+              <span className="block max-w-[120px] truncate text-[12px] font-semibold text-[#0F172A]">
                 {displayName}
               </span>
-              <span className="block text-[10px] font-medium text-[#526080]">Developer</span>
+              <span className="block text-[10px] font-medium text-[#64748B]">
+                {isDemoWorkspace ? "Demo Session" : "Developer"}
+              </span>
             </span>
-            <ChevronDown className="h-3.5 w-3.5 text-[#526080]" />
+            <ChevronDown className="hidden h-3.5 w-3.5 text-[#64748B] sm:block" />
           </button>
 
           <AnimatePresence>
@@ -205,11 +201,11 @@ export function DashboardTopbar({
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -4, scale: 0.98 }}
                 transition={{ duration: 0.16 }}
-                className="absolute right-0 mt-2 w-56 rounded-[14px] border border-white/90 bg-white/95 p-2 shadow-[0_18px_40px_-10px_rgba(37,99,235,0.2)] backdrop-blur-xl"
+                className="absolute right-0 mt-2 w-56 rounded-[14px] border border-white/95 bg-white/95 p-2 shadow-[0_18px_40px_-10px_rgba(37,99,235,0.2)] backdrop-blur-xl"
               >
-                <div className="border-b border-slate-200/70 px-2.5 py-2">
-                  <p className="truncate text-[12px] font-bold text-[#10152E]">{displayName}</p>
-                  <p className="truncate text-[11px] text-[#526080]">{displayEmail}</p>
+                <div className="border-b border-[#E2E8F0] px-2.5 py-2">
+                  <p className="truncate text-[12px] font-bold text-[#0F172A]">{displayName}</p>
+                  <p className="truncate text-[11px] text-[#64748B]">{displayEmail}</p>
                 </div>
                 {user && onLogout ? (
                   <button
@@ -223,7 +219,7 @@ export function DashboardTopbar({
                 ) : (
                   <Link
                     href="/login"
-                    className="mt-1 flex w-full items-center gap-2 rounded-[10px] px-2.5 py-2 text-[12.5px] font-medium text-[#2563EB] hover:bg-[#EEF2FF]"
+                    className="mt-1 flex w-full items-center gap-2 rounded-[10px] px-2.5 py-2 text-[12.5px] font-medium text-[#2563EB] hover:bg-[#DBEAFE]/50"
                   >
                     <User className="h-3.5 w-3.5" />
                     <span>Sign in to workspace</span>

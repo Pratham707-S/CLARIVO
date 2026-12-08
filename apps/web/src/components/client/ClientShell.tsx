@@ -20,6 +20,7 @@ export interface ClientShellProps {
   selectedProjectId?: string | null;
   onSelectProject?: (id: string) => void;
   headerRight?: ReactNode;
+  boundedHeight?: boolean;
   children: ReactNode;
 }
 
@@ -33,37 +34,55 @@ export function ClientShell({
   selectedProjectId,
   onSelectProject,
   headerRight,
+  boundedHeight = false,
   children,
 }: ClientShellProps) {
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [contactOpen, setContactOpen] = useState(false);
 
+  const qs = selectedProjectId ? `?projectId=${encodeURIComponent(selectedProjectId)}` : "";
+  const nextStep =
+    actionCount > 0
+      ? { href: `/client/actions${qs}`, label: "Review next steps" }
+      : interviewStatus === "COMPLETED"
+        ? { href: `/client/brief${qs}`, label: "Review project plan" }
+        : { href: `/client/interview${qs}`, label: "Continue discovery" };
+
   return (
-    <div className="relative min-h-dvh text-[#0f172a]">
+    <div className="relative flex min-h-dvh w-full overflow-x-clip text-[#0f172a] lg:h-dvh lg:overflow-hidden">
       <DashboardBackground />
 
-      <div className="mx-auto flex min-h-dvh max-w-[1600px]">
-        {/* Desktop Sidebar */}
-        <div className="hidden lg:block lg:shrink-0">
-          <div className="sticky top-0 h-dvh">
-            <ClientSidebar
-              projectName={projectName}
-              interviewStatus={interviewStatus}
-              actionCount={actionCount}
-              onContactSupport={() => setContactOpen(true)}
-            />
-          </div>
+      <div className="relative z-10 flex min-w-0 flex-1 items-start lg:h-dvh">
+        {/* Persistent Full-Height Desktop Sidebar */}
+        <div className="hidden shrink-0 lg:sticky lg:top-0 lg:block lg:h-dvh">
+          <ClientSidebar
+            projectName={projectName}
+            interviewStatus={interviewStatus}
+            actionCount={actionCount}
+            selectedProjectId={selectedProjectId}
+            collapsed={sidebarCollapsed}
+            onToggleCollapse={() => setSidebarCollapsed((prev) => !prev)}
+            onContactSupport={() => setContactOpen(true)}
+          />
         </div>
 
         {/* Mobile Drawer */}
         {mobileNavOpen ? (
           <div className="fixed inset-0 z-50 flex lg:hidden">
-            <div className="fixed inset-0 bg-slate-900/30 backdrop-blur-xs" onClick={() => setMobileNavOpen(false)} />
+            <div
+              aria-hidden="true"
+              className="fixed inset-0 bg-slate-900/30 backdrop-blur-xs"
+              onClick={() => setMobileNavOpen(false)}
+            />
             <div className="relative z-10 h-full">
               <ClientSidebar
+                compact
                 projectName={projectName}
                 interviewStatus={interviewStatus}
                 actionCount={actionCount}
+                selectedProjectId={selectedProjectId}
+                onNavigate={() => setMobileNavOpen(false)}
                 onContactSupport={() => {
                   setMobileNavOpen(false);
                   setContactOpen(true);
@@ -73,7 +92,7 @@ export function ClientShell({
                 type="button"
                 aria-label="Close navigation"
                 onClick={() => setMobileNavOpen(false)}
-                className="absolute top-4 right-3 rounded-lg bg-white/90 p-1.5 text-slate-600 shadow"
+                className="absolute top-3 right-3 rounded-lg bg-white/95 p-1.5 text-slate-600 shadow"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -81,35 +100,35 @@ export function ClientShell({
           </div>
         ) : null}
 
-        {/* Main Content */}
-        <div className="flex min-w-0 flex-1 flex-col">
-          <header className="sticky top-0 z-20 border-b border-white/75 bg-white/55 px-4 py-3.5 backdrop-blur-xl sm:px-6">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
+        {/* Main Workspace Frame */}
+        <div className="flex min-h-dvh min-w-0 flex-1 flex-col lg:h-dvh lg:overflow-hidden">
+          <header className="sticky top-0 z-30 shrink-0 border-b border-white/75 bg-white/65 px-4 py-2.5 backdrop-blur-xl sm:px-6">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex min-w-0 items-center gap-2.5">
                 <button
                   type="button"
                   aria-label="Open navigation"
                   onClick={() => setMobileNavOpen(true)}
-                  className="rounded-[10px] border border-white/80 bg-white/80 p-2 text-slate-700 lg:hidden"
+                  className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-[10px] border border-white/90 bg-white/80 text-slate-700 lg:hidden"
                 >
                   <Menu className="h-4 w-4" />
                 </button>
                 <div className="lg:hidden">
-                  <ClarivoLogo href="/client/dashboard" />
+                  <ClarivoLogo href={`/client/dashboard${qs}`} />
                 </div>
-                <div className="hidden sm:block">
-                  <h1 className="text-[17px] font-bold tracking-tight text-[#0f172a]">{title}</h1>
-                  {subtitle ? <p className="text-[12.5px] text-[#475569]">{subtitle}</p> : null}
+                <div className="hidden min-w-0 sm:block">
+                  <h1 className="truncate text-[16px] font-bold tracking-tight text-[#0f172a]">{title}</h1>
+                  {subtitle ? <p className="truncate text-[12px] text-[#475569]">{subtitle}</p> : null}
                 </div>
               </div>
 
-              <div className="flex items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-2">
                 {projects.length > 1 && onSelectProject ? (
                   <select
                     aria-label="Select project"
                     value={selectedProjectId ?? ""}
                     onChange={(e) => onSelectProject(e.target.value)}
-                    className="rounded-[10px] border border-white/90 bg-white/85 px-3 py-1.5 text-[12.5px] font-medium text-[#0f172a] shadow-xs focus:outline-2 focus:outline-[#2563EB]"
+                    className="h-9 min-w-0 max-w-[200px] truncate rounded-[10px] border border-white/90 bg-white/85 px-2.5 text-[12.5px] font-medium text-[#0f172a] shadow-2xs focus:outline-2 focus:outline-[#2563EB]"
                   >
                     {projects.map((p) => (
                       <option key={p.id} value={p.id}>
@@ -120,17 +139,23 @@ export function ClientShell({
                 ) : null}
                 {headerRight}
                 <Link
-                  href="/client/interview"
-                  className="inline-flex items-center gap-1.5 rounded-[10px] bg-gradient-to-r from-[#2563EB] to-[#7047EB] px-3.5 py-2 text-[12.5px] font-semibold text-white shadow-[0_6px_18px_-6px_rgba(37,99,235,0.45)] transition hover:brightness-105"
+                  href={nextStep.href}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-[10px] bg-gradient-to-r from-[#2563EB] to-[#7047EB] px-3 text-[12px] font-semibold text-white shadow-[0_6px_18px_-6px_rgba(37,99,235,0.45)] transition hover:brightness-105"
                 >
                   <Sparkles className="h-3.5 w-3.5" />
-                  <span>AI Assistant</span>
+                  <span>{nextStep.label}</span>
                 </Link>
               </div>
             </div>
           </header>
 
-          <main className="flex-1 p-4 sm:p-6">{children}</main>
+          <main
+            className={`min-h-0 min-w-0 flex-1 px-4 py-4 sm:px-6 sm:py-5 ${
+              boundedHeight ? "flex flex-col lg:overflow-hidden" : "lg:overflow-y-auto"
+            }`}
+          >
+            {children}
+          </main>
         </div>
       </div>
 
@@ -144,7 +169,7 @@ export function ClientShell({
                   <MessageSquare className="h-4 w-4" />
                 </div>
                 <div>
-                  <h2 className="text-[16px] font-bold text-[#0f172a]">Developer Handover & Support</h2>
+                  <h2 className="text-[16px] font-bold text-[#0f172a]">Developer Handover &amp; Support</h2>
                   <p className="text-[12px] text-[#475569]">How CLARIVO connects you with your developer</p>
                 </div>
               </div>
@@ -168,7 +193,7 @@ export function ClientShell({
             </div>
             <div className="mt-5 flex justify-end gap-2">
               <Link
-                href="/client/agreement"
+                href={`/client/agreement${qs}`}
                 onClick={() => setContactOpen(false)}
                 className="rounded-[10px] border border-slate-200 bg-white px-3.5 py-2 text-[12.5px] font-semibold text-slate-700 hover:bg-slate-50"
               >

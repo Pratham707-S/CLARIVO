@@ -122,6 +122,11 @@ export interface BriefDraftView {
   projectType?: string;
   targetPlatforms?: string[];
   targetAudience?: string[];
+  targetUsers?: string[];
+  budget?: string | null;
+  timeline?: string | null;
+  exclusions?: string[];
+  futureScope?: string[];
   estimatedBudget?: string;
   expectedTimeline?: string;
   technologyPreferences?: string[];
@@ -173,6 +178,45 @@ export interface ClientAuditEvent {
   createdAt: string;
 }
 
+export interface ClientTechnicalPlanView {
+  id: string;
+  projectId: string;
+  status: "APPROVED";
+  model: string;
+  recommendations: Record<string, unknown>;
+  createdAt?: string;
+  updatedAt: string;
+}
+
+export interface ClientDependencyView {
+  id: string;
+  fromRequirementId: string;
+  toRequirementId: string | null;
+  description: string;
+  status: string;
+  source: string;
+}
+
+export interface ClientRequirementChangeView {
+  id: string;
+  requirementId: string;
+  version: number;
+  description: string;
+  category: RequirementCategory;
+  classification: RequirementClassification;
+  changeReason: string | null;
+  createdAt: string;
+  previousDescription?: string | null;
+  requirement?: {
+    id: string;
+    description: string;
+    category: RequirementCategory;
+    classification: RequirementClassification;
+    approvalStatus: string;
+    version: number;
+  };
+}
+
 export interface ClientViewResponse {
   project: {
     id: string;
@@ -188,9 +232,19 @@ export interface ClientViewResponse {
   } | null;
   requirements: ClientRequirement[];
   clarifications: ClientClarification[];
-  brief: BriefDraftView | null;
+  brief: (BriefDraftView & { version?: number }) | null;
   latestSharedSnapshot: BriefSnapshotView | null;
   agreement: ProjectAgreementView | null;
+  report?: ReportStatusView | null;
+  approvedTechnicalPlan?: ClientTechnicalPlanView | null;
+  dependencies?: ClientDependencyView[];
+  requirementChanges?: ClientRequirementChangeView[];
+  readinessSummary?: {
+    status: "READY" | "BLOCKED" | "NEEDS_REVIEW";
+    blockingCount: number;
+    pendingApprovalCount: number;
+    blockingChecks?: Array<{ code: string; label: string; details: string }>;
+  } | null;
   activity: ClientAuditEvent[];
 }
 
@@ -200,12 +254,20 @@ export interface ClientActionItem {
   status: string;
   description: string;
   sourceId: string;
+  questionId?: string;
+  sessionId?: string;
+  expectedStateVersion?: number;
 }
 
 export const clientAuthenticatedApi = {
   activeInterview: (projectId: string, signal?: AbortSignal) =>
     apiRequest<{ session: InterviewSessionView | null }>(
       `/api/v1/projects/${encodeURIComponent(projectId)}/interviews/active`,
+      signal ? { signal } : {},
+    ),
+  interview: (projectId: string, sessionId: string, signal?: AbortSignal) =>
+    apiRequest<{ session: InterviewSessionView }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/interviews/${encodeURIComponent(sessionId)}`,
       signal ? { signal } : {},
     ),
   createInterview: (projectId: string, idempotencyKey: string) =>
@@ -229,7 +291,7 @@ export const clientAuthenticatedApi = {
   submitInterviewResponse: (
     projectId: string,
     sessionId: string,
-    input: { content: string; expectedStateVersion: number },
+    input: { content: string; expectedStateVersion: number; questionId?: string },
     idempotencyKey: string,
   ) =>
     apiRequest<PublicIntakeResponsePayload>(
@@ -272,12 +334,18 @@ export const clientAuthenticatedApi = {
     projectId: string,
     snapshotId: string,
     input: { snapshotVersion: number; decision: "APPROVED" | "REJECTED"; reason?: string },
+    idempotencyKey?: string,
   ) =>
     apiRequest<{ agreement: ProjectAgreementView }>(
       `/api/v1/projects/${encodeURIComponent(projectId)}/brief-snapshots/${encodeURIComponent(snapshotId)}/approval/client`,
       {
         method: "POST",
         body: input,
+        idempotencyKey:
+          idempotencyKey ??
+          (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+            ? `client-approval-${crypto.randomUUID()}`
+            : `client-approval-${Date.now()}`),
       },
     ),
   reviseRequirement: (

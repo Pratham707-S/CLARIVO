@@ -121,8 +121,8 @@ export function HeroTypography({ replayKey = 0 }: HeroTypographyProps) {
         data-hero-desc
         className="mt-5 max-w-[680px] text-[15.5px] leading-[1.6] font-normal text-[#475569] sm:text-[18px] lg:text-[19px]"
       >
-        Transform any client conversation into evidence-backed requirements, visual project blueprints and actionable
-        briefs.
+        Transform any client conversation—on the web or Telegram—into evidence-backed requirements, visual project
+        blueprints and actionable briefs.
       </p>
 
       {/* Primary & Secondary CTAs */}

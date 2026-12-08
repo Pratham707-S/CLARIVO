@@ -1,78 +1,135 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
-import { motion, useReducedMotion } from "framer-motion";
 import {
+  AlertTriangle,
   ArrowRight,
-  Calendar,
   CheckCircle2,
-  Clock,
   Copy,
   Download,
   FileText,
-  HelpCircle,
   Layers,
   ListChecks,
-  ShieldAlert,
+  ShieldCheck,
   Sparkles,
-  XCircle,
+  Users,
 } from "lucide-react";
 import { ClientShell } from "@/components/client/ClientShell";
+import { ClientStepGuide } from "@/components/client/ClientStepGuide";
 import { GlassCard, GradientButton } from "@/components/dashboard/glass-primitives";
 import { useClientPortalData } from "@/hooks/use-client-portal";
+import { extractRecordedProjectFacts } from "@/lib/client/extract-project-facts";
+import { downloadSnapshotBriefPdf, downloadWorkingDraftBriefPdf } from "@/lib/client/download-brief-pdf";
 import { cn } from "@/lib/utils/cn";
 
-const TOC_SECTIONS = [
-  { id: "executive-summary", num: "01", label: "Executive Summary" },
-  { id: "project-scope", num: "02", label: "Project Scope" },
-  { id: "deliverables", num: "03", label: "Deliverables" },
-  { id: "constraints", num: "04", label: "Constraints & Quality" },
-  { id: "responsibilities", num: "05", label: "Client Responsibilities" },
-  { id: "open-questions", num: "06", label: "Open Questions" },
-] as const;
+type BriefTab =
+  | "overview"
+  | "scope"
+  | "requirements"
+  | "deliverables"
+  | "constraints"
+  | "responsibilities"
+  | "questions"
+  | "technical";
+
+function isExcluded(text: string): boolean {
+  return /\b(exclude|excluded|out of scope|not needed now)\b/i.test(text);
+}
+
+function isFuturePhase(text: string): boolean {
+  return /\b(future phase|phase 2|later phase|roadmap|future)\b/i.test(text);
+}
 
 export default function ClientBriefPage() {
-  const prefersReducedMotion = useReducedMotion();
   const { loading, projects, selectedProjectId, setSelectedProjectId, clientView, actions, intakeSession } =
     useClientPortalData();
 
-  const [activeSection, setActiveSection] = useState<string>("executive-summary");
+  const [activeTab, setActiveTab] = useState<BriefTab>("overview");
   const [copied, setCopied] = useState(false);
+  const [expandedWarningGroup, setExpandedWarningGroup] = useState<string | null>(null);
 
   const activeProjectName = clientView?.project?.name ?? intakeSession?.projectName ?? "Your Project";
   const activeStatus = clientView?.session?.status ?? intakeSession?.session?.status ?? null;
   const brief = clientView?.brief ?? null;
   const snapshot = clientView?.latestSharedSnapshot ?? null;
+  const requirements = useMemo(
+    () => clientView?.requirements ?? intakeSession?.requirements ?? [],
+    [clientView?.requirements, intakeSession?.requirements],
+  );
+  const clarifications = useMemo(() => clientView?.clarifications ?? [], [clientView?.clarifications]);
+  const technicalPlan = clientView?.approvedTechnicalPlan ?? null;
+  const qs = selectedProjectId ? `?projectId=${encodeURIComponent(selectedProjectId)}` : "";
+
+  const facts = useMemo(
+    () =>
+      extractRecordedProjectFacts({
+        briefContent: brief ? (brief as unknown as Record<string, unknown>) : null,
+        messages:
+          intakeSession?.projectId === selectedProjectId
+            ? intakeSession.messages.filter((message) => message.role === "CLIENT")
+            : [],
+        requirements,
+      }),
+    [brief, intakeSession, requirements, selectedProjectId],
+  );
+
+  // Separate In Scope, Explicitly Excluded, Future Phase, Unresolved Scope
+  const scopeBreakdown = useMemo(() => {
+    const rawScope = brief?.scope ?? [];
+    const excluded = Array.from(new Set([...(brief?.exclusions ?? []), ...rawScope.filter(isExcluded)]));
+    const future = Array.from(
+      new Set([...(brief?.futureScope ?? []), ...rawScope.filter((s) => !isExcluded(s) && isFuturePhase(s))]),
+    );
+    const inScope = rawScope.filter((s) => !isExcluded(s) && !isFuturePhase(s));
+    const ambiguities = brief?.scopeAmbiguities ?? [];
+    return { inScope, excluded, future, ambiguities };
+  }, [brief]);
+
+  const warningGroups = useMemo(() => {
+    const awaitingDev = requirements.filter((r) => r.approvalStatus === "PENDING");
+    const openQs = clarifications.filter((c) => c.status === "OPEN");
+    const unresolvedReqs = requirements.filter((r) => r.classification === "UNCLEAR" || r.classification === "MISSING");
+    return [
+      { id: "dev", title: "Requirements awaiting developer review", count: awaitingDev.length, items: awaitingDev.map((r) => r.description) },
+      { id: "qs", title: "Open client questions", count: openQs.length, items: openQs.map((q) => q.question) },
+      { id: "ambig", title: "Scope ambiguities to clarify", count: scopeBreakdown.ambiguities.length + unresolvedReqs.length, items: [...scopeBreakdown.ambiguities, ...unresolvedReqs.map((r) => r.description)] },
+    ];
+  }, [clarifications, requirements, scopeBreakdown.ambiguities]);
 
   function buildMarkdown(): string {
     const lines = [
       `# ${activeProjectName} — Project Brief`,
-      snapshot ? `Version: ${snapshot.version}` : "Status: Draft",
+      snapshot ? `Shared Immutable Snapshot: v${snapshot.version}` : "Status: Working Draft (Not Yet Shared)",
       "",
-      "## 01. Executive Summary",
-      brief?.objective || "Objective is being finalized from discovery.",
+      "## Overview",
+      facts.objective || "Objective is being finalized from discovery.",
+      ...(facts.budget ? [`- Budget: ${facts.budget}`] : []),
+      ...(facts.timeline ? [`- Timeline: ${facts.timeline}`] : []),
       "",
-      "## 02. In-Scope Capabilities",
-      ...(brief?.scope?.length ? brief.scope.map((s) => `- ${s}`) : ["- None listed yet."]),
+      "## In Scope",
+      ...(scopeBreakdown.inScope.length ? scopeBreakdown.inScope.map((s) => `- ${s}`) : ["- None listed yet."]),
       "",
-      "## 03. Scope Ambiguities / Exclusions",
-      ...(brief?.scopeAmbiguities?.length ? brief.scopeAmbiguities.map((s) => `- ${s}`) : ["- None listed."]),
+      "## Explicitly Excluded",
+      ...(scopeBreakdown.excluded.length ? scopeBreakdown.excluded.map((s) => `- ${s}`) : ["- None recorded."]),
       "",
-      "## 04. Deliverables",
+      "## Future Phase",
+      ...(scopeBreakdown.future.length ? scopeBreakdown.future.map((s) => `- ${s}`) : ["- None recorded."]),
+      "",
+      "## Deliverables",
       ...(brief?.deliverables?.length ? brief.deliverables.map((s) => `- ${s}`) : ["- None listed yet."]),
       "",
-      "## 05. Non-Functional Requirements",
+      "## Quality & Constraints",
       ...(brief?.nonFunctionalRequirements?.length
         ? brief.nonFunctionalRequirements.map((s) => `- ${s}`)
         : ["- None listed."]),
       "",
-      "## 06. Client Responsibilities",
+      "## Responsibilities",
       ...(brief?.clientResponsibilities?.length
-        ? brief.clientResponsibilities.map((s) => `- ${s}`)
-        : ["- None listed."]),
+        ? brief.clientResponsibilities.map((s) => `- Client: ${s}`)
+        : ["- Client responsibilities pending final review."]),
       "",
-      "## 07. Open Questions",
+      "## Open Questions",
       ...(brief?.unresolvedDecisions?.length ? brief.unresolvedDecisions.map((s) => `- ${s}`) : ["- None."]),
     ];
     return lines.join("\n");
@@ -98,10 +155,21 @@ export default function ClientBriefPage() {
     }
   }
 
+  const tabs: Array<{ id: BriefTab; label: string; show: boolean }> = [
+    { id: "overview", label: "Overview", show: true },
+    { id: "scope", label: "Scope", show: true },
+    { id: "requirements", label: `Requirements (${requirements.length})`, show: true },
+    { id: "deliverables", label: "Deliverables", show: true },
+    { id: "constraints", label: "Quality & Constraints", show: true },
+    { id: "responsibilities", label: "Responsibilities", show: true },
+    { id: "questions", label: `Open Questions (${clarifications.length + (brief?.unresolvedDecisions?.length ?? 0)})`, show: true },
+    { id: "technical", label: "Technical Plan", show: Boolean(technicalPlan) },
+  ];
+
   return (
     <ClientShell
       title="Project Brief"
-      subtitle="Your idea, transformed into an actionable project document."
+      subtitle="Structured project document with clear draft vs shared snapshot status"
       projectName={activeProjectName}
       interviewStatus={activeStatus}
       actionCount={actions.length}
@@ -109,267 +177,385 @@ export default function ClientBriefPage() {
       selectedProjectId={selectedProjectId}
       onSelectProject={setSelectedProjectId}
       headerRight={
-        <div className="flex items-center gap-2">
-          {brief ? (
+        brief ? (
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void handleCopy()}
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-[10px] border border-white/90 bg-white/85 px-3 text-[12px] font-semibold text-[#334155] shadow-2xs hover:bg-white"
+            >
+              <Copy className="h-3.5 w-3.5" />
+              <span>{copied ? "Copied!" : "Copy"}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (snapshot && selectedProjectId) {
+                  void downloadSnapshotBriefPdf({
+                    projectId: selectedProjectId,
+                    snapshotId: snapshot.id,
+                    snapshotVersion: snapshot.version,
+                    projectName: activeProjectName,
+                    publicSession:
+                      intakeSession?.mode === "public" && intakeSession.sessionToken
+                        ? { sessionId: intakeSession.sessionId, sessionToken: intakeSession.sessionToken }
+                        : null,
+                  });
+                } else {
+                  downloadWorkingDraftBriefPdf({
+                    projectName: activeProjectName,
+                    summary: facts.objective,
+                    objective: facts.objective,
+                    targetUsers: facts.targetAudience,
+                    requirements: requirements.map((r) => ({
+                      description: r.description,
+                      classification: r.classification,
+                      approvalStatus: r.approvalStatus,
+                      version: r.version,
+                    })),
+                    includedScope: scopeBreakdown.inScope,
+                    excludedScope: scopeBreakdown.excluded,
+                    futureScope: scopeBreakdown.future,
+                    deliverables: brief?.deliverables ?? [],
+                    budget: facts.budget,
+                    timeline: facts.timeline,
+                    constraints: brief?.nonFunctionalRequirements ?? [],
+                    clientResponsibilities: brief?.clientResponsibilities ?? [],
+                    agreementStatus: clientView?.agreement?.status ?? "DRAFT",
+                  });
+                }
+              }}
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-[10px] border border-indigo-200 bg-white px-3 text-[12px] font-semibold text-[#4F46E5] shadow-2xs hover:bg-indigo-50"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">
+                {clientView?.agreement?.status === "APPROVED" ? "Download Final PDF" : "Download PDF"}
+              </span>
+            </button>
             <button
               type="button"
               onClick={handleDownloadMarkdown}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-[10px] border border-white/90 bg-white/85 px-3 py-1.5 text-[12.5px] font-semibold text-[#334155] shadow-xs transition hover:bg-white"
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-[10px] border border-white/90 bg-white/85 px-3 text-[12px] font-semibold text-[#334155] shadow-2xs hover:bg-white"
             >
               <Download className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Download MD</span>
             </button>
-          ) : null}
-          <Link
-            href="/client/agreement"
-            className="hidden items-center gap-1.5 rounded-[10px] border border-[#ddd6fe] bg-[#f5f3ff] px-3 py-1.5 text-[12.5px] font-semibold text-[#5b21b6] transition hover:bg-white sm:inline-flex"
-          >
-            <span>Review &amp; Continue</span>
-            <ArrowRight className="h-3.5 w-3.5" />
-          </Link>
-        </div>
+          </div>
+        ) : null
       }
     >
-      <div className="mx-auto max-w-6xl space-y-6">
+      <div className="space-y-4">
+        <ClientStepGuide
+          pageTitle="Project Brief"
+          purpose="Shows your complete structured scope document, clearly separating a working draft from an officially shared snapshot."
+          actionRequired="Review each section (Scope, Deliverables, Constraints, Responsibilities) and download a PDF copy if needed."
+          reachesDeveloper="Your developer generates and shares an immutable snapshot from this brief once readiness checks pass."
+          nextStep={
+            clientView?.agreement?.status === "APPROVED"
+              ? "Your brief is officially approved by both parties. Download the Final Approved Brief PDF above."
+              : snapshot
+                ? "A shared snapshot is ready for review on the Agreement page."
+                : "Your developer will resolve any remaining review checks and share Snapshot v1 for your sign-off."
+          }
+          nextActor={
+            clientView?.agreement?.status === "APPROVED"
+              ? "Complete"
+              : snapshot
+                ? "You (Client)"
+                : "Your Developer"
+          }
+          primaryActionHref={`/client/agreement${qs}`}
+          primaryActionLabel={snapshot ? "Review & Sign Agreement" : "Check Agreement Status"}
+        />
         {loading ? (
-          <GlassCard className="h-72 animate-pulse p-6">
-            <div className="h-5 w-48 rounded bg-slate-200/75" />
-            <div className="mt-4 h-36 w-full rounded-xl bg-slate-200/60" />
+          <GlassCard className="h-64 animate-pulse p-6">
+            <div />
           </GlassCard>
-        ) : !brief && !snapshot ? (
+        ) : !brief ? (
           <GlassCard strong className="p-8 text-center">
-            <FileText className="mx-auto h-9 w-9 text-[#7C3AED]" />
-            <h2 className="mt-3 text-[19px] font-bold text-[#0f172a]">Draft Brief In Progress</h2>
+            <FileText className="mx-auto h-9 w-9 text-[#4F46E5]" />
+            <h2 className="mt-3 text-[19px] font-bold text-[#0f172a]">Project Brief Not Generated Yet</h2>
             <p className="mx-auto mt-2 max-w-md text-[13.5px] leading-relaxed text-[#475569]">
-              Your developer-ready Project Brief is automatically prepared once discovery processing completes and is
-              shared with your account.
+              Finish or continue your AI Discovery conversation so CLARIVO can prepare a structured draft brief for you
+              and your developer.
             </p>
-            <Link href="/client/interview" className="mt-5 inline-block">
-              <GradientButton>
+            <Link href={`/client/interview${qs}`} className="mt-5 inline-block">
+              <GradientButton className="rounded-full px-6 py-2.5">
                 <Sparkles className="h-4 w-4" />
-                <span>Continue AI Discovery</span>
+                <span>Open AI Discovery</span>
                 <ArrowRight className="h-4 w-4" />
               </GradientButton>
             </Link>
           </GlassCard>
         ) : (
           <>
-            {/* Document Summary Banner */}
-            <motion.section
-              initial={prefersReducedMotion ? false : { opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.35 }}
-              className="flex flex-col justify-between gap-4 rounded-[22px] border border-white/95 bg-[linear-gradient(135deg,rgba(245,243,255,0.94)_0%,rgba(238,242,255,0.88)_55%,rgba(221,214,254,0.72)_100%)] p-6 shadow-[0_20px_50px_-20px_rgba(91,33,182,0.22),inset_0_1px_0_rgba(255,255,255,0.95)] sm:flex-row sm:items-center"
-            >
-              <div className="flex items-start gap-4">
-                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[linear-gradient(135deg,#2563EB_0%,#7C3AED_100%)] text-white shadow-[0_10px_24px_-8px_rgba(124,58,237,0.5)]">
-                  <FileText className="h-6 w-6" />
-                </div>
-                <div>
-                  <h2 className="text-[20px] font-extrabold text-[#0f172a]">{activeProjectName}</h2>
-                  <p className="mt-0.5 text-[13px] font-medium text-[#475569]">Developer-ready Project Brief</p>
-                  <div className="mt-2.5 flex flex-wrap items-center gap-4 text-[12px] text-[#475569]">
-                    <span className="inline-flex items-center gap-1.5 font-semibold text-[#5b21b6]">
-                      <Layers className="h-3.5 w-3.5" />
-                      {snapshot ? `Version ${snapshot.version}` : "Draft"}
-                    </span>
-                    {snapshot?.createdAt ? (
-                      <span className="inline-flex items-center gap-1.5">
-                        <Calendar className="h-3.5 w-3.5" />
-                        Shared {new Date(snapshot.createdAt).toLocaleDateString()}
-                      </span>
-                    ) : null}
-                    {brief?.updatedAt ? (
-                      <span className="inline-flex items-center gap-1.5">
-                        <Clock className="h-3.5 w-3.5" />
-                        Updated {new Date(brief.updatedAt).toLocaleDateString()}
-                      </span>
-                    ) : null}
-                  </div>
-                </div>
-              </div>
-
-              <span className="self-start rounded-full border border-amber-200 bg-amber-50 px-3.5 py-1 text-[12px] font-bold text-amber-800 sm:self-center">
-                {snapshot ? "Shared Snapshot" : "Draft"}
-              </span>
-            </motion.section>
-
-            {/* Two-Column Document Layout: TOC + Document Reader */}
-            <div className="grid grid-cols-1 gap-6 lg:grid-cols-[240px_1fr]">
-              {/* Compact Table of Contents */}
-              <GlassCard className="h-fit p-4 lg:sticky lg:top-24">
-                <p className="flex items-center gap-2 px-2 pb-2 text-[13px] font-bold text-[#0f172a]">
-                  <ListChecks className="h-4 w-4 text-[#7C3AED]" />
-                  <span>Contents</span>
-                </p>
-                <nav aria-label="Document sections" className="space-y-1">
-                  {TOC_SECTIONS.map((sec) => (
-                    <a
-                      key={sec.id}
-                      href={`#${sec.id}`}
-                      onClick={() => setActiveSection(sec.id)}
+            {/* Compact Brief Header clearly distinguishing Working Draft vs Shared Immutable Snapshot */}
+            <GlassCard strong className="p-5">
+              <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
+                <div className="min-w-0 space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
                       className={cn(
-                        "flex items-center gap-2 rounded-xl px-3 py-2 text-[12.5px] font-medium transition",
-                        activeSection === sec.id
-                          ? "bg-[#f3efff] font-semibold text-[#5b21b6]"
-                          : "text-[#475569] hover:bg-white/80 hover:text-[#0f172a]",
+                        "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold",
+                        snapshot
+                          ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                          : "border-amber-200 bg-amber-50 text-amber-800",
                       )}
                     >
-                      <span className="font-mono text-[11px]">{sec.num}.</span>
-                      <span>{sec.label}</span>
-                    </a>
-                  ))}
-                </nav>
-              </GlassCard>
-
-              {/* Spacious Stable Document Panel */}
-              <div className="space-y-5 rounded-[22px] border border-white/95 bg-white/92 p-6 shadow-[0_14px_38px_-16px_rgba(37,99,235,0.14)] sm:p-7">
-                <section id="executive-summary" className="space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2.5">
-                      <span className="rounded-lg bg-[#f3efff] px-2 py-1 font-mono text-[12px] font-bold text-[#5b21b6]">
-                        01
+                      {snapshot ? <ShieldCheck className="h-3.5 w-3.5" /> : <FileText className="h-3.5 w-3.5" />}
+                      <span>
+                        {snapshot
+                          ? `Shared Immutable Snapshot v${snapshot.version}`
+                          : `Working Draft v${brief.version} (Not Yet Shared for Sign-off)`}
                       </span>
-                      <h3 className="text-[17px] font-bold text-[#0f172a]">Executive Summary</h3>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => void handleCopy()}
-                      aria-label="Copy brief markdown"
-                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11.5px] font-semibold text-[#475569] hover:bg-white"
-                    >
-                      <Copy className="h-3.5 w-3.5" />
-                      <span>{copied ? "Copied" : "Copy"}</span>
-                    </button>
+                    </span>
                   </div>
-                  <p className="text-[14px] leading-relaxed text-[#334155]">
-                    {brief?.objective || "Project objective is being finalized from discovery."}
+                  <h2 className="text-[20px] font-extrabold text-[#0f172a]">{activeProjectName}</h2>
+                  <p className="max-w-3xl text-[13px] leading-relaxed text-[#475569]">
+                    {facts.objective || "Objective is being finalized from discovery."}
                   </p>
-                </section>
-
-                {/* In Scope vs Scope Ambiguities */}
-                <section id="project-scope" className="grid grid-cols-1 gap-4 pt-2 md:grid-cols-2">
-                  <div className="rounded-2xl border border-emerald-200/80 bg-emerald-50/55 p-4">
-                    <h4 className="flex items-center gap-2 text-[14px] font-bold text-emerald-900">
-                      <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                      <span>In Scope</span>
-                    </h4>
-                    {(brief?.scope ?? []).length === 0 ? (
-                      <p className="mt-2 text-[12.5px] text-emerald-800/80">No scope items listed yet.</p>
-                    ) : (
-                      <ul className="mt-2.5 space-y-1.5 text-[13px] text-[#1e293b]">
-                        {(brief?.scope ?? []).map((item) => (
-                          <li key={item} className="flex items-start gap-2">
-                            <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
-                            <span>{item}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-
-                  <div className="rounded-2xl border border-rose-200/80 bg-rose-50/55 p-4">
-                    <h4 className="flex items-center gap-2 text-[14px] font-bold text-rose-900">
-                      <XCircle className="h-4 w-4 text-rose-600" />
-                      <span>Scope Ambiguities / Out of Scope</span>
-                    </h4>
-                    {(brief?.scopeAmbiguities ?? []).length === 0 ? (
-                      <p className="mt-2 text-[12.5px] text-rose-800/80">No exclusions or scope ambiguities flagged.</p>
-                    ) : (
-                      <ul className="mt-2.5 space-y-1.5 text-[13px] text-[#1e293b]">
-                        {(brief?.scopeAmbiguities ?? []).map((item) => (
-                          <li key={item} className="flex items-start gap-2">
-                            <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-500" />
-                            <span>{item}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                </section>
-
-                {/* Deliverables & Constraints */}
-                <div className="grid grid-cols-1 gap-4 pt-2 md:grid-cols-2">
-                  <section id="deliverables" className="rounded-2xl border border-slate-200/80 bg-slate-50/60 p-4">
-                    <h4 className="flex items-center gap-2 text-[14px] font-bold text-[#0f172a]">
-                      <Layers className="h-4 w-4 text-[#7C3AED]" />
-                      <span>Deliverables</span>
-                    </h4>
-                    {(brief?.deliverables ?? []).length === 0 ? (
-                      <p className="mt-2 text-[12.5px] text-[#64748b]">No deliverables listed yet.</p>
-                    ) : (
-                      <ul className="mt-2.5 space-y-1.5 text-[13px] text-[#334155]">
-                        {(brief?.deliverables ?? []).map((item) => (
-                          <li key={item} className="flex items-start gap-2">
-                            <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#7C3AED]" />
-                            <span>{item}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </section>
-
-                  <section id="constraints" className="rounded-2xl border border-slate-200/80 bg-slate-50/60 p-4">
-                    <h4 className="flex items-center gap-2 text-[14px] font-bold text-[#0f172a]">
-                      <ShieldAlert className="h-4 w-4 text-[#2563EB]" />
-                      <span>Constraints &amp; Non-Functional</span>
-                    </h4>
-                    {(brief?.nonFunctionalRequirements ?? []).length === 0 ? (
-                      <p className="mt-2 text-[12.5px] text-[#64748b]">No constraints specified yet.</p>
-                    ) : (
-                      <ul className="mt-2.5 space-y-1.5 text-[13px] text-[#334155]">
-                        {(brief?.nonFunctionalRequirements ?? []).map((item) => (
-                          <li key={item} className="flex items-start gap-2">
-                            <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#2563EB]" />
-                            <span>{item}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </section>
                 </div>
 
-                {/* Client Responsibilities */}
-                <section id="responsibilities" className="rounded-2xl border border-slate-200/80 bg-slate-50/60 p-4">
-                  <h4 className="text-[14px] font-bold text-[#0f172a]">Client Responsibilities</h4>
-                  {(brief?.clientResponsibilities ?? []).length === 0 ? (
-                    <p className="mt-1.5 text-[12.5px] text-[#64748b]">No client responsibilities recorded.</p>
-                  ) : (
-                    <ul className="mt-2 space-y-1.5 text-[13px] text-[#334155]">
-                      {(brief?.clientResponsibilities ?? []).map((item) => (
-                        <li key={item} className="flex items-start gap-2">
-                          <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#7C3AED]" />
-                          <span>{item}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </section>
-
-                {/* Open Questions */}
-                <section id="open-questions" className="rounded-2xl border border-amber-200/80 bg-amber-50/50 p-4">
-                  <h4 className="flex items-center gap-2 text-[14px] font-bold text-[#0f172a]">
-                    <HelpCircle className="h-4 w-4 text-amber-600" />
-                    <span>Open Questions</span>
-                  </h4>
-                  {(brief?.unresolvedDecisions ?? []).length === 0 ? (
-                    <p className="mt-1.5 text-[12.5px] text-[#64748b]">No open questions remaining.</p>
-                  ) : (
-                    <ul className="mt-2 space-y-1.5 text-[13px] text-[#334155]">
-                      {(brief?.unresolvedDecisions ?? []).map((item) => (
-                        <li key={item} className="flex items-start gap-2">
-                          <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber-600" />
-                          <span>{item}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </section>
+                <Link href={`/client/agreement${qs}`} className="shrink-0">
+                  <GradientButton className="px-4 py-2 text-[12.5px]">
+                    <ShieldCheck className="h-4 w-4" />
+                    <span>{snapshot ? "Review Shared Agreement" : "Check Agreement Stage"}</span>
+                  </GradientButton>
+                </Link>
               </div>
+            </GlassCard>
+
+            {/* Real Section Tabs — clicking a tab switches the active content view */}
+            <div className="flex flex-wrap gap-1.5 rounded-2xl border border-white/95 bg-white/75 p-2 shadow-2xs" role="tablist">
+              {tabs
+                .filter((t) => t.show)
+                .map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === tab.id}
+                    onClick={() => setActiveTab(tab.id)}
+                    className={cn(
+                      "cursor-pointer rounded-xl px-3 py-1.5 text-[12px] font-semibold transition",
+                      activeTab === tab.id
+                        ? "bg-[linear-gradient(135deg,#2563EB_0%,#7047EB_100%)] text-white shadow-2xs"
+                        : "text-[#64748B] hover:bg-white hover:text-[#0F172A]",
+                    )}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
             </div>
+
+            {activeTab === "overview" ? (
+              <div data-tour-target="client-brief-header" className="grid items-start gap-4 lg:grid-cols-2">
+                <GlassCard className="space-y-4 p-5">
+                  <h3 className="text-[15.5px] font-bold text-[#0F172A]">Recorded Project Summary</h3>
+                  <p className="text-[13px] leading-relaxed text-[#334155]">
+                    {facts.objective || "No objective recorded yet."}
+                  </p>
+                  <div className="grid grid-cols-2 gap-2.5 text-[12px]">
+                    <FactBox label="Budget" value={facts.budget ?? "Not recorded yet"} />
+                    <FactBox label="Timeline" value={facts.timeline ?? "Not recorded yet"} />
+                    <FactBox label="Platform" value={facts.platform ?? "Web Application"} />
+                    <FactBox
+                      label="Target Users"
+                      value={facts.targetAudience.length > 0 ? facts.targetAudience.join(", ") : "Not specified"}
+                    />
+                  </div>
+                </GlassCard>
+
+                <GlassCard className="space-y-3 p-5">
+                  <h3 className="flex items-center gap-2 text-[15.5px] font-bold text-[#0F172A]">
+                    <AlertTriangle className="h-4 w-4 text-amber-600" />
+                    <span>Grouped Risks &amp; Review Items</span>
+                  </h3>
+                  {warningGroups.map((g) => {
+                    const isOpen = expandedWarningGroup === g.id;
+                    return (
+                      <div key={g.id} className="rounded-xl border border-white/90 bg-white/80 p-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[13px] font-semibold text-[#0F172A]">{g.title}</span>
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                              g.count > 0 ? "bg-amber-50 text-amber-800" : "bg-emerald-50 text-emerald-700"
+                            }`}
+                          >
+                            {g.count}
+                          </span>
+                        </div>
+                        {g.count > 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => setExpandedWarningGroup(isOpen ? null : g.id)}
+                            className="mt-1.5 cursor-pointer text-[11.5px] font-semibold text-[#4F46E5] hover:underline"
+                          >
+                            {isOpen ? "Hide details" : `View details (${g.count})`}
+                          </button>
+                        ) : null}
+                        {isOpen ? (
+                          <ul className="mt-2 max-h-36 space-y-1 overflow-y-auto border-t border-slate-100 pt-2 text-[12px] text-[#334155]">
+                            {g.items.map((it, idx) => (
+                              <li key={idx}>• {it}</li>
+                            ))}
+                          </ul>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </GlassCard>
+              </div>
+            ) : null}
+
+            {activeTab === "scope" ? (
+              <div className="grid items-start gap-4 md:grid-cols-2">
+                <BriefListCard title="In Scope (Current Release)" items={scopeBreakdown.inScope} empty="No in-scope items listed." tone="emerald" />
+                <BriefListCard title="Explicitly Excluded" items={scopeBreakdown.excluded} empty="No explicit exclusions recorded." tone="rose" />
+                <BriefListCard title="Future Phase / Roadmap" items={scopeBreakdown.future} empty="No future-phase items separated." tone="violet" />
+                <BriefListCard title="Unresolved Scope Ambiguities" items={scopeBreakdown.ambiguities} empty="No scope ambiguities recorded." tone="amber" />
+              </div>
+            ) : null}
+
+            {activeTab === "requirements" ? (
+              <GlassCard className="p-5">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="flex items-center gap-2 text-[15.5px] font-bold text-[#0F172A]">
+                    <ListChecks className="h-4.5 w-4.5 text-[#4F46E5]" />
+                    <span>Requirements Summary ({requirements.length})</span>
+                  </h3>
+                  <Link href={`/client/requirements${qs}`} className="text-[12px] font-semibold text-[#4F46E5] hover:underline">
+                    Open Full Requirements Explorer →
+                  </Link>
+                </div>
+                <div className="mt-3 grid gap-2.5 md:grid-cols-2">
+                  {requirements.slice(0, 10).map((req) => (
+                    <div key={req.id} className="rounded-xl border border-white bg-white/85 p-3 text-[12.5px]">
+                      <p className="font-semibold text-[#0F172A]">{req.description}</p>
+                      <p className="mt-1 text-[11px] text-[#64748B]">
+                        {req.classification} · {req.approvalStatus} · v{req.version}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </GlassCard>
+            ) : null}
+
+            {activeTab === "deliverables" ? (
+              <BriefListCard title="Expected Deliverables" items={brief.deliverables ?? []} empty="Deliverables have not been listed yet." tone="indigo" />
+            ) : null}
+
+            {activeTab === "constraints" ? (
+              <BriefListCard title="Quality, Security & Non-Functional Constraints" items={brief.nonFunctionalRequirements ?? []} empty="No constraints recorded yet." tone="indigo" />
+            ) : null}
+
+            {activeTab === "responsibilities" ? (
+              <div className="grid items-start gap-4 md:grid-cols-2">
+                <BriefListCard
+                  title="Client Responsibilities"
+                  items={brief.clientResponsibilities ?? []}
+                  empty="No specific client responsibilities recorded yet."
+                  tone="indigo"
+                />
+                <GlassCard className="p-5">
+                  <h3 className="flex items-center gap-2 text-[15px] font-bold text-[#0F172A]">
+                    <Users className="h-4 w-4 text-[#4F46E5]" /> Developer Responsibilities
+                  </h3>
+                  <ul className="mt-3 space-y-2 text-[13px] text-[#334155]">
+                    <li>• Review and validate confirmed requirements before engineering begins.</li>
+                    <li>• Propose technical architecture, stack, and milestones for shared agreement.</li>
+                    <li>• Publish an immutable scope snapshot when ready for two-party sign-off.</li>
+                  </ul>
+                </GlassCard>
+              </div>
+            ) : null}
+
+            {activeTab === "questions" ? (
+              <BriefListCard
+                title="Open Questions & Decisions"
+                items={[
+                  ...clarifications.filter((c) => c.status === "OPEN").map((c) => c.question),
+                  ...(brief.unresolvedDecisions ?? []),
+                ]}
+                empty="No open questions remain."
+                tone="amber"
+              />
+            ) : null}
+
+            {activeTab === "technical" && technicalPlan ? (
+              <GlassCard className="p-5">
+                <h3 className="flex items-center gap-2 text-[15.5px] font-bold text-[#0F172A]">
+                  <Layers className="h-4.5 w-4.5 text-[#4F46E5]" /> Approved Technical Plan
+                </h3>
+                <div className="mt-3 grid gap-3 sm:grid-cols-3">
+                  <FactBox
+                    label="Frontend"
+                    value={(technicalPlan.recommendations?.frontend as { recommendation?: string } | undefined)?.recommendation ?? "Pending"}
+                  />
+                  <FactBox
+                    label="Backend"
+                    value={(technicalPlan.recommendations?.backend as { recommendation?: string } | undefined)?.recommendation ?? "Pending"}
+                  />
+                  <FactBox
+                    label="Database"
+                    value={(technicalPlan.recommendations?.database as { recommendation?: string } | undefined)?.recommendation ?? "Pending"}
+                  />
+                </div>
+              </GlassCard>
+            ) : null}
           </>
         )}
       </div>
     </ClientShell>
+  );
+}
+
+function FactBox({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-xl border border-white/90 bg-white/80 p-3">
+      <p className="text-[10.5px] font-bold tracking-wider text-[#64748B] uppercase">{label}</p>
+      <p className="mt-0.5 text-[13px] font-semibold text-[#0F172A]">{value}</p>
+    </div>
+  );
+}
+
+function BriefListCard({
+  title,
+  items,
+  empty,
+  tone,
+}: {
+  title: string;
+  items: string[];
+  empty: string;
+  tone: "emerald" | "rose" | "violet" | "amber" | "indigo";
+}) {
+  const dotColor = {
+    emerald: "bg-emerald-500",
+    rose: "bg-rose-500",
+    violet: "bg-violet-500",
+    amber: "bg-amber-500",
+    indigo: "bg-[#4F46E5]",
+  }[tone];
+
+  return (
+    <GlassCard className="p-5">
+      <h3 className="flex items-center gap-2 text-[15px] font-bold text-[#0F172A]">
+        <CheckCircle2 className="h-4 w-4 text-[#4F46E5]" />
+        <span>{title}</span>
+      </h3>
+      {items.length === 0 ? (
+        <p className="mt-3 text-[13px] text-[#64748B]">{empty}</p>
+      ) : (
+        <ul className="mt-3 space-y-2 text-[13px] text-[#334155]">
+          {items.map((item, idx) => (
+            <li key={idx} className="flex items-start gap-2 rounded-lg bg-white/80 px-3 py-2">
+              <span className={`mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full ${dotColor}`} />
+              <span>{item}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </GlassCard>
   );
 }

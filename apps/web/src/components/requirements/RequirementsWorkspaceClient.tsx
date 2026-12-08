@@ -7,9 +7,12 @@ import {
   AlertCircle,
   Check,
   CheckCircle2,
-  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   FileText,
   Filter,
+  GitBranch,
+  HelpCircle,
   History,
   Info,
   Layers3,
@@ -29,8 +32,8 @@ import {
 import { DEMO_SESSION_STORAGE_KEY } from "@/components/onboarding/DemoAccess";
 import { DashboardBackground } from "@/components/dashboard/DashboardBackground";
 import { DashboardShell } from "@/components/dashboard/DashboardShell";
-import { GlassCard, GradientButton } from "@/components/dashboard/glass-primitives";
 import { DASHBOARD_NAV_ITEMS, type DashboardNavId } from "@/components/dashboard/DashboardSidebar";
+import { GlassCard, GradientButton } from "@/components/dashboard/glass-primitives";
 import {
   clarivoApi,
   type AuthUser,
@@ -41,17 +44,22 @@ import {
   type ProjectSummary,
 } from "@/lib/api/endpoints";
 import { ClarivoApiError } from "@/lib/api/errors";
+import {
+  getStoredDeveloperProjectId,
+  setStoredDeveloperProjectId,
+} from "@/lib/developer/selected-project";
 
 type StatusFilter = "ALL" | ProjectRequirementItem["classification"];
 type SourceFilter = "ALL" | "WEBSITE" | "TELEGRAM" | "MANUAL";
 type Priority = "HIGH" | "MEDIUM" | "LOW" | "—";
+type InspectorTab = "overview" | "evidence" | "dependencies" | "history" | "clarifications";
 
 const CLASSIFICATION_META: Record<StatusFilter, { label: string; tone: string; icon: typeof CheckCircle2 }> = {
   ALL: { label: "All", tone: "text-[#526080] bg-white/80", icon: Layers3 },
-  CONFIRMED: { label: "Confirmed", tone: "text-emerald-700 bg-emerald-50/80", icon: CheckCircle2 },
-  UNCLEAR: { label: "Unclear", tone: "text-amber-700 bg-amber-50/80", icon: AlertCircle },
-  MISSING: { label: "Missing", tone: "text-blue-700 bg-blue-50/80", icon: Plus },
-  SUGGESTED: { label: "AI Suggested", tone: "text-violet-700 bg-violet-50/80", icon: Sparkles },
+  CONFIRMED: { label: "Confirmed", tone: "text-emerald-700 bg-emerald-50/85", icon: CheckCircle2 },
+  UNCLEAR: { label: "Unclear", tone: "text-amber-700 bg-amber-50/85", icon: AlertCircle },
+  MISSING: { label: "Missing", tone: "text-blue-700 bg-blue-50/85", icon: Plus },
+  SUGGESTED: { label: "AI Suggested", tone: "text-violet-700 bg-violet-50/85", icon: Sparkles },
 };
 
 function makeIdempotencyKey(prefix: string): string {
@@ -82,17 +90,35 @@ function priorityFor(requirement: ProjectRequirementItem, clarifications: Projec
   return "—";
 }
 
-function changeLabel(requirement: ProjectRequirementItem): { label: string; tone: string } | null {
-  if (requirement.approvalStatus === "PENDING" && requirement.version > 1)
+function changeLabel(requirement: ProjectRequirementItem): { label: string; tone: string } {
+  if (requirement.approvalStatus === "PENDING" && requirement.version > 1) {
     return { label: "Pending review", tone: "text-amber-700 bg-amber-50" };
-  if (requirement.version > 1) return { label: "Modified", tone: "text-blue-700 bg-blue-50" };
+  }
+  if (requirement.version > 1) {
+    return { label: "Modified", tone: "text-blue-700 bg-blue-50" };
+  }
   return { label: "New", tone: "text-emerald-700 bg-emerald-50" };
+}
+
+function deriveClarificationDisplay(
+  requirement: ProjectRequirementItem,
+  relatedClarifications: ProjectClarificationItem[],
+): { label: string; tone: string } {
+  const openCount = relatedClarifications.filter((item) => item.status === "OPEN").length;
+  if (openCount > 0) {
+    return { label: `${openCount} Open`, tone: "text-amber-700 bg-amber-50" };
+  }
+  if (relatedClarifications.length > 0 || requirement.clarificationStatus === "RESOLVED") {
+    return { label: "Resolved", tone: "text-emerald-700 bg-emerald-50" };
+  }
+  return { label: "None", tone: "text-[#526080] bg-slate-100" };
 }
 
 export function RequirementsWorkspaceClient() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const queryProjectId = searchParams.get("projectId");
+  const queryRequirementId = searchParams.get("requirementId");
   const [authChecked, setAuthChecked] = useState(false);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
@@ -101,12 +127,15 @@ export function RequirementsWorkspaceClient() {
   const [messages, setMessages] = useState<ProjectSourceMessage[]>([]);
   const [clarifications, setClarifications] = useState<ProjectClarificationItem[]>([]);
   const [dependencies, setDependencies] = useState<ProjectDependencyItem[]>([]);
-  const [selectedRequirementId, setSelectedRequirementId] = useState<string | null>(null);
+  const [selectedRequirementId, setSelectedRequirementId] = useState<string | null>(queryRequirementId);
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>("overview");
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("ALL");
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>("ALL");
   const [priorityFilter, setPriorityFilter] = useState<Priority | "ALL">("ALL");
   const [recentOnly, setRecentOnly] = useState(false);
+  const [pageSize, setPageSize] = useState<10 | 20 | 50>(10);
+  const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -140,18 +169,20 @@ export function RequirementsWorkspaceClient() {
       setRequirements(requirementsResult.requirements);
       setClarifications(clarificationsResult.clarifications);
       setDependencies(dependenciesResult.dependencies);
-      setSelectedRequirementId((current) =>
-        current && requirementsResult.requirements.some((item) => item.id === current)
-          ? current
-          : (requirementsResult.requirements[0]?.id ?? null),
-      );
+      // Preserve current selection (or URL deep-link requirementId) if it exists.
+      setSelectedRequirementId((current) => {
+        if (queryRequirementId && requirementsResult.requirements.some((item) => item.id === queryRequirementId)) {
+          return queryRequirementId;
+        }
+        return current && requirementsResult.requirements.some((item) => item.id === current) ? current : null;
+      });
     } catch (err) {
       setError(err instanceof ClarivoApiError || err instanceof Error ? err.message : "Unable to load requirements.");
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [queryRequirementId]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -163,13 +194,17 @@ export function RequirementsWorkspaceClient() {
         if (controller.signal.aborted) return;
         setUser(me.user);
         setProjects(projectResult.projects);
-        setSelectedProjectId((current) =>
-          current && projectResult.projects.some((project) => project.id === current)
-            ? current
-            : (projectResult.projects.find((project) => project.id === queryProjectId)?.id ??
-              projectResult.projects[0]?.id ??
-              null),
-        );
+        const storedProjectId = getStoredDeveloperProjectId();
+        setSelectedProjectId((current) => {
+          if (current && projectResult.projects.some((project) => project.id === current)) return current;
+          if (queryProjectId && projectResult.projects.some((project) => project.id === queryProjectId)) {
+            return queryProjectId;
+          }
+          if (storedProjectId && projectResult.projects.some((project) => project.id === storedProjectId)) {
+            return storedProjectId;
+          }
+          return projectResult.projects[0]?.id ?? null;
+        });
       } catch {
         setUser(null);
       } finally {
@@ -181,6 +216,7 @@ export function RequirementsWorkspaceClient() {
 
   useEffect(() => {
     if (!selectedProjectId) return;
+    setStoredDeveloperProjectId(selectedProjectId);
     void loadProject(selectedProjectId);
     const timer = window.setInterval(() => void loadProject(selectedProjectId, true), 10000);
     return () => window.clearInterval(timer);
@@ -240,17 +276,33 @@ export function RequirementsWorkspaceClient() {
     });
   }, [clarifications, messages, priorityFilter, recentOnly, requirements, search, sourceFilter, statusFilter]);
 
+  const totalPages = Math.max(1, Math.ceil(filteredRequirements.length / pageSize));
+  const currentPage = Math.min(page, totalPages);
+  const paginatedRequirements = useMemo(() => {
+    const start = (currentPage - 1) * pageSize;
+    return filteredRequirements.slice(start, start + pageSize);
+  }, [currentPage, filteredRequirements, pageSize]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [search, statusFilter, sourceFilter, priorityFilter, recentOnly, pageSize, selectedProjectId]);
+
   function navigateTo(projectId: string) {
     setSelectedProjectId(projectId);
+    setStoredDeveloperProjectId(projectId);
     setSelectedRequirementId(null);
+    setEditing(false);
     router.replace(`/dashboard/requirements?projectId=${encodeURIComponent(projectId)}`);
   }
 
   function navigate(id: DashboardNavId) {
     if (id === "requirements") return;
     const item = DASHBOARD_NAV_ITEMS.find((nav) => nav.id === id);
-    if (item)
-      router.push(selectedProjectId && id !== "overview" ? `${item.href}?projectId=${selectedProjectId}` : item.href);
+    if (item) {
+      router.push(
+        selectedProjectId && id !== "overview" ? `${item.href}?projectId=${encodeURIComponent(selectedProjectId)}` : item.href,
+      );
+    }
   }
 
   async function review(decision: "APPROVE" | "REJECT") {
@@ -321,33 +373,35 @@ export function RequirementsWorkspaceClient() {
   return (
     <DashboardShell
       activeNav="requirements"
+      selectedProjectId={selectedProjectId}
       onSelectNav={navigate}
-      searchQuery=""
-      onSearchChange={() => undefined}
-      onNewProject={() => router.push("/dashboard")}
+      searchQuery={search}
+      onSearchChange={setSearch}
+      onNewProject={() => router.push("/dashboard?newProject=1")}
       user={user}
       isDemoWorkspace={isDemoWorkspace}
       showAnalystPanel={false}
       onLogout={() => void logout()}
     >
-      <div className="space-y-4 lg:space-y-5">
+      <div className="space-y-4">
         <GlassCard strong className="flex flex-col justify-between gap-4 px-5 py-4 sm:flex-row sm:items-center sm:px-6">
           <div className="flex items-start gap-3.5 sm:items-center">
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/95 bg-indigo-50/90 text-[#7047EB] shadow-2xs">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/95 bg-indigo-50/90 text-[#4F46E5] shadow-2xs">
               <FileText className="h-5 w-5" />
             </span>
             <div>
-              <h1 className="font-display text-xl font-bold tracking-[-0.02em] text-[#10152E] sm:text-2xl">
+              <h1 className="font-display text-xl font-bold tracking-[-0.02em] text-[#0F172A] sm:text-2xl">
                 Requirements
               </h1>
-              <p className="text-[12.5px] text-[#526080] sm:text-[13px]">
-                Manage, review and preserve requirements from client conversations.
+              <p className="text-[12.5px] text-[#64748B] sm:text-[13px]">
+                Review, approve, or revise client requirements with full source evidence and version tracking.
               </p>
             </div>
           </div>
-          <label className="flex min-w-[230px] items-center gap-2 rounded-xl border border-white/95 bg-white/80 px-3 py-2 text-[12px] font-semibold text-[#10152E] shadow-2xs">
-            <Layers3 className="h-4 w-4 text-[#7047EB]" />
+          <label className="flex min-w-[230px] items-center gap-2 rounded-xl border border-white/95 bg-white/80 px-3 py-2 text-[12px] font-semibold text-[#0F172A] shadow-2xs">
+            <Layers3 className="h-4 w-4 text-[#4F46E5]" />
             <select
+              aria-label="Select project"
               value={selectedProjectId ?? ""}
               onChange={(event) => navigateTo(event.target.value)}
               className="min-w-0 flex-1 bg-transparent outline-none"
@@ -367,241 +421,379 @@ export function RequirementsWorkspaceClient() {
             .map((item) => {
               const meta = CLASSIFICATION_META[item];
               const Icon = meta.icon;
+              const isSelected = statusFilter === item;
               return (
                 <button
                   key={item}
                   type="button"
-                  onClick={() => setStatusFilter(item)}
-                  className={`rounded-2xl border border-white/90 p-4 text-left shadow-[0_8px_24px_rgba(99,102,241,0.06)] transition hover:-translate-y-0.5 ${meta.tone}`}
+                  onClick={() => setStatusFilter((prev) => (prev === item ? "ALL" : item))}
+                  className={`rounded-2xl border p-4 text-left shadow-[0_8px_24px_rgba(99,102,241,0.06)] transition hover:-translate-y-0.5 ${
+                    isSelected ? "border-[#4F46E5]/50 ring-2 ring-[#4F46E5]/20" : "border-white/90"
+                  } ${meta.tone}`}
                 >
                   <span className="flex items-center justify-between">
                     <span className="text-[12px] font-semibold">{meta.label}</span>
                     <Icon className="h-5 w-5" />
                   </span>
-                  <span className="mt-1 block text-2xl font-extrabold text-[#10152E]">{counts[item]}</span>
+                  <span className="mt-1 block text-2xl font-extrabold text-[#0F172A]">{counts[item]}</span>
                 </button>
               );
             })}
         </div>
 
-        <GlassCard strong className="overflow-hidden p-0">
-          <div className="flex flex-col gap-3 border-b border-white/80 p-4 lg:flex-row lg:items-center lg:justify-between lg:px-5">
-            <div className="relative min-w-0 flex-1 lg:max-w-md">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#526080]" />
-              <input
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                placeholder="Search requirements..."
-                className="h-10 w-full rounded-xl border border-slate-200/80 bg-white/70 pr-3 pl-9 text-[12.5px] outline-none focus:border-[#7047EB]/50"
+        {/* Main Table + Non-blocking Right Inspector Split */}
+        <div className="flex items-start gap-4">
+          <GlassCard data-tour-target="dev-requirement-list" strong className="min-w-0 flex-1 overflow-hidden p-0">
+            <div className="flex flex-col gap-3 border-b border-white/80 p-4 2xl:flex-row 2xl:items-center 2xl:justify-between 2xl:px-5">
+              <div className="relative min-w-0 w-full 2xl:max-w-xs">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#64748B]" />
+                <input
+                  data-tour-target="dev-requirements-search"
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                  placeholder="Search requirements..."
+                  className="h-9 w-full rounded-xl border border-slate-200/80 bg-white/80 pr-3 pl-9 text-[12.5px] outline-none focus:border-[#4F46E5]/50"
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-[11.5px] font-semibold">
+                <Filter className="h-4 w-4 text-[#4F46E5]" />
+                <select
+                  aria-label="Filter by status"
+                  value={statusFilter}
+                  onChange={(event) => setStatusFilter(event.target.value as StatusFilter)}
+                  className="rounded-lg border border-slate-200/80 bg-white/80 px-2.5 py-1.5 outline-none"
+                >
+                  <option value="ALL">All status</option>
+                  {Object.keys(CLASSIFICATION_META)
+                    .filter((item) => item !== "ALL")
+                    .map((item) => (
+                      <option key={item} value={item}>
+                        {CLASSIFICATION_META[item as StatusFilter].label}
+                      </option>
+                    ))}
+                </select>
+                <select
+                  aria-label="Filter by priority"
+                  value={priorityFilter}
+                  onChange={(event) => setPriorityFilter(event.target.value as Priority | "ALL")}
+                  className="rounded-lg border border-slate-200/80 bg-white/80 px-2.5 py-1.5 outline-none"
+                >
+                  <option value="ALL">All priority</option>
+                  <option value="HIGH">High</option>
+                  <option value="MEDIUM">Medium</option>
+                  <option value="LOW">Low</option>
+                  <option value="—">No signal</option>
+                </select>
+                <select
+                  aria-label="Filter by source"
+                  value={sourceFilter}
+                  onChange={(event) => setSourceFilter(event.target.value as SourceFilter)}
+                  className="rounded-lg border border-slate-200/80 bg-white/80 px-2.5 py-1.5 outline-none"
+                >
+                  <option value="ALL">All sources</option>
+                  <option value="WEBSITE">Website</option>
+                  <option value="TELEGRAM">Telegram</option>
+                  <option value="MANUAL">Manual</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() => setRecentOnly((current) => !current)}
+                  className={`rounded-lg border px-2.5 py-1.5 ${
+                    recentOnly
+                      ? "border-[#4F46E5]/40 bg-indigo-50 text-[#4F46E5]"
+                      : "border-slate-200/80 bg-white/80 text-[#64748B]"
+                  }`}
+                >
+                  Recently changed
+                </button>
+                <button
+                  type="button"
+                  onClick={() => selectedProjectId && void loadProject(selectedProjectId, true)}
+                  className="rounded-lg border border-slate-200/80 bg-white/80 p-1.5 text-[#64748B] hover:text-[#0F172A]"
+                  aria-label="Refresh requirements"
+                >
+                  <RefreshCw className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />
+                </button>
+                <GradientButton
+                  type="button"
+                  className="px-3 py-1.5 text-[11.5px]"
+                  onClick={() =>
+                    router.push(
+                      selectedProjectId
+                        ? `/dashboard/discovery?projectId=${encodeURIComponent(selectedProjectId)}`
+                        : "/dashboard/discovery",
+                    )
+                  }
+                >
+                  <Plus className="h-4 w-4" /> Add Requirement
+                </GradientButton>
+              </div>
+            </div>
+
+            {error ? (
+              <div className="m-5 rounded-xl border border-rose-200 bg-rose-50/80 p-4 text-[12.5px] text-rose-700">
+                <p className="font-semibold">{error}</p>
+                <button
+                  type="button"
+                  onClick={() => selectedProjectId && void loadProject(selectedProjectId)}
+                  className="mt-2 font-bold underline"
+                >
+                  Retry
+                </button>
+              </div>
+            ) : null}
+
+            {loading ? (
+              <div className="flex items-center justify-center gap-2 p-14 text-[13px] font-semibold text-[#64748B]">
+                <Loader2 className="h-5 w-5 animate-spin text-[#4F46E5]" /> Loading persisted requirements...
+              </div>
+            ) : null}
+
+            {!loading && !error && filteredRequirements.length === 0 ? (
+              <div className="p-14 text-center">
+                <Layers3 className="mx-auto h-8 w-8 text-[#4F46E5]" />
+                <p className="mt-3 text-[14px] font-bold text-[#0F172A]">No requirements match these filters</p>
+                <p className="mt-1 text-[12px] text-[#64748B]">
+                  Adjust your filters or run AI discovery to extract client requirements.
+                </p>
+              </div>
+            ) : null}
+
+            {!loading && !error && paginatedRequirements.length > 0 ? (
+              <>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left">
+                    <thead className="bg-white/45 text-[10.5px] font-bold tracking-wider text-[#64748B] uppercase">
+                      <tr>
+                        <th className="px-4 py-3">Requirement</th>
+                        <th className="px-2 py-3">Status</th>
+                        <th className="px-2 py-3">Review</th>
+                        <th className={`px-2 py-3 ${selectedRequirement ? "hidden 2xl:table-cell" : "hidden sm:table-cell"}`}>
+                          Source
+                        </th>
+                        <th className={`px-2 py-3 ${selectedRequirement ? "hidden 2xl:table-cell" : "hidden md:table-cell"}`}>
+                          Change
+                        </th>
+                        <th className="px-4 py-3 text-right">Ver.</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {paginatedRequirements.map((requirement) => {
+                        const meta = CLASSIFICATION_META[requirement.classification];
+                        const change = changeLabel(requirement);
+                        const source = sourceFor(requirement, messages);
+                        const active = selectedRequirementId === requirement.id;
+                        return (
+                          <tr
+                            key={requirement.id}
+                            className={`cursor-pointer border-t border-white/80 transition hover:bg-white/70 ${
+                              active ? "bg-indigo-50/75" : ""
+                            }`}
+                            onClick={() => {
+                              setSelectedRequirementId(requirement.id);
+                              setEditing(false);
+                            }}
+                          >
+                            <td className="max-w-[340px] px-4 py-3.5">
+                              <p className="text-[13px] font-semibold leading-snug text-[#0F172A]">
+                                {requirement.description}
+                              </p>
+                              <p className="mt-1 text-[11px] text-[#64748B]">
+                                {label(requirement.category)}
+                                {requirement.evidence[0]
+                                  ? ` · "${evidenceQuote(requirement.evidence[0]).slice(0, 72)}${
+                                      evidenceQuote(requirement.evidence[0]).length > 72 ? "…" : ""
+                                    }"`
+                                  : ""}
+                              </p>
+                            </td>
+                            <td className="px-2 py-3.5">
+                              <span
+                                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10.5px] font-bold ${meta.tone}`}
+                              >
+                                <meta.icon className="h-3 w-3" />
+                                {meta.label}
+                              </span>
+                            </td>
+                            <td className="px-2 py-3.5">
+                              <span
+                                className={`rounded-full px-2.5 py-1 text-[10.5px] font-bold ${
+                                  requirement.approvalStatus === "APPROVED"
+                                    ? "bg-emerald-50 text-emerald-700"
+                                    : requirement.approvalStatus === "REJECTED"
+                                      ? "bg-rose-50 text-rose-700"
+                                      : "bg-amber-50 text-amber-700"
+                                }`}
+                              >
+                                {label(requirement.approvalStatus)}
+                              </span>
+                            </td>
+                            <td
+                              className={`px-2 py-3.5 ${selectedRequirement ? "hidden 2xl:table-cell" : "hidden sm:table-cell"}`}
+                            >
+                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#64748B]">
+                                {source === "TELEGRAM" ? (
+                                  <Send className="h-3.5 w-3.5 text-sky-500" />
+                                ) : source === "WEBSITE" ? (
+                                  <MessageSquareText className="h-3.5 w-3.5 text-[#4F46E5]" />
+                                ) : (
+                                  <Info className="h-3.5 w-3.5" />
+                                )}
+                                {label(source)}
+                              </span>
+                            </td>
+                            <td
+                              className={`px-2 py-3.5 ${selectedRequirement ? "hidden 2xl:table-cell" : "hidden md:table-cell"}`}
+                            >
+                              <span className={`rounded-full px-2 py-1 text-[10px] font-bold ${change.tone}`}>
+                                {change.label}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3.5 text-right text-[11px] font-semibold text-[#64748B]">
+                              v{requirement.version}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Pagination Footer */}
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/80 bg-white/40 px-4 py-3 text-[11.5px] text-[#64748B]">
+                  <div className="flex items-center gap-2">
+                    <span>
+                      Showing {(currentPage - 1) * pageSize + 1}–
+                      {Math.min(currentPage * pageSize, filteredRequirements.length)} of {filteredRequirements.length}
+                    </span>
+                    <select
+                      aria-label="Rows per page"
+                      value={pageSize}
+                      onChange={(e) => setPageSize(Number(e.target.value) as 10 | 20 | 50)}
+                      className="rounded-lg border border-slate-200/80 bg-white px-2 py-1 text-[11px] font-semibold text-[#0F172A] outline-none"
+                    >
+                      <option value={10}>10 / page</option>
+                      <option value={20}>20 / page</option>
+                      <option value={50}>50 / page</option>
+                    </select>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={currentPage <= 1}
+                      onClick={() => setPage((p) => Math.max(1, p - 1))}
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200/80 bg-white text-[#0F172A] disabled:opacity-40"
+                      aria-label="Previous page"
+                    >
+                      <ChevronLeft className="h-4 w-4" />
+                    </button>
+                    <span className="px-2 font-semibold text-[#0F172A]">
+                      Page {currentPage} / {totalPages}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={currentPage >= totalPages}
+                      onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200/80 bg-white text-[#0F172A] disabled:opacity-40"
+                      aria-label="Next page"
+                    >
+                      <ChevronRight className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+              </>
+            ) : null}
+          </GlassCard>
+
+          {/* Non-blocking Desktop Right Inspector */}
+          {selectedRequirement ? (
+            <div className="hidden w-[390px] shrink-0 xl:block">
+              <RequirementInspectorPanel
+                projectId={selectedProjectId!}
+                requirement={selectedRequirement}
+                messages={messages}
+                clarifications={clarifications}
+                dependencies={dependencies}
+                history={history}
+                evidenceDetails={evidenceDetails}
+                activeTab={inspectorTab}
+                onSelectTab={setInspectorTab}
+                editing={editing}
+                onClose={() => setSelectedRequirementId(null)}
+                onEdit={() => {
+                  setDraftDescription(selectedRequirement.description);
+                  setDraftClassification(selectedRequirement.classification);
+                  setEditing(true);
+                }}
+                onCancelEdit={() => setEditing(false)}
+                draftDescription={draftDescription}
+                setDraftDescription={setDraftDescription}
+                draftClassification={draftClassification}
+                setDraftClassification={setDraftClassification}
+                changeReason={changeReason}
+                setChangeReason={setChangeReason}
+                saving={saving}
+                actionError={actionError}
+                onReview={review}
+                onSaveRevision={saveRevision}
               />
             </div>
-            <div className="flex flex-wrap items-center gap-2 text-[11.5px] font-semibold">
-              <Filter className="h-4 w-4 text-[#7047EB]" />
-              <select
-                value={statusFilter}
-                onChange={(event) => setStatusFilter(event.target.value as StatusFilter)}
-                className="rounded-lg border border-slate-200/80 bg-white/75 px-2.5 py-2 outline-none"
-              >
-                <option value="ALL">All status</option>
-                {Object.keys(CLASSIFICATION_META)
-                  .filter((item) => item !== "ALL")
-                  .map((item) => (
-                    <option key={item} value={item}>
-                      {CLASSIFICATION_META[item as StatusFilter].label}
-                    </option>
-                  ))}
-              </select>
-              <select
-                value={priorityFilter}
-                onChange={(event) => setPriorityFilter(event.target.value as Priority | "ALL")}
-                className="rounded-lg border border-slate-200/80 bg-white/75 px-2.5 py-2 outline-none"
-              >
-                <option value="ALL">All priority</option>
-                <option value="HIGH">High</option>
-                <option value="MEDIUM">Medium</option>
-                <option value="LOW">Low</option>
-                <option value="—">No signal</option>
-              </select>
-              <select
-                value={sourceFilter}
-                onChange={(event) => setSourceFilter(event.target.value as SourceFilter)}
-                className="rounded-lg border border-slate-200/80 bg-white/75 px-2.5 py-2 outline-none"
-              >
-                <option value="ALL">All sources</option>
-                <option value="WEBSITE">Website</option>
-                <option value="TELEGRAM">Telegram</option>
-                <option value="MANUAL">Manual</option>
-              </select>
-              <button
-                type="button"
-                onClick={() => setRecentOnly((current) => !current)}
-                className={`rounded-lg border px-2.5 py-2 ${recentOnly ? "border-[#7047EB]/40 bg-violet-50 text-[#7047EB]" : "border-slate-200/80 bg-white/75 text-[#526080]"}`}
-              >
-                Recently changed
-              </button>
-              <button
-                type="button"
-                onClick={() => selectedProjectId && void loadProject(selectedProjectId, true)}
-                className="rounded-lg border border-slate-200/80 bg-white/75 p-2 text-[#526080] hover:text-[#10152E]"
-                aria-label="Refresh requirements"
-              >
-                <RefreshCw className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />
-              </button>
-              <GradientButton
-                type="button"
-                className="px-3 py-2 text-[11.5px]"
-                onClick={() => router.push("/dashboard/discovery")}
-              >
-                <Plus className="h-4 w-4" /> Add Requirement
-              </GradientButton>
-            </div>
-          </div>
-
-          {error ? (
-            <div className="m-5 rounded-xl border border-rose-200 bg-rose-50/80 p-4 text-[12.5px] text-rose-700">
-              <p className="font-semibold">{error}</p>
-              <button
-                type="button"
-                onClick={() => selectedProjectId && void loadProject(selectedProjectId)}
-                className="mt-2 font-bold underline"
-              >
-                Retry
-              </button>
-            </div>
           ) : null}
-          {loading ? (
-            <div className="flex items-center justify-center gap-2 p-16 text-[13px] font-semibold text-[#526080]">
-              <Loader2 className="h-5 w-5 animate-spin text-[#7047EB]" /> Loading persisted requirements...
-            </div>
-          ) : null}
-          {!loading && !error && filteredRequirements.length === 0 ? (
-            <div className="p-16 text-center">
-              <Layers3 className="mx-auto h-8 w-8 text-[#7047EB]" />
-              <p className="mt-3 text-[14px] font-bold text-[#10152E]">No requirements match these filters</p>
-              <p className="mt-1 text-[12px] text-[#526080]">
-                New discoveries and revisions will appear here automatically.
-              </p>
-            </div>
-          ) : null}
-          {!loading && !error && filteredRequirements.length > 0 ? (
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[760px] text-left">
-                <thead className="bg-white/35 text-[10.5px] font-bold tracking-wider text-[#526080] uppercase">
-                  <tr>
-                    <th className="w-10 px-5 py-3" />
-                    <th className="px-2 py-3">Requirement</th>
-                    <th className="px-2 py-3">Status</th>
-                    <th className="px-2 py-3">Priority</th>
-                    <th className="px-2 py-3">Source</th>
-                    <th className="px-2 py-3">Change</th>
-                    <th className="px-5 py-3 text-right">Version</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredRequirements.map((requirement) => {
-                    const meta = CLASSIFICATION_META[requirement.classification];
-                    const change = changeLabel(requirement);
-                    const source = sourceFor(requirement, messages);
-                    const priority = priorityFor(requirement, clarifications);
-                    return (
-                      <tr
-                        key={requirement.id}
-                        className={`cursor-pointer border-t border-white/80 transition hover:bg-white/65 ${selectedRequirementId === requirement.id ? "bg-violet-50/60" : ""}`}
-                        onClick={() => setSelectedRequirementId(requirement.id)}
-                      >
-                        <td className="px-5 py-4">
-                          <span className="block h-4 w-4 rounded border border-slate-300 bg-white/70" />
-                        </td>
-                        <td className="max-w-[360px] px-2 py-4">
-                          <p className="text-[13px] font-bold text-[#10152E]">{requirement.description}</p>
-                          <p className="mt-1 line-clamp-2 text-[11.5px] leading-relaxed text-[#526080]">
-                            {label(requirement.category)} ·{" "}
-                            {requirement.approvalStatus === "APPROVED"
-                              ? "Developer approved"
-                              : "Awaiting developer review"}
-                          </p>
-                        </td>
-                        <td className="px-2 py-4">
-                          <span
-                            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10.5px] font-bold ${meta.tone}`}
-                          >
-                            <meta.icon className="h-3 w-3" />
-                            {meta.label}
-                          </span>
-                        </td>
-                        <td className="px-2 py-4">
-                          <span
-                            className={`rounded-full px-2.5 py-1 text-[10.5px] font-bold ${priority === "HIGH" ? "bg-rose-50 text-rose-700" : priority === "MEDIUM" ? "bg-amber-50 text-amber-700" : "bg-slate-100 text-[#526080]"}`}
-                          >
-                            {priority}
-                          </span>
-                        </td>
-                        <td className="px-2 py-4">
-                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#526080]">
-                            {source === "TELEGRAM" ? (
-                              <Send className="h-3.5 w-3.5 text-sky-500" />
-                            ) : source === "WEBSITE" ? (
-                              <MessageSquareText className="h-3.5 w-3.5 text-[#7047EB]" />
-                            ) : (
-                              <Info className="h-3.5 w-3.5" />
-                            )}
-                            {label(source)}
-                          </span>
-                        </td>
-                        <td className="px-2 py-4">
-                          {change ? (
-                            <span className={`rounded-full px-2 py-1 text-[10px] font-bold ${change.tone}`}>
-                              {change.label}
-                            </span>
-                          ) : null}
-                        </td>
-                        <td className="px-5 py-4 text-right text-[11px] font-semibold text-[#526080]">
-                          v{requirement.version}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          ) : null}
-        </GlassCard>
+        </div>
       </div>
 
+      {/* Mobile / <xl Slide-over Drawer */}
       {selectedRequirement ? (
-        <RequirementInspector
-          projectId={selectedProjectId!}
-          requirement={selectedRequirement}
-          messages={messages}
-          clarifications={clarifications}
-          dependencies={dependencies}
-          history={history}
-          evidenceDetails={evidenceDetails}
-          editing={editing}
-          onClose={() => setSelectedRequirementId(null)}
-          onEdit={() => {
-            setDraftDescription(selectedRequirement.description);
-            setDraftClassification(selectedRequirement.classification);
-            setEditing(true);
-          }}
-          onCancelEdit={() => setEditing(false)}
-          draftDescription={draftDescription}
-          setDraftDescription={setDraftDescription}
-          draftClassification={draftClassification}
-          setDraftClassification={setDraftClassification}
-          changeReason={changeReason}
-          setChangeReason={setChangeReason}
-          saving={saving}
-          actionError={actionError}
-          onReview={review}
-          onSaveRevision={saveRevision}
-        />
+        <div
+          className="fixed inset-0 z-50 flex justify-end xl:hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Requirement details"
+        >
+          <button
+            type="button"
+            aria-label="Close inspector"
+            onClick={() => setSelectedRequirementId(null)}
+            className="fixed inset-0 cursor-default bg-[#0F172A]/25 backdrop-blur-xs"
+          />
+          <div className="relative z-10 h-full w-full max-w-md overflow-y-auto bg-[linear-gradient(160deg,rgba(248,250,255,0.98)_0%,rgba(238,242,255,0.96)_100%)] p-4 shadow-2xl">
+            <RequirementInspectorPanel
+              projectId={selectedProjectId!}
+              requirement={selectedRequirement}
+              messages={messages}
+              clarifications={clarifications}
+              dependencies={dependencies}
+              history={history}
+              evidenceDetails={evidenceDetails}
+              activeTab={inspectorTab}
+              onSelectTab={setInspectorTab}
+              editing={editing}
+              onClose={() => setSelectedRequirementId(null)}
+              onEdit={() => {
+                setDraftDescription(selectedRequirement.description);
+                setDraftClassification(selectedRequirement.classification);
+                setEditing(true);
+              }}
+              onCancelEdit={() => setEditing(false)}
+              draftDescription={draftDescription}
+              setDraftDescription={setDraftDescription}
+              draftClassification={draftClassification}
+              setDraftClassification={setDraftClassification}
+              changeReason={changeReason}
+              setChangeReason={setChangeReason}
+              saving={saving}
+              actionError={actionError}
+              onReview={review}
+              onSaveRevision={saveRevision}
+            />
+          </div>
+        </div>
       ) : null}
     </DashboardShell>
   );
 }
 
-function RequirementInspector(props: {
+function RequirementInspectorPanel(props: {
   projectId: string;
   requirement: ProjectRequirementItem;
   messages: ProjectSourceMessage[];
@@ -609,6 +801,8 @@ function RequirementInspector(props: {
   dependencies: ProjectDependencyItem[];
   history: Array<{ id: string; version: number; description: string; createdAt: string }>;
   evidenceDetails: Array<{ sourceMessageId: string; quotation: string; startOffset: number; endOffset: number }>;
+  activeTab: InspectorTab;
+  onSelectTab: (tab: InspectorTab) => void;
   editing: boolean;
   onClose: () => void;
   onEdit: () => void;
@@ -630,243 +824,293 @@ function RequirementInspector(props: {
   const relatedDependencies = dependencies.filter(
     (item) => item.fromRequirementId === requirement.id || item.toRequirementId === requirement.id,
   );
+  const clarificationMeta = deriveClarificationDisplay(requirement, related);
+
+  const tabs: Array<{ id: InspectorTab; label: string; count?: number; icon: typeof FileText }> = [
+    { id: "overview", label: "Overview", icon: FileText },
+    { id: "evidence", label: "Evidence", count: requirement.evidence.length, icon: Quote },
+    { id: "dependencies", label: "Deps", count: relatedDependencies.length, icon: GitBranch },
+    { id: "history", label: "History", count: history.length, icon: History },
+    { id: "clarifications", label: "Clarify", count: related.length, icon: HelpCircle },
+  ];
+
   return (
-    <div
-      className="fixed inset-0 z-50 flex justify-end"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Requirement details"
-    >
-      <button
-        type="button"
-        aria-label="Close inspector"
-        onClick={props.onClose}
-        className="fixed inset-0 cursor-default bg-[#10152E]/20 backdrop-blur-xs"
-      />
-      <aside className="relative z-10 flex h-full w-full max-w-xl flex-col border-l border-white/90 bg-[linear-gradient(160deg,rgba(248,250,255,0.98)_0%,rgba(238,242,255,0.96)_100%)] shadow-2xl">
-        <div className="flex items-start justify-between border-b border-slate-200/70 p-5">
-          <div>
+    <GlassCard strong className="flex max-h-[calc(100dvh-10rem)] flex-col overflow-hidden p-0">
+      <div className="flex items-start justify-between border-b border-slate-200/70 p-4">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-1.5">
             <span
-              className={`rounded-full px-2.5 py-1 text-[10.5px] font-bold ${CLASSIFICATION_META[requirement.classification].tone}`}
+              className={`rounded-full px-2.5 py-0.5 text-[10.5px] font-bold ${CLASSIFICATION_META[requirement.classification].tone}`}
             >
               {CLASSIFICATION_META[requirement.classification].label}
             </span>
-            <h2 className="mt-3 text-lg font-bold text-[#10152E]">Requirement Details</h2>
-            <p className="mt-1 text-[11px] text-[#526080]">
-              {requirement.id} · Version {requirement.version}
-            </p>
+            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10.5px] font-semibold text-[#64748B]">
+              Version {requirement.version}
+            </span>
           </div>
-          <button
-            type="button"
-            onClick={props.onClose}
-            className="rounded-xl border border-white bg-white/80 p-2 text-[#526080] hover:text-[#10152E]"
+          <h2
+            data-tour-target="dev-requirement-inspector"
+            data-tour-corroborated={requirement.evidence.length > 0 ? "step-12" : undefined}
+            className="mt-2 text-[15px] font-bold text-[#0F172A]"
           >
-            <X className="h-4 w-4" />
-          </button>
+            Requirement Inspector
+          </h2>
+          <p className="text-[11px] text-[#64748B]">{label(requirement.category)}</p>
         </div>
-        <div className="flex-1 space-y-5 overflow-y-auto p-5 text-[12.5px]">
-          {props.editing ? (
-            <div className="space-y-3 rounded-2xl border border-violet-200 bg-violet-50/70 p-4">
-              <p className="font-bold text-[#10152E]">Create a reviewed revision</p>
-              <textarea
-                value={props.draftDescription}
-                onChange={(event) => props.setDraftDescription(event.target.value)}
-                rows={4}
-                className="w-full rounded-xl border border-white bg-white/85 p-3 text-[12.5px] outline-none"
-              />
-              <select
-                value={props.draftClassification}
-                onChange={(event) =>
-                  props.setDraftClassification(event.target.value as ProjectRequirementItem["classification"])
-                }
-                className="rounded-lg border border-white bg-white/85 px-3 py-2 text-[12px]"
+        <button
+          type="button"
+          onClick={props.onClose}
+          aria-label="Close inspector"
+          className="rounded-xl border border-white bg-white/80 p-1.5 text-[#64748B] hover:text-[#0F172A]"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+
+      {!props.editing ? (
+        <div className="flex items-center gap-1 overflow-x-auto border-b border-slate-200/70 bg-white/50 px-3 py-2">
+          {tabs.map((tab) => {
+            const Icon = tab.icon;
+            const active = props.activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                data-tour-target={tab.id === "clarifications" ? "dev-requirement-clarify-tab" : undefined}
+                onClick={() => props.onSelectTab(tab.id)}
+                className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition ${
+                  active ? "bg-[#4F46E5] text-white" : "text-[#64748B] hover:bg-white hover:text-[#0F172A]"
+                }`}
               >
-                <option value="CONFIRMED">Confirmed</option>
-                <option value="UNCLEAR">Unclear</option>
-                <option value="MISSING">Missing</option>
-                <option value="SUGGESTED">AI Suggested</option>
-              </select>
-              <input
-                value={props.changeReason}
-                onChange={(event) => props.setChangeReason(event.target.value)}
-                placeholder="Why is this scope changing?"
-                className="w-full rounded-xl border border-white bg-white/85 p-3 text-[12px] outline-none"
-              />
-              <p className="text-[11px] text-[#526080]">
-                {evidenceDetails.length > 0
-                  ? "Existing validated evidence will be carried into the new version."
-                  : "No evidence is available to carry forward; a confirmed revision will be rejected by the backend."}
-              </p>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={props.onCancelEdit}
-                  className="rounded-xl border border-white bg-white/80 px-3 py-2 font-semibold"
-                >
-                  Cancel
-                </button>
-                <GradientButton
-                  type="button"
-                  disabled={props.saving || !props.changeReason.trim()}
-                  onClick={() => void props.onSaveRevision()}
-                >
-                  {props.saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />} Save
-                  revision
-                </GradientButton>
-              </div>
-            </div>
-          ) : (
-            <>
-              <div>
-                <p className="text-[10.5px] font-bold tracking-wider text-[#526080] uppercase">Description</p>
-                <p className="mt-1.5 rounded-xl border border-white bg-white/80 p-3.5 font-medium leading-relaxed text-[#10152E]">
-                  {requirement.description}
-                </p>
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <div className="rounded-xl border border-white bg-white/70 p-3">
-                  <p className="text-[10.5px] text-[#526080]">Developer review</p>
-                  <p className="mt-1 font-bold text-[#10152E]">{label(requirement.approvalStatus)}</p>
-                </div>
-                <div className="rounded-xl border border-white bg-white/70 p-3">
-                  <p className="text-[10.5px] text-[#526080]">Clarification</p>
-                  <p className="mt-1 font-bold text-[#10152E]">{label(requirement.clarificationStatus ?? "OPEN")}</p>
-                </div>
-              </div>
-              <section>
-                <p className="flex items-center gap-1.5 text-[10.5px] font-bold tracking-wider text-[#526080] uppercase">
-                  <Quote className="h-3.5 w-3.5" />
-                  Original client evidence
-                </p>
-                {requirement.evidence.length === 0 ? (
-                  <p className="mt-2 rounded-xl border border-dashed border-slate-200 bg-white/60 p-3 text-[#526080]">
-                    No direct client quote is attached to this requirement.
-                  </p>
-                ) : (
-                  <div className="mt-2 space-y-2">
-                    {requirement.evidence.map((item) => (
-                      <div key={item.id} className="rounded-xl border border-white bg-white/80 p-3">
-                        <p className="italic text-[#10152E]">&ldquo;{evidenceQuote(item)}&rdquo;</p>
-                        <p className="mt-1 text-[10.5px] text-[#526080]">
-                          {item.validationStatus ?? "Validation recorded"} · Message {item.sourceMessageId}
-                        </p>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </section>
-              <section>
-                <p className="text-[10.5px] font-bold tracking-wider text-[#526080] uppercase">Source conversation</p>
-                {source ? (
-                  <Link
-                    href={`/dashboard/interviews?projectId=${props.projectId}`}
-                    className="mt-2 block rounded-xl border border-white bg-white/80 p-3 hover:border-[#7047EB]/40"
+                <Icon className="h-3 w-3" />
+                <span>{tab.label}</span>
+                {typeof tab.count === "number" ? (
+                  <span
+                    className={`rounded-full px-1 text-[10px] ${
+                      active ? "bg-white/20 text-white" : "bg-slate-200/70 text-[#64748B]"
+                    }`}
                   >
-                    <span className="flex items-center justify-between text-[10.5px] font-bold text-[#526080]">
-                      <span>{label(source.channel)}</span>
-                      <span>{new Date(source.createdAt).toLocaleString()}</span>
-                    </span>
-                    <p className="mt-1 line-clamp-3 text-[#10152E]">{source.content}</p>
-                    <span className="mt-2 inline-flex items-center gap-1 text-[11px] font-bold text-[#7047EB]">
-                      Open conversation <ChevronDown className="h-3 w-3 -rotate-90" />
-                    </span>
-                  </Link>
-                ) : (
-                  <p className="mt-2 text-[#526080]">No source message is attached.</p>
-                )}
-              </section>
-              <section>
-                <p className="flex items-center gap-1.5 text-[10.5px] font-bold tracking-wider text-[#526080] uppercase">
-                  <Layers3 className="h-3.5 w-3.5" />
-                  Related dependencies
-                </p>
-                {relatedDependencies.length === 0 ? (
-                  <p className="mt-2 text-[#526080]">No persisted dependency records are linked.</p>
-                ) : (
-                  <ul className="mt-2 space-y-2">
-                    {relatedDependencies.map((item) => (
-                      <li key={item.id} className="rounded-xl border border-white bg-white/80 p-3">
-                        <p className="font-semibold text-[#10152E]">{item.description}</p>
-                        <p className="mt-1 text-[10.5px] text-[#526080]">
-                          {item.status} · {item.source}
-                        </p>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </section>
-              <section>
-                <p className="text-[10.5px] font-bold tracking-wider text-[#526080] uppercase">Pending clarification</p>
-                {related.length === 0 ? (
-                  <p className="mt-2 text-[#526080]">No linked clarification question.</p>
-                ) : (
-                  <ul className="mt-2 space-y-2">
-                    {related.map((item) => (
-                      <li key={item.id} className="rounded-xl border border-white bg-white/80 p-3">
-                        <p className="font-semibold text-[#10152E]">{item.question}</p>
-                        <p className="mt-1 text-[10.5px] text-[#526080]">
-                          {item.priority} · {item.status}
-                        </p>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </section>
-              <section>
-                <p className="flex items-center gap-1.5 text-[10.5px] font-bold tracking-wider text-[#526080] uppercase">
-                  <History className="h-3.5 w-3.5" />
-                  Revision history
-                </p>
-                {history.length === 0 ? (
-                  <p className="mt-2 text-[#526080]">History unavailable for this requirement.</p>
-                ) : (
-                  <ul className="mt-2 space-y-2">
-                    {history.map((item) => (
-                      <li key={item.id} className="rounded-xl border border-white bg-white/80 p-3">
-                        <div className="flex justify-between text-[10.5px] font-semibold text-[#526080]">
-                          <span>Version {item.version}</span>
-                          <span>{new Date(item.createdAt).toLocaleString()}</span>
-                        </div>
-                        <p className="mt-1 text-[#10152E]">{item.description}</p>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </section>
-            </>
-          )}
-          {props.actionError ? (
-            <p className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-[12px] text-rose-700">
-              {props.actionError}
-            </p>
-          ) : null}
+                    {tab.count}
+                  </span>
+                ) : null}
+              </button>
+            );
+          })}
         </div>
-        {!props.editing ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 p-5">
-            <button
-              type="button"
-              onClick={props.onEdit}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-white bg-white/80 px-3.5 py-2.5 font-semibold text-[#10152E]"
+      ) : null}
+
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 text-[12.5px]">
+        {props.editing ? (
+          <div className="space-y-3 rounded-2xl border border-indigo-200 bg-indigo-50/70 p-3.5">
+            <p className="font-bold text-[#0F172A]">Create a reviewed revision</p>
+            <textarea
+              value={props.draftDescription}
+              onChange={(event) => props.setDraftDescription(event.target.value)}
+              rows={4}
+              className="w-full rounded-xl border border-white bg-white/90 p-3 text-[12.5px] outline-none"
+            />
+            <select
+              value={props.draftClassification}
+              onChange={(event) =>
+                props.setDraftClassification(event.target.value as ProjectRequirementItem["classification"])
+              }
+              className="w-full rounded-lg border border-white bg-white/90 px-3 py-2 text-[12px]"
             >
-              <Pencil className="h-4 w-4" /> Edit
-            </button>
+              <option value="CONFIRMED">Confirmed</option>
+              <option value="UNCLEAR">Unclear</option>
+              <option value="MISSING">Missing</option>
+              <option value="SUGGESTED">AI Suggested</option>
+            </select>
+            <input
+              value={props.changeReason}
+              onChange={(event) => props.setChangeReason(event.target.value)}
+              placeholder="Why is this scope changing?"
+              className="w-full rounded-xl border border-white bg-white/90 p-3 text-[12px] outline-none"
+            />
+            <p className="text-[11px] text-[#64748B]">
+              {evidenceDetails.length > 0
+                ? "Existing validated evidence will be carried into the new version."
+                : "No evidence is available to carry forward; a confirmed revision requires source evidence."}
+            </p>
             <div className="flex gap-2">
               <button
                 type="button"
-                disabled={props.saving}
-                onClick={() => void props.onReview("REJECT")}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 font-semibold text-rose-700 disabled:opacity-50"
+                onClick={props.onCancelEdit}
+                className="rounded-xl border border-white bg-white/90 px-3 py-2 font-semibold"
               >
-                <XCircle className="h-4 w-4" /> Reject
+                Cancel
               </button>
-              <GradientButton type="button" disabled={props.saving} onClick={() => void props.onReview("APPROVE")}>
-                <CheckCircle2 className="h-4 w-4" /> Approve
+              <GradientButton
+                type="button"
+                disabled={props.saving || !props.changeReason.trim()}
+                onClick={() => void props.onSaveRevision()}
+              >
+                {props.saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />} Save
+                revision
               </GradientButton>
             </div>
           </div>
+        ) : (
+          <>
+            {props.activeTab === "overview" ? (
+              <>
+                <div>
+                  <p className="text-[10.5px] font-bold tracking-wider text-[#64748B] uppercase">Description</p>
+                  <p className="mt-1.5 rounded-xl border border-white bg-white/85 p-3.5 font-medium leading-relaxed text-[#0F172A]">
+                    {requirement.description}
+                  </p>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="rounded-xl border border-white bg-white/75 p-3">
+                    <p className="text-[10.5px] text-[#64748B]">Developer review</p>
+                    <p className="mt-1 font-bold text-[#0F172A]">{label(requirement.approvalStatus)}</p>
+                  </div>
+                  <div className="rounded-xl border border-white bg-white/75 p-3">
+                    <p className="text-[10.5px] text-[#64748B]">Clarification</p>
+                    <span className={`mt-1 inline-block rounded-full px-2 py-0.5 text-[11px] font-bold ${clarificationMeta.tone}`}>
+                      {clarificationMeta.label}
+                    </span>
+                  </div>
+                </div>
+                {source ? (
+                  <div>
+                    <p className="text-[10.5px] font-bold tracking-wider text-[#64748B] uppercase">Source conversation</p>
+                    <Link
+                      href={`/dashboard/interviews?projectId=${encodeURIComponent(props.projectId)}`}
+                      className="mt-1.5 block rounded-xl border border-white bg-white/85 p-3 hover:border-[#4F46E5]/40"
+                    >
+                      <span className="flex items-center justify-between text-[10.5px] font-bold text-[#64748B]">
+                        <span>{label(source.channel)}</span>
+                        <span>{new Date(source.createdAt).toLocaleString()}</span>
+                      </span>
+                      <p className="mt-1 line-clamp-3 text-[#0F172A]">{source.content}</p>
+                    </Link>
+                  </div>
+                ) : null}
+              </>
+            ) : null}
+
+            {props.activeTab === "evidence" ? (
+              requirement.evidence.length === 0 ? (
+                <p className="rounded-xl border border-dashed border-slate-200 bg-white/60 p-4 text-[#64748B]">
+                  No direct client quote is attached to this requirement.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {requirement.evidence.map((item) => {
+                    const msg = messages.find((m) => m.id === item.sourceMessageId);
+                    return (
+                      <div key={item.id} className="rounded-xl border border-white bg-white/85 p-3">
+                        <p className="italic text-[#0F172A]">&ldquo;{evidenceQuote(item)}&rdquo;</p>
+                        <p className="mt-1.5 text-[10.5px] text-[#64748B]">
+                          {item.validationStatus ? label(item.validationStatus) : "Evidence validated"} ·{" "}
+                          {msg ? `${label(msg.channel)} (${new Date(msg.createdAt).toLocaleDateString()})` : "Client message"}
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
+              )
+            ) : null}
+
+            {props.activeTab === "dependencies" ? (
+              relatedDependencies.length === 0 ? (
+                <p className="rounded-xl border border-dashed border-slate-200 bg-white/60 p-4 text-[#64748B]">
+                  No persisted dependency records are linked to this requirement.
+                </p>
+              ) : (
+                <ul className="space-y-2">
+                  {relatedDependencies.map((item) => (
+                    <li key={item.id} className="rounded-xl border border-white bg-white/85 p-3">
+                      <p className="font-semibold text-[#0F172A]">{item.description}</p>
+                      <p className="mt-1 text-[10.5px] text-[#64748B]">
+                        {label(item.status)} · {label(item.source)}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              )
+            ) : null}
+
+            {props.activeTab === "history" ? (
+              history.length === 0 ? (
+                <p className="rounded-xl border border-dashed border-slate-200 bg-white/60 p-4 text-[#64748B]">
+                  No prior versions recorded yet.
+                </p>
+              ) : (
+                <ul className="space-y-2">
+                  {history.map((item) => (
+                    <li key={item.id} className="rounded-xl border border-white bg-white/85 p-3">
+                      <div className="flex justify-between text-[10.5px] font-semibold text-[#64748B]">
+                        <span>Version {item.version}</span>
+                        <span>{new Date(item.createdAt).toLocaleString()}</span>
+                      </div>
+                      <p className="mt-1 text-[#0F172A]">{item.description}</p>
+                    </li>
+                  ))}
+                </ul>
+              )
+            ) : null}
+
+            {props.activeTab === "clarifications" ? (
+              related.length === 0 ? (
+                <p className="rounded-xl border border-dashed border-slate-200 bg-white/60 p-4 text-[#64748B]">
+                  No clarification questions are linked to this requirement.
+                </p>
+              ) : (
+                <ul className="space-y-2">
+                  {related.map((item) => (
+                    <li key={item.id} className="rounded-xl border border-white bg-white/85 p-3">
+                      <p className="font-semibold text-[#0F172A]">{item.question}</p>
+                      <p className="mt-1 text-[10.5px] text-[#64748B]">
+                        {label(item.priority)} · {label(item.status)}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              )
+            ) : null}
+          </>
+        )}
+
+        {props.actionError ? (
+          <p className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-[12px] text-rose-700">
+            {props.actionError}
+          </p>
         ) : null}
-      </aside>
-    </div>
+      </div>
+
+      {!props.editing ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 bg-white/50 p-3.5">
+          <button
+            type="button"
+            onClick={props.onEdit}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-white bg-white/90 px-3 py-2 text-[12px] font-semibold text-[#0F172A] shadow-2xs"
+          >
+            <Pencil className="h-3.5 w-3.5" /> Edit
+          </button>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              disabled={props.saving || requirement.approvalStatus === "REJECTED"}
+              onClick={() => void props.onReview("REJECT")}
+              className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[12px] font-semibold text-rose-700 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <XCircle className="h-3.5 w-3.5" /> {requirement.approvalStatus === "REJECTED" ? "Rejected" : "Reject"}
+            </button>
+            <GradientButton
+              type="button"
+              data-tour-target="dev-requirement-approve-btn"
+              disabled={props.saving || requirement.approvalStatus === "APPROVED"}
+              onClick={() => void props.onReview("APPROVE")}
+              className="px-3 py-2 text-[12px]"
+            >
+              <CheckCircle2 className="h-3.5 w-3.5" /> {requirement.approvalStatus === "APPROVED" ? "Approved" : "Approve"}
+            </GradientButton>
+          </div>
+        </div>
+      ) : null}
+    </GlassCard>
   );
 }
 
@@ -875,8 +1119,8 @@ function LoadingScreen({ text }: { text: string }) {
     <div className="clarivo-dashboard-scope relative flex min-h-dvh items-center justify-center p-4">
       <DashboardBackground />
       <GlassCard strong className="flex items-center gap-3 px-6 py-4">
-        <Loader2 className="h-5 w-5 animate-spin text-[#7047EB]" />
-        <p className="text-[14px] font-semibold text-[#10152E]">{text}</p>
+        <Loader2 className="h-5 w-5 animate-spin text-[#4F46E5]" />
+        <p className="text-[14px] font-semibold text-[#0F172A]">{text}</p>
       </GlassCard>
     </div>
   );
@@ -887,9 +1131,9 @@ function AuthScreen() {
     <div className="clarivo-dashboard-scope relative flex min-h-dvh items-center justify-center p-4">
       <DashboardBackground />
       <GlassCard strong className="w-full max-w-md p-7 text-center">
-        <LogIn className="mx-auto h-8 w-8 text-[#7047EB]" />
-        <h1 className="mt-4 text-xl font-bold text-[#10152E]">Sign in to manage requirements</h1>
-        <p className="mt-2 text-[13px] leading-relaxed text-[#526080]">
+        <LogIn className="mx-auto h-8 w-8 text-[#4F46E5]" />
+        <h1 className="mt-4 text-xl font-bold text-[#0F172A]">Sign in to manage requirements</h1>
+        <p className="mt-2 text-[13px] leading-relaxed text-[#64748B]">
           Requirements are project-scoped and protected by the same developer session as the rest of the portal.
         </p>
         <Link

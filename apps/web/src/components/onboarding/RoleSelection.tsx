@@ -1,13 +1,13 @@
 "use client";
 
 import { useState } from "react";
-import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { motion, useReducedMotion } from "framer-motion";
 import { ArrowRight, Code2, KeyRound, Sparkles, User } from "lucide-react";
 import { CenterLightBeam } from "@/components/backgrounds/CenterLightBeam";
 import { ExperimentABackground } from "@/components/backgrounds/ExperimentABackground";
 import { clarivoApi } from "@/lib/api";
+import { resolveClientInvitationTarget } from "@/lib/client/resolve-client-invitation";
 import { DemoAccess } from "./DemoAccess";
 import { OnboardingHeader } from "./OnboardingHeader";
 import { RoleCard } from "./RoleCard";
@@ -46,13 +46,15 @@ export function RoleSelection() {
     setClientNotice(null);
     try {
       await clarivoApi.auth.me();
-      const { projects } = await clarivoApi.projects.list();
+      const { projects } = await clarivoApi.projects.list(undefined, "client");
       if (projects.length > 0) {
-        router.push("/client/dashboard");
+        router.push("/client/entry");
         return;
       }
       setShowClientAccessPanel(true);
-      setClientNotice("No active client project found on your account yet. Enter an intake token or sign in.");
+      setClientNotice(
+        "No active client project is linked yet. Paste the project invitation link or code sent by your developer below.",
+      );
     } catch {
       setShowClientAccessPanel(true);
     } finally {
@@ -61,12 +63,12 @@ export function RoleSelection() {
   }
 
   function handleClientTokenSubmit() {
-    const token = intakeTokenInput.trim();
-    if (!token) {
-      setClientNotice("Please paste your project intake token to start or resume your AI discovery session.");
+    const target = resolveClientInvitationTarget(intakeTokenInput);
+    if (!target) {
+      setClientNotice("Please paste a valid project invitation link or code from your developer.");
       return;
     }
-    router.push(`/client/intake?token=${encodeURIComponent(token)}`);
+    router.push(target);
   }
 
   return (
@@ -134,9 +136,10 @@ export function RoleSelection() {
             footerSlot={
               showClientAccessPanel ? (
                 <div className="mt-5 rounded-2xl border border-white/85 bg-white/70 p-4 text-left shadow-xs backdrop-blur-md">
-                  <p className="text-[12.5px] font-semibold text-[#10152E]">Client Access Required</p>
+                  <p className="text-[12.5px] font-semibold text-[#10152E]">Open Your Project Invitation</p>
                   <p className="mt-0.5 text-[12px] text-[#526080]">
-                    {clientNotice ?? "Enter your secure intake token or sign in to access your project workspace."}
+                    {clientNotice ??
+                      "Clients receive a project invitation link or code from their developer to join discovery."}
                   </p>
                   <div className="mt-2.5 flex gap-2">
                     <div className="relative flex-1">
@@ -145,8 +148,8 @@ export function RoleSelection() {
                         type="text"
                         value={intakeTokenInput}
                         onChange={(e) => setIntakeTokenInput(e.target.value)}
-                        placeholder="Paste intake token..."
-                        aria-label="Client intake token"
+                        placeholder="Paste your invitation link or code..."
+                        aria-label="Project invitation link or code"
                         className="w-full rounded-lg border border-slate-200 bg-white py-1.5 pr-2.5 pl-8 text-[12.5px] text-[#10152E] focus:border-[#7047EB] focus:outline-none"
                       />
                     </div>
@@ -155,21 +158,14 @@ export function RoleSelection() {
                       onClick={handleClientTokenSubmit}
                       className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-[#7047EB] px-3.5 py-1.5 text-[12.5px] font-semibold text-white hover:brightness-105"
                     >
-                      <span>Open</span>
+                      <span>Open Project</span>
                       <ArrowRight className="h-3 w-3" />
                     </button>
                   </div>
-                  <div className="mt-2 flex items-center justify-between text-[12px]">
-                    <Link href="/login?next=/client/dashboard" className="font-semibold text-[#2563EB] hover:underline">
-                      Sign in as existing client →
-                    </Link>
-                    <Link
-                      href="/signup?next=/client/dashboard"
-                      className="font-semibold text-[#7047EB] hover:underline"
-                    >
-                      Create client account →
-                    </Link>
-                  </div>
+                  <p className="mt-2.5 text-[11.5px] leading-relaxed text-[#526080]">
+                    Don&apos;t have an invitation yet? Ask your developer to send your project link, or try the{" "}
+                    <span className="font-semibold text-[#10152E]">Interactive Demo</span> below to explore CLARIVO.
+                  </p>
                 </div>
               ) : null
             }

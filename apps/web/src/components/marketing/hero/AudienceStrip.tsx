@@ -78,9 +78,10 @@ export function AudienceStrip({ replayKey = 0 }: AudienceStripProps) {
 
   return (
     <section
+      id="use-cases"
       ref={sectionRef}
       aria-label="Built for"
-      className="relative z-10 mx-auto w-full max-w-[960px] px-4 py-4 sm:px-6"
+      className="relative z-10 mx-auto w-full max-w-[960px] scroll-mt-24 px-4 py-4 sm:px-6"
     >
       <div className="flex flex-col items-center justify-center gap-4 border-y border-white/75 py-4 md:flex-row md:gap-5 lg:gap-7">
         <span data-audience-item className="text-[13px] font-medium text-slate-500">

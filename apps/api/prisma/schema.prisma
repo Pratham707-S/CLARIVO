@@ -13,6 +13,11 @@ enum ProjectRole {
   CLIENT
 }
 
+enum DeveloperClientConnectionStatus {
+  ACTIVE
+  REVOKED
+}
+
 enum AnalysisStatus {
   PENDING
   RUNNING
@@ -178,6 +183,36 @@ model User {
   ownedIntakeLinks IntakeLink[] @relation("IntakeLinkOwner")
   analystConversations AnalystConversation[]
   sentProjectInvitations ProjectInvitation[] @relation("InvitationSender")
+  developerConnections DeveloperClientConnection[] @relation("ConnectionDeveloper")
+  clientConnections DeveloperClientConnection[] @relation("ConnectionClient")
+  developerConnectionInvites DeveloperConnectionInvite[]
+}
+
+model DeveloperConnectionInvite {
+  id String @id @default(cuid())
+  developerId String
+  tokenHash String @unique
+  revokedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  developer User @relation(fields: [developerId], references: [id], onDelete: Cascade)
+  @@index([developerId, revokedAt])
+}
+
+model DeveloperClientConnection {
+  id String @id @default(cuid())
+  developerId String
+  clientId String
+  tokenHash String @unique
+  status DeveloperClientConnectionStatus @default(ACTIVE)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  lastUsedAt DateTime?
+  developer User @relation("ConnectionDeveloper", fields: [developerId], references: [id], onDelete: Cascade)
+  client User @relation("ConnectionClient", fields: [clientId], references: [id], onDelete: Cascade)
+  @@unique([developerId, clientId])
+  @@index([developerId, status])
+  @@index([clientId, status])
 }
 
 model Session {
@@ -718,6 +753,7 @@ model TelegramUpdate {
   connectionId String?
   payload      Json
   status       TelegramUpdateStatus   @default(PROCESSING)
+  attempts     Int                    @default(0)
   errorCode    String?
   receivedAt   DateTime               @default(now())
   processedAt  DateTime?

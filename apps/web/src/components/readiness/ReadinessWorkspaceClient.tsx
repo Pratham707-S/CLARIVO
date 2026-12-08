@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
   FileCheck2,
   Loader2,
@@ -27,30 +28,36 @@ import {
   type ProjectSummary,
 } from "@/lib/api/endpoints";
 import { ClarivoApiError } from "@/lib/api/errors";
+import {
+  getStoredDeveloperProjectId,
+  setStoredDeveloperProjectId,
+} from "@/lib/developer/selected-project";
 
 function statusMeta(status: ProjectReadiness["status"]) {
-  if (status === "READY")
+  if (status === "READY") {
     return {
       title: "Ready to Build",
-      description: "The server has found no blocking conditions for starting development.",
+      description: "All required readiness checks passed with no critical blockers.",
       icon: CheckCircle2,
-      tone: "border-emerald-200/80 bg-emerald-50/70 text-emerald-800",
-      iconTone: "bg-emerald-500 text-white",
+      tone: "border-emerald-200/80 bg-emerald-50/75 text-emerald-900",
+      ringColor: "#059669",
     };
-  if (status === "BLOCKED")
+  }
+  if (status === "BLOCKED") {
     return {
       title: "Blocked",
-      description: "One or more critical conditions must be resolved before development can start.",
+      description: "One or more critical blockers must be resolved before build kickoff.",
       icon: XCircle,
-      tone: "border-rose-200/80 bg-rose-50/70 text-rose-900",
-      iconTone: "bg-rose-500 text-white",
+      tone: "border-rose-200/80 bg-rose-50/75 text-rose-900",
+      ringColor: "#DC2626",
     };
+  }
   return {
     title: "Needs Clarification",
-    description: "The project has no critical blocker, but important review items remain open.",
+    description: "No critical blocker, but open review items remain before sign-off.",
     icon: AlertTriangle,
-    tone: "border-amber-200/80 bg-amber-50/70 text-amber-900",
-    iconTone: "bg-amber-400 text-white",
+    tone: "border-amber-200/80 bg-amber-50/75 text-amber-900",
+    ringColor: "#D97706",
   };
 }
 
@@ -99,11 +106,15 @@ export function ReadinessWorkspaceClient() {
         if (controller.signal.aborted) return;
         setUser(me.user);
         setProjects(result.projects);
-        setSelectedProjectId((current) =>
-          current && result.projects.some((project) => project.id === current)
-            ? current
-            : (result.projects.find((project) => project.id === queryProjectId)?.id ?? result.projects[0]?.id ?? null),
-        );
+        const storedId = getStoredDeveloperProjectId();
+        setSelectedProjectId((current) => {
+          if (current && result.projects.some((project) => project.id === current)) return current;
+          if (queryProjectId && result.projects.some((project) => project.id === queryProjectId)) {
+            return queryProjectId;
+          }
+          if (storedId && result.projects.some((project) => project.id === storedId)) return storedId;
+          return result.projects[0]?.id ?? null;
+        });
       } catch {
         if (!controller.signal.aborted) setUser(null);
       } finally {
@@ -118,6 +129,7 @@ export function ReadinessWorkspaceClient() {
       setLoading(false);
       return;
     }
+    setStoredDeveloperProjectId(selectedProjectId);
     void loadProject(selectedProjectId);
     const timer = window.setInterval(() => void loadProject(selectedProjectId, true), 15000);
     return () => window.clearInterval(timer);
@@ -137,8 +149,11 @@ export function ReadinessWorkspaceClient() {
   function navigate(id: DashboardNavId) {
     if (id === "readiness") return;
     const item = DASHBOARD_NAV_ITEMS.find((nav) => nav.id === id);
-    if (item)
-      router.push(selectedProjectId && id !== "overview" ? `${item.href}?projectId=${selectedProjectId}` : item.href);
+    if (item) {
+      router.push(
+        selectedProjectId && id !== "overview" ? `${item.href}?projectId=${encodeURIComponent(selectedProjectId)}` : item.href,
+      );
+    }
   }
 
   async function logout() {
@@ -157,27 +172,28 @@ export function ReadinessWorkspaceClient() {
   return (
     <DashboardShell
       activeNav="readiness"
+      selectedProjectId={selectedProjectId}
       onSelectNav={navigate}
       searchQuery=""
       onSearchChange={() => undefined}
-      onNewProject={() => router.push("/dashboard")}
+      onNewProject={() => router.push("/dashboard?newProject=1")}
       user={user}
       isDemoWorkspace={isDemoWorkspace}
       showAnalystPanel={false}
       onLogout={() => void logout()}
     >
-      <div className="space-y-4 lg:space-y-5">
-        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-          <div className="flex items-start gap-3">
-            <span className="flex h-11 w-11 items-center justify-center rounded-2xl border border-white/90 bg-indigo-50/90 text-[#7047EB] shadow-2xs">
-              <ShieldCheck className="h-6 w-6" />
+      <div className="space-y-4">
+        <GlassCard strong className="flex flex-col justify-between gap-4 px-5 py-4 sm:flex-row sm:items-center sm:px-6">
+          <div className="flex items-start gap-3 sm:items-center">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/95 bg-indigo-50/90 text-[#4F46E5] shadow-2xs">
+              <ShieldCheck className="h-5 w-5" />
             </span>
             <div>
-              <h1 className="font-display text-2xl font-bold tracking-[-0.03em] text-[#10152E] sm:text-3xl">
-                Project Readiness
+              <h1 className="font-display text-xl font-bold tracking-[-0.02em] text-[#0F172A] sm:text-2xl">
+                Readiness Command Center
               </h1>
-              <p className="text-[13px] text-[#526080]">
-                Check whether this project is ready to move into development.
+              <p className="text-[12.5px] text-[#64748B] sm:text-[13px]">
+                Verify requirements, clarifications, and approvals before generating your brief snapshot.
               </p>
             </div>
           </div>
@@ -186,10 +202,12 @@ export function ReadinessWorkspaceClient() {
               aria-label="Select project"
               value={selectedProjectId ?? ""}
               onChange={(event) => {
-                setSelectedProjectId(event.target.value || null);
+                const next = event.target.value || null;
+                setSelectedProjectId(next);
+                if (next) setStoredDeveloperProjectId(next);
                 router.replace(`/dashboard/readiness?projectId=${encodeURIComponent(event.target.value)}`);
               }}
-              className="h-10 max-w-[220px] rounded-xl border border-white/90 bg-white/75 px-3 text-sm font-semibold text-[#10152E] outline-none"
+              className="h-9 max-w-[220px] rounded-xl border border-white/90 bg-white/80 px-3 text-[13px] font-semibold text-[#0F172A] outline-none"
             >
               {projects.map((project) => (
                 <option key={project.id} value={project.id}>
@@ -201,29 +219,29 @@ export function ReadinessWorkspaceClient() {
               type="button"
               onClick={() => selectedProjectId && void loadProject(selectedProjectId, true)}
               disabled={!selectedProjectId || refreshing}
-              className="inline-flex h-10 items-center gap-2 rounded-xl border border-white/90 bg-white/75 px-3 text-sm font-semibold text-[#10152E] disabled:opacity-50"
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-white/90 bg-white/80 px-3 text-[12.5px] font-semibold text-[#0F172A] disabled:opacity-50"
             >
-              <RefreshCw className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} /> Refresh
+              <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} /> Refresh
             </button>
           </div>
-        </div>
+        </GlassCard>
 
         {!selectedProjectId ? (
           <GlassCard strong className="p-8 text-center">
-            <FileCheck2 className="mx-auto h-10 w-10 text-[#7047EB]" />
-            <h2 className="mt-3 text-lg font-bold text-[#10152E]">No project selected</h2>
-            <p className="mt-1 text-sm text-[#526080]">Create or select a project to evaluate its readiness.</p>
+            <FileCheck2 className="mx-auto h-10 w-10 text-[#4F46E5]" />
+            <h2 className="mt-3 text-lg font-bold text-[#0F172A]">No project selected</h2>
+            <p className="mt-1 text-sm text-[#64748B]">Create or select a project to evaluate its readiness.</p>
           </GlassCard>
         ) : loading ? (
           <LoadingScreen text="Evaluating project readiness..." compact />
         ) : error ? (
           <GlassCard strong className="p-8 text-center">
             <AlertTriangle className="mx-auto h-9 w-9 text-rose-500" />
-            <p className="mt-3 text-sm font-semibold text-[#10152E]">{error}</p>
+            <p className="mt-3 text-sm font-semibold text-[#0F172A]">{error}</p>
             <button
               type="button"
               onClick={() => void loadProject(selectedProjectId)}
-              className="mt-4 inline-flex items-center gap-2 rounded-xl bg-[#7047EB] px-4 py-2 text-sm font-semibold text-white"
+              className="mt-4 inline-flex items-center gap-2 rounded-xl bg-[#4F46E5] px-4 py-2 text-sm font-semibold text-white"
             >
               <RefreshCw className="h-4 w-4" /> Try again
             </button>
@@ -261,144 +279,301 @@ function ReadinessContent({
   requirementById: Map<string, ProjectRequirementItem>;
   projectId: string;
 }) {
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
+  const [expandedChecks, setExpandedChecks] = useState<Record<string, boolean>>({});
+  const [showAllBlockers, setShowAllBlockers] = useState(false);
   const meta = statusMeta(readiness.status);
-  const StatusIcon = meta.icon;
+  const totalChecks = readiness.checks.length;
+  const passedChecks = readiness.checks.filter((c) => c.passed).length;
+  const ratio = totalChecks > 0 ? passedChecks / totalChecks : 0;
+  const radius = 26;
+  const circumference = 2 * Math.PI * radius;
+  const dashOffset = circumference * (1 - ratio);
+
+  // Collapse repeated requirement-level checks into grouped summary rows
+  const groupedSections = useMemo(() => {
+    const reqChecks = readiness.checks.filter((c) => c.code.startsWith("REQUIREMENT_"));
+    const clarAndConflictChecks = readiness.checks.filter(
+      (c) => !c.code.startsWith("REQUIREMENT_") && (c.code.includes("CLARIFICATION") || c.code.includes("CONFLICT")),
+    );
+    const structureChecks = readiness.checks.filter(
+      (c) => !c.code.startsWith("REQUIREMENT_") && !c.code.includes("CLARIFICATION") && !c.code.includes("CONFLICT"),
+    );
+    return [
+      { id: "requirements", title: "Requirements & Approvals", checks: reqChecks },
+      { id: "clarifications", title: "Clarifications & Conflicts", checks: clarAndConflictChecks },
+      { id: "structure", title: "Project Structure & Delivery", checks: structureChecks },
+    ].filter((group) => group.checks.length > 0);
+  }, [readiness.checks]);
+
   return (
     <>
-      <GlassCard
-        strong
-        className={`flex flex-col justify-between gap-5 border px-5 py-5 sm:flex-row sm:items-center sm:px-7 ${meta.tone}`}
-      >
-        <div className="flex items-center gap-4">
-          <span
-            className={`flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl shadow-lg ${meta.iconTone}`}
-          >
-            <StatusIcon className="h-8 w-8" />
-          </span>
-          <div>
-            <p className="text-xs font-bold uppercase tracking-[0.16em] opacity-70">{projectName}</p>
-            <h2 className="mt-1 text-2xl font-bold tracking-tight">{meta.title}</h2>
-            <p className="mt-1 text-sm opacity-80">{meta.description}</p>
-          </div>
-        </div>
-        <div className="rounded-xl border border-white/70 bg-white/50 px-4 py-3 text-sm font-semibold">
-          {failedChecks.length} open check{failedChecks.length === 1 ? "" : "s"}
-        </div>
-      </GlassCard>
-
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,1.5fr)_minmax(300px,0.8fr)]">
-        <GlassCard strong className="p-5 sm:p-6">
-          <div className="mb-4 flex items-center justify-between gap-3">
-            <div>
-              <h2 className="text-lg font-bold text-[#10152E]">Readiness checklist</h2>
-              <p className="text-sm text-[#526080]">Backend-owned conditions for this project.</p>
+      {/* Command Center Hero + Circular Completed-Checks Ring */}
+      <div className="grid gap-4 xl:grid-cols-[minmax(0,1.4fr)_minmax(300px,0.85fr)]">
+        <GlassCard strong className={`flex flex-col justify-between gap-4 border p-5 sm:flex-row sm:items-center ${meta.tone}`}>
+          <div className="flex items-center gap-4">
+            <div className="relative flex h-16 w-16 shrink-0 items-center justify-center">
+              <svg className="h-16 w-16 -rotate-90" viewBox="0 0 64 64" aria-hidden="true">
+                <circle cx="32" cy="32" r={radius} fill="none" stroke="rgba(255,255,255,0.85)" strokeWidth="6" />
+                <circle
+                  cx="32"
+                  cy="32"
+                  r={radius}
+                  fill="none"
+                  stroke={meta.ringColor}
+                  strokeWidth="6"
+                  strokeLinecap="round"
+                  strokeDasharray={circumference}
+                  strokeDashoffset={dashOffset}
+                />
+              </svg>
+              <span className="absolute text-[12px] font-extrabold text-[#0F172A]">
+                {passedChecks}/{totalChecks}
+              </span>
             </div>
-            <span className="rounded-full bg-indigo-50 px-3 py-1 text-xs font-bold text-[#7047EB]">
-              {readiness.checks.length} checks
-            </span>
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-[0.14em] opacity-75">{projectName}</p>
+              <h2 className="mt-0.5 text-xl font-bold tracking-tight sm:text-2xl">{meta.title}</h2>
+              <p className="mt-1 text-[12.5px] opacity-85">{meta.description}</p>
+            </div>
           </div>
-          <div className="divide-y divide-indigo-100/70">
-            {readiness.checks.map((check) => (
-              <div key={check.code} className="flex items-start gap-3 py-3.5">
-                {check.passed ? (
-                  <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-500" />
-                ) : check.blocking ? (
-                  <XCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose-500" />
-                ) : (
-                  <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-500" />
-                )}
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-semibold text-[#10152E]">
-                    {check.code.startsWith("REQUIREMENT_") ? "Requirement review" : check.label}
-                  </p>
-                  <p className="mt-1 text-xs leading-relaxed text-[#526080]">{check.details}</p>
-                </div>
-                <span
-                  className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold ${check.passed ? "bg-emerald-50 text-emerald-700" : check.blocking ? "bg-rose-50 text-rose-700" : "bg-amber-50 text-amber-700"}`}
-                >
-                  {check.passed ? "Complete" : check.blocking ? "Blocking" : "Pending"}
-                </span>
-              </div>
-            ))}
+          <div className="flex shrink-0 flex-col gap-1.5 rounded-xl border border-white/80 bg-white/75 px-4 py-2.5 text-[12px] font-semibold text-[#0F172A]">
+            <span>{passedChecks} checks passed</span>
+            <span className="text-[#64748B]">
+              {failedChecks.length} open check{failedChecks.length === 1 ? "" : "s"}
+            </span>
           </div>
         </GlassCard>
 
-        <div className="space-y-4">
-          <GlassCard strong className="border-rose-200/80 p-5">
-            <div className="flex items-center justify-between">
-              <h2 className="flex items-center gap-2 text-lg font-bold text-[#10152E]">
-                <AlertTriangle className="h-5 w-5 text-rose-500" /> Blockers
-              </h2>
-              <span className="rounded-full bg-rose-50 px-2 py-1 text-xs font-bold text-rose-700">
-                {blockers.length}
-              </span>
+        {/* Recommended Next Actions visible in first viewport */}
+        <GlassCard strong className="border-indigo-200/75 p-5">
+          <h2 className="flex items-center gap-2 text-[15px] font-bold text-[#0F172A]">
+            <Sparkles className="h-4 w-4 text-[#4F46E5]" /> Recommended Next Actions
+          </h2>
+          {recommendations.length === 0 ? (
+            <p className="mt-2.5 text-[12.5px] text-[#64748B]">
+              All checks are clear — you can proceed directly to Project Brief &amp; Snapshot agreement.
+            </p>
+          ) : (
+            <ol className="mt-2.5 space-y-2">
+              {recommendations.slice(0, 3).map((action, index) => (
+                <li key={`${action}-${index}`} className="flex items-start gap-2.5 text-[12.5px] text-[#334155]">
+                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-indigo-100 text-[11px] font-bold text-[#4F46E5]">
+                    {index + 1}
+                  </span>
+                  <span className="leading-snug">{action}</span>
+                </li>
+              ))}
+            </ol>
+          )}
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Link
+              href={`/dashboard/requirements?projectId=${encodeURIComponent(projectId)}`}
+              className="inline-flex items-center gap-1 rounded-lg bg-indigo-50 px-2.5 py-1 text-[11.5px] font-semibold text-[#4F46E5] hover:bg-indigo-100"
+            >
+              Requirements <ChevronRight className="h-3.5 w-3.5" />
+            </Link>
+            <Link
+              href={`/dashboard/brief?projectId=${encodeURIComponent(projectId)}`}
+              className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2.5 py-1 text-[11.5px] font-semibold text-[#0F172A] hover:bg-slate-200"
+            >
+              Project Brief <ChevronRight className="h-3.5 w-3.5" />
+            </Link>
+          </div>
+        </GlassCard>
+      </div>
+
+      {/* Grouped Checklist + Blockers */}
+      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.45fr)_minmax(300px,0.85fr)]">
+        <GlassCard strong className="space-y-4 p-5">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-[16px] font-bold text-[#0F172A]">Readiness Checks by Category</h2>
+              <p className="text-[12px] text-[#64748B]">Expand any group or check to inspect details.</p>
             </div>
-            {blockers.length === 0 ? (
-              <p className="mt-3 text-sm text-[#526080]">No critical blockers are recorded.</p>
-            ) : (
-              <div className="mt-3 space-y-3">
-                {blockers.map((check) => (
-                  <div key={check.code} className="rounded-xl bg-rose-50/65 p-3">
-                    <p className="text-sm font-semibold text-rose-900">{check.label}</p>
-                    <p className="mt-1 text-xs leading-relaxed text-rose-800">{check.details}</p>
-                    {check.requirementIds.map((id) => (
-                      <div key={id}>
-                        <Link
-                          href={`/dashboard/requirements?projectId=${encodeURIComponent(projectId)}&requirementId=${encodeURIComponent(id)}`}
-                          className="mt-2 flex items-center gap-1 text-xs font-bold text-[#7047EB]"
-                        >
-                          {requirementById.get(id)?.description ?? `Requirement ${id}`}
-                          <ChevronRight className="h-3.5 w-3.5" />
-                        </Link>
-                        {requirementById.get(id)?.evidence[0] ? (
-                          <blockquote className="mt-2 rounded-lg border-l-2 border-rose-200 bg-white/55 px-2.5 py-2 text-xs italic text-rose-900">
-                            “
-                            {requirementById.get(id)?.evidence[0]?.quotedText ??
-                              requirementById.get(id)?.evidence[0]?.quotation}
-                            ”
-                          </blockquote>
+            <span className="rounded-full bg-indigo-50 px-3 py-1 text-[11.5px] font-bold text-[#4F46E5]">
+              {totalChecks} total
+            </span>
+          </div>
+
+          <div className="space-y-3">
+            {groupedSections.map((group) => {
+              const failedInGroup = group.checks.filter((c) => !c.passed);
+              const isCollapsedSummary = group.id === "requirements" && failedInGroup.length > 2;
+              const isGroupExpanded = Boolean(expandedGroups[group.id]);
+              return (
+                <div key={group.id} className="rounded-2xl border border-white/90 bg-white/70 p-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-[13.5px] font-bold text-[#0F172A]">{group.title}</h3>
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                        failedInGroup.length === 0 ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"
+                      }`}
+                    >
+                      {failedInGroup.length === 0
+                        ? `All ${group.checks.length} passed`
+                        : `${failedInGroup.length} pending / blocking`}
+                    </span>
+                  </div>
+
+                  {isCollapsedSummary && !isGroupExpanded ? (
+                    <div className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-amber-200/70 bg-amber-50/60 px-3.5 py-2.5">
+                      <p className="text-[12.5px] font-semibold text-amber-900">
+                        {failedInGroup.length} requirements await developer approval or evidence review.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setExpandedGroups((prev) => ({ ...prev, [group.id]: true }))}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-[11.5px] font-semibold text-[#0F172A] shadow-2xs"
+                      >
+                        Show {group.checks.length} checks <ChevronDown className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="mt-2 divide-y divide-slate-100">
+                      {isCollapsedSummary ? (
+                        <div className="flex justify-end pb-2">
+                          <button
+                            type="button"
+                            onClick={() => setExpandedGroups((prev) => ({ ...prev, [group.id]: false }))}
+                            className="text-[11.5px] font-semibold text-[#4F46E5] hover:underline"
+                          >
+                            Collapse repeated requirement checks
+                          </button>
+                        </div>
+                      ) : null}
+                      {group.checks.map((check) => {
+                        const open = Boolean(expandedChecks[check.code]);
+                        return (
+                          <div key={check.code} className="py-2.5">
+                            <button
+                              type="button"
+                              onClick={() => setExpandedChecks((prev) => ({ ...prev, [check.code]: !prev[check.code] }))}
+                              className="flex w-full items-center gap-3 text-left"
+                            >
+                              {check.passed ? (
+                                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" />
+                              ) : check.blocking ? (
+                                <XCircle className="h-4 w-4 shrink-0 text-rose-500" />
+                              ) : (
+                                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-500" />
+                              )}
+                              <span className="min-w-0 flex-1 text-[13px] font-semibold text-[#0F172A]">
+                                {check.code.startsWith("REQUIREMENT_") ? "Requirement review" : check.label}
+                              </span>
+                              <span
+                                className={`shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-bold ${
+                                  check.passed
+                                    ? "bg-emerald-50 text-emerald-700"
+                                    : check.blocking
+                                      ? "bg-rose-50 text-rose-700"
+                                      : "bg-amber-50 text-amber-700"
+                                }`}
+                              >
+                                {check.passed ? "Complete" : check.blocking ? "Blocking" : "Pending"}
+                              </span>
+                              <ChevronDown
+                                className={`h-4 w-4 shrink-0 text-[#64748B] transition ${open ? "rotate-180" : ""}`}
+                              />
+                            </button>
+                            {open ? (
+                              <p className="mt-1.5 pl-7 text-[12px] leading-relaxed text-[#64748B]">{check.details}</p>
+                            ) : null}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </GlassCard>
+
+        <GlassCard strong data-tour-target="dev-readiness-blockers" className="border-rose-200/80 p-5">
+          <div className="flex items-center justify-between">
+            <h2 className="flex items-center gap-2 text-[15px] font-bold text-[#0F172A]">
+              <AlertTriangle className="h-4 w-4 text-rose-500" /> Critical Blockers
+            </h2>
+            <span className="rounded-full bg-rose-50 px-2.5 py-0.5 text-[11px] font-bold text-rose-700">
+              {blockers.length}
+            </span>
+          </div>
+          {blockers.length === 0 ? (
+            <p className="mt-3 text-[12.5px] text-[#64748B]">No critical blockers are recorded.</p>
+          ) : (
+            <div className="mt-3 space-y-2.5">
+              {(() => {
+                const reqApprovalBlockers = blockers.filter((b) => b.code.startsWith("REQUIREMENT_"));
+                const otherBlockers = blockers.filter((b) => !b.code.startsWith("REQUIREMENT_"));
+                const allApprovalReqIds = Array.from(
+                  new Set(reqApprovalBlockers.flatMap((b) => b.requirementIds)),
+                );
+                return (
+                  <>
+                    {reqApprovalBlockers.length > 0 ? (
+                      <div className="rounded-xl border border-rose-200/80 bg-rose-50/70 p-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-[13px] font-bold text-rose-900">
+                            {allApprovalReqIds.length || reqApprovalBlockers.length} requirement
+                            {(allApprovalReqIds.length || reqApprovalBlockers.length) === 1 ? "" : "s"} awaiting
+                            developer approval
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => setShowAllBlockers((prev) => !prev)}
+                            className="shrink-0 cursor-pointer text-[11.5px] font-semibold text-[#4F46E5] hover:underline"
+                          >
+                            {showAllBlockers ? "Compact" : "View All Blockers"}
+                          </button>
+                        </div>
+                        <p className="mt-1 text-[11.5px] text-rose-800">
+                          Approve or revise pending requirements before locking the brief snapshot.
+                        </p>
+                        {(showAllBlockers ? allApprovalReqIds : allApprovalReqIds.slice(0, 2)).map((id) => (
+                          <Link
+                            key={id}
+                            href={`/dashboard/requirements?projectId=${encodeURIComponent(projectId)}&requirementId=${encodeURIComponent(id)}`}
+                            className="mt-1.5 flex items-center gap-1 text-[11.5px] font-semibold text-[#4F46E5] hover:underline"
+                          >
+                            <span className="line-clamp-1">
+                              {requirementById.get(id)?.description ?? "Review requirement"}
+                            </span>
+                            <ChevronRight className="h-3.5 w-3.5 shrink-0" />
+                          </Link>
+                        ))}
+                        {!showAllBlockers && allApprovalReqIds.length > 2 ? (
+                          <p className="mt-1 text-[11px] font-semibold text-rose-700">
+                            +{allApprovalReqIds.length - 2} more awaiting approval
+                          </p>
                         ) : null}
                       </div>
-                    ))}
-                  </div>
-                ))}
-              </div>
-            )}
-          </GlassCard>
+                    ) : null}
 
-          <GlassCard strong className="border-violet-200/80 p-5">
-            <h2 className="flex items-center gap-2 text-lg font-bold text-[#10152E]">
-              <Sparkles className="h-5 w-5 text-[#7047EB]" /> Recommended next actions
-            </h2>
-            {recommendations.length === 0 ? (
-              <p className="mt-3 text-sm text-[#526080]">
-                No additional actions are recommended by the readiness evaluation.
-              </p>
-            ) : (
-              <ol className="mt-3 space-y-2.5">
-                {recommendations.map((action, index) => (
-                  <li
-                    key={`${action}-${index}`}
-                    className="flex gap-3 border-b border-indigo-100/70 pb-2.5 text-sm text-[#34405f]"
-                  >
-                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-violet-100 font-bold text-violet-700">
-                      {index + 1}
-                    </span>
-                    <span>{action}</span>
-                  </li>
-                ))}
-              </ol>
-            )}
-            {failedChecks.some((check) => check.code === "CRITICAL_CLARIFICATIONS") ? (
-              <Link
-                href={`/dashboard/discovery?projectId=${encodeURIComponent(projectId)}`}
-                className="mt-4 inline-flex items-center gap-1 text-sm font-bold text-[#7047EB]"
-              >
-                Open Discovery Studio <ChevronRight className="h-4 w-4" />
-              </Link>
-            ) : null}
-          </GlassCard>
-        </div>
+                    {otherBlockers.map((check) => (
+                      <div key={check.code} className="rounded-xl border border-rose-100 bg-rose-50/65 p-3">
+                        <p className="text-[13px] font-semibold text-rose-900">{check.label}</p>
+                        <p className="mt-1 text-[12px] leading-relaxed text-rose-800">{check.details}</p>
+                        {check.requirementIds.slice(0, 2).map((id) => (
+                          <Link
+                            key={id}
+                            href={`/dashboard/requirements?projectId=${encodeURIComponent(projectId)}&requirementId=${encodeURIComponent(id)}`}
+                            className="mt-1.5 flex items-center gap-1 text-[11.5px] font-bold text-[#4F46E5] hover:underline"
+                          >
+                            <span className="line-clamp-1">
+                              {requirementById.get(id)?.description ?? "Review requirement"}
+                            </span>
+                            <ChevronRight className="h-3.5 w-3.5 shrink-0" />
+                          </Link>
+                        ))}
+                      </div>
+                    ))}
+                  </>
+                );
+              })()}
+            </div>
+          )}
+        </GlassCard>
       </div>
     </>
   );
@@ -407,9 +582,9 @@ function ReadinessContent({
 function LoadingScreen({ text, compact = false }: { text: string; compact?: boolean }) {
   return (
     <div
-      className={`flex items-center justify-center gap-2 text-sm text-[#526080] ${compact ? "min-h-[220px]" : "min-h-dvh"}`}
+      className={`flex items-center justify-center gap-2 text-sm text-[#64748B] ${compact ? "min-h-[220px]" : "min-h-dvh"}`}
     >
-      <Loader2 className="h-5 w-5 animate-spin text-[#7047EB]" />
+      <Loader2 className="h-5 w-5 animate-spin text-[#4F46E5]" />
       {text}
     </div>
   );
@@ -419,9 +594,9 @@ function AuthScreen() {
   return (
     <div className="flex min-h-dvh items-center justify-center bg-[#f6f8ff] p-6">
       <GlassCard strong className="max-w-md p-8 text-center">
-        <LogIn className="mx-auto h-9 w-9 text-[#7047EB]" />
-        <h1 className="mt-3 text-xl font-bold text-[#10152E]">Sign in to view readiness</h1>
-        <p className="mt-2 text-sm text-[#526080]">Project readiness is available to authorized workspace members.</p>
+        <LogIn className="mx-auto h-9 w-9 text-[#4F46E5]" />
+        <h1 className="mt-3 text-xl font-bold text-[#0F172A]">Sign in to view readiness</h1>
+        <p className="mt-2 text-sm text-[#64748B]">Project readiness is available to authorized workspace members.</p>
         <GradientButton
           className="mt-5"
           onClick={() => {

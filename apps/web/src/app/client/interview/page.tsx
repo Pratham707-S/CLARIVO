@@ -17,6 +17,7 @@ import {
   HelpCircle,
   Loader2,
   Menu,
+  MessageCircle,
   Mic,
   MicOff,
   Paperclip,
@@ -32,7 +33,7 @@ import { GradientButton } from "@/components/dashboard/glass-primitives";
 import { ClientSidebar } from "@/components/client/ClientSidebar";
 import { MarkdownMessage } from "@/components/client/MarkdownMessage";
 import { publicIntakeApi } from "@/lib/api/intake-endpoints";
-import { clarivoApi } from "@/lib/api/endpoints";
+import { clarivoApi, type ProjectSummary } from "@/lib/api/endpoints";
 import { projectPortalApi } from "@/lib/api/portal-endpoints";
 import { ClarivoApiError } from "@/lib/api/errors";
 import {
@@ -53,6 +54,7 @@ import {
 } from "@/lib/client/intake-session-store";
 import type { InterviewInterpretation } from "@clarivo/contracts";
 import { cn } from "@/lib/utils/cn";
+import { selectClientProject } from "@/lib/client/select-client-project";
 
 interface SpeechRecognitionEventLike {
   results: {
@@ -108,6 +110,10 @@ function deriveProjectName(text: string): string {
   return words.length > 60 ? `${words.slice(0, 57)}...` : words;
 }
 
+function priorityLabel(priority: string): string {
+  return priority === "HIGH" ? "Important" : priority === "LOW" ? "Optional" : "Helpful to decide";
+}
+
 export default function ClientInterviewPage() {
   const router = useRouter();
   const prefersReducedMotion = useReducedMotion();
@@ -119,6 +125,7 @@ export default function ClientInterviewPage() {
 
   const [initializing, setInitializing] = useState(true);
   const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null);
+  const [authenticatedProject, setAuthenticatedProject] = useState<ProjectSummary | null>(null);
   const [stored, setStored] = useState<StoredIntakeSession | null>(null);
   const [session, setSession] = useState<InterviewSessionView | null>(null);
   const [requirements, setRequirements] = useState<ClientRequirement[]>([]);
@@ -131,9 +138,14 @@ export default function ClientInterviewPage() {
   const [attachments, setAttachments] = useState<Array<{ name: string; contentSnippet?: string }>>([]);
   const [listening, setListening] = useState(false);
   const [sending, setSending] = useState(false);
+  const sendingRef = useRef(false);
   const [completing, setCompleting] = useState(false);
   const [locallyPaused, setLocallyPaused] = useState(false);
+  const [telegramOpening, setTelegramOpening] = useState(false);
+  const [telegramLinkUrl, setTelegramLinkUrl] = useState<string | null>(null);
   const [quickOpen, setQuickOpen] = useState(false);
+  const [showJumpToLatest, setShowJumpToLatest] = useState(false);
+  const [messageStatusMap, setMessageStatusMap] = useState<Record<string, "sending" | "delivered" | "failed">>({});
   const [error, setError] = useState<{
     code?: string;
     message: string;
@@ -141,9 +153,48 @@ export default function ClientInterviewPage() {
     blocked?: boolean;
     needsAuth?: boolean;
   } | null>(null);
-  const [lastFailedMessage, setLastFailedMessage] = useState<string | null>(null);
+  const [lastFailedSubmission, setLastFailedSubmission] = useState<{
+    content: string;
+    idempotencyKey: string;
+    optimisticId: string;
+  } | null>(null);
 
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+
+  async function handleContinueOnTelegram() {
+    setTelegramOpening(true);
+    setError(null);
+    try {
+      const projectId = authenticatedProject?.id ?? session?.projectId ?? stored?.projectId;
+      if (isAuthenticated && projectId) {
+        const [link, status] = await Promise.all([
+          clarivoApi.projects.createClientTelegramLink(projectId, createIdempotencyKey("tg-link")),
+          clarivoApi.projects.status(),
+        ]);
+        const username = status.bot?.username ?? "GetClarivoBot";
+        const url = `https://t.me/${encodeURIComponent(username)}?start=${encodeURIComponent(link.telegram.token)}`;
+        setTelegramLinkUrl(url);
+        window.open(url, "_blank", "noopener,noreferrer");
+        return;
+      }
+
+      if (stored?.mode === "public" && stored.sessionToken) {
+        const res = await publicIntakeApi.telegramLinkFromSession(stored.sessionId, stored.sessionToken);
+        setTelegramLinkUrl(res.telegram.deepLink);
+        window.open(res.telegram.deepLink, "_blank", "noopener,noreferrer");
+        return;
+      }
+    } catch (cause) {
+      setError({
+        message:
+          cause instanceof ClarivoApiError
+            ? cause.message
+            : "Telegram is temporarily unavailable. You can continue right here on the website.",
+      });
+    } finally {
+      setTelegramOpening(false);
+    }
+  }
 
   const persistState = useCallback(
     (next: {
@@ -173,15 +224,81 @@ export default function ClientInterviewPage() {
     setInitializing(true);
     setError(null);
 
+    let authed = false;
     try {
       await clarivoApi.auth.me();
+      authed = true;
       setIsAuthenticated(true);
     } catch {
       setIsAuthenticated(false);
     }
 
+    const requestedProjectId =
+      typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("projectId") : null;
+
     const existing = loadStoredIntakeSession();
-    if (existing) {
+    const hasMatchingPublicSession =
+      existing?.mode === "public" &&
+      Boolean(existing.sessionToken) &&
+      (!requestedProjectId || existing.projectId === requestedProjectId);
+
+    if (authed && !hasMatchingPublicSession) {
+      try {
+        const projectsRes = await clarivoApi.projects.list(undefined, "client");
+        const clientProject = selectClientProject(projectsRes.projects, requestedProjectId);
+        if (clientProject) {
+          setAuthenticatedProject(clientProject);
+          const activeRes = await clientAuthenticatedApi.activeInterview(clientProject.id);
+          if (!activeRes.session) {
+            setStored(null);
+            setSession(null);
+            setRequirements([]);
+            setReport(null);
+            setLastInterpretation(null);
+            setMessages([]);
+            setInitializing(false);
+            return;
+          }
+
+          const activeSession = activeRes.session;
+          let loadedReqs: ClientRequirement[] = [];
+          try {
+            const viewRes = (await projectPortalApi.clientView(clientProject.id)) as ClientViewResponse;
+            loadedReqs = viewRes.requirements ?? [];
+          } catch {
+            // ignore
+          }
+
+          const history = await clientAuthenticatedApi.interviewHistory(clientProject.id, activeSession.id);
+          const loadedMessages = turnsToStoredMessages(history.turns);
+
+          const authSession: StoredIntakeSession = {
+            mode: "authenticated",
+            projectId: clientProject.id,
+            projectName: clientProject.name,
+            sessionId: activeSession.id,
+            session: activeSession,
+            requirements: loadedReqs,
+            report: null,
+            lastInterpretation: null,
+            messages: loadedMessages,
+            updatedAt: new Date().toISOString(),
+          };
+          setStored(authSession);
+          setSession(activeSession);
+          if (activeSession.status === "PAUSED") setLocallyPaused(true);
+          setRequirements(loadedReqs);
+          setMessages(loadedMessages);
+          saveStoredIntakeSession(authSession);
+          setInitializing(false);
+          return;
+        }
+      } catch {
+        // Fall through to stored session if client project lookup fails
+      }
+    }
+
+    if (existing && (!requestedProjectId || existing.projectId === requestedProjectId)) {
       setStored(existing);
       setSession(existing.session);
       setRequirements(existing.requirements);
@@ -191,12 +308,28 @@ export default function ClientInterviewPage() {
 
       if (existing.mode === "public" && existing.sessionToken) {
         try {
-          const fresh = (await publicIntakeApi.session(existing.sessionId, existing.sessionToken)) as {
-            session: InterviewSessionView;
+          const [fresh, viewRes] = await Promise.all([
+            publicIntakeApi.session(existing.sessionId, existing.sessionToken),
+            publicIntakeApi.clientView(existing.sessionId, existing.sessionToken).catch(() => null),
+          ]);
+          const hydratedMessages =
+            fresh.turns && fresh.turns.length > 0 ? turnsToStoredMessages(fresh.turns) : existing.messages;
+          const hydratedProjectName = viewRes?.project?.name ?? fresh.projectName ?? existing.projectName;
+          const hydratedRequirements = viewRes?.requirements ?? existing.requirements;
+          const updatedPublic: StoredIntakeSession = {
+            ...existing,
+            projectName: hydratedProjectName,
+            session: fresh.session,
+            requirements: hydratedRequirements,
+            messages: hydratedMessages,
+            updatedAt: new Date().toISOString(),
           };
+          setStored(updatedPublic);
           setSession(fresh.session);
+          setRequirements(hydratedRequirements);
+          setMessages(hydratedMessages);
           if (fresh.session.status === "PAUSED") setLocallyPaused(true);
-          saveStoredIntakeSession({ ...existing, session: fresh.session, updatedAt: new Date().toISOString() });
+          saveStoredIntakeSession(updatedPublic);
         } catch (err) {
           if (err instanceof ClarivoApiError && (err.status === 401 || err.status === 403)) {
             setError({
@@ -212,58 +345,7 @@ export default function ClientInterviewPage() {
       return;
     }
 
-    // Check authenticated client projects
-    try {
-      await clarivoApi.auth.me();
-      setIsAuthenticated(true);
-      const projectsRes = await clarivoApi.projects.list();
-      const clientProject = projectsRes.projects.find((p) => p.role === "CLIENT") ?? projectsRes.projects[0];
-      if (!clientProject) {
-        setInitializing(false);
-        return;
-      }
-
-      const activeRes = await clientAuthenticatedApi.activeInterview(clientProject.id);
-      if (!activeRes.session) {
-        setInitializing(false);
-        return;
-      }
-
-      const activeSession = activeRes.session;
-      let loadedReqs: ClientRequirement[] = [];
-      try {
-        const viewRes = (await projectPortalApi.clientView(clientProject.id)) as ClientViewResponse;
-        loadedReqs = viewRes.requirements ?? [];
-      } catch {
-        // User may be OWNER rather than CLIENT
-      }
-
-      const history = await clientAuthenticatedApi.interviewHistory(clientProject.id, activeSession.id);
-      const loadedMessages = turnsToStoredMessages(history.turns);
-
-      const authSession: StoredIntakeSession = {
-        mode: "authenticated",
-        sessionId: activeSession.id,
-        projectId: clientProject.id,
-        projectName: clientProject.name,
-        session: activeSession,
-        requirements: loadedReqs,
-        report: null,
-        lastInterpretation: (activeSession.summary?.lastInterpretation as InterviewInterpretation | undefined) ?? null,
-        messages: loadedMessages,
-        updatedAt: new Date().toISOString(),
-      };
-
-      setStored(authSession);
-      setSession(activeSession);
-      setRequirements(loadedReqs);
-      setMessages(loadedMessages);
-      saveStoredIntakeSession(authSession);
-    } catch {
-      // No active session yet — show empty ChatGPT-style welcome state
-    } finally {
-      setInitializing(false);
-    }
+    setInitializing(false);
   }, []);
 
   useEffect(() => {
@@ -364,14 +446,16 @@ export default function ClientInterviewPage() {
       setSending(true);
       setError(null);
       try {
-        const projectName = deriveProjectName(combinedContent);
-        const { project } = await clarivoApi.projects.create(projectName, createIdempotencyKey("proj"));
+        const project = authenticatedProject;
+        const projectName = project?.name ?? deriveProjectName(combinedContent);
+        const targetProject =
+          project ?? (await clarivoApi.projects.create(projectName, createIdempotencyKey("proj"))).project;
         const { session: createdSession } = await clientAuthenticatedApi.createInterview(
-          project.id,
+          targetProject.id,
           createIdempotencyKey("int"),
         );
         const responsePayload = await clientAuthenticatedApi.submitInterviewResponse(
-          project.id,
+          targetProject.id,
           createdSession.id,
           { content: combinedContent, expectedStateVersion: createdSession.stateVersion },
           createIdempotencyKey("msg-init"),
@@ -406,8 +490,8 @@ export default function ClientInterviewPage() {
         const nextStored: StoredIntakeSession = {
           mode: "authenticated",
           sessionId: responsePayload.session.id,
-          projectId: project.id,
-          projectName: project.name,
+          projectId: targetProject.id,
+          projectName: targetProject.name,
           session: responsePayload.session,
           requirements: responsePayload.requirements ?? [],
           report: responsePayload.report ?? null,
@@ -435,11 +519,11 @@ export default function ClientInterviewPage() {
         setSending(false);
       }
     },
-    [isAuthenticated],
+    [authenticatedProject, isAuthenticated],
   );
 
   const sendMessage = useCallback(
-    async (text: string) => {
+    async (text: string, retryIdempotencyKey?: string) => {
       const trimmed = text.trim();
       const attachmentText = attachments
         .map((a) =>
@@ -448,7 +532,7 @@ export default function ClientInterviewPage() {
         .join("");
       const combinedContent = `${trimmed}${attachmentText}`.trim();
 
-      if (!combinedContent || sending || locallyPaused) return;
+      if (!combinedContent || sending || sendingRef.current || locallyPaused) return;
 
       // Empty state: start new conversation
       if (!stored || !session) {
@@ -456,46 +540,70 @@ export default function ClientInterviewPage() {
         return;
       }
 
-      if (session.status !== "ACTIVE") return;
+      if (session.status !== "ACTIVE" && session.status !== "NEEDS_HUMAN_REVIEW") {
+        setError({
+          code: "INTERVIEW_NOT_ACTIVE",
+          message: "This interview is paused or complete. Resume it before sending another message.",
+        });
+        return;
+      }
 
+      sendingRef.current = true;
       setSending(true);
       setQuickOpen(false);
       setError(null);
-      setLastFailedMessage(null);
 
-      const optimisticId = `client-opt-${Date.now()}`;
+      const matchedFailed =
+        lastFailedSubmission &&
+        (retryIdempotencyKey === lastFailedSubmission.idempotencyKey || combinedContent === lastFailedSubmission.content)
+          ? lastFailedSubmission
+          : null;
+      const existingOptimistic = matchedFailed
+        ? messages.some((m) => m.id === matchedFailed.optimisticId)
+        : false;
+      const optimisticId = existingOptimistic && matchedFailed ? matchedFailed.optimisticId : `client-opt-${Date.now()}`;
+      const idempotencyKey = retryIdempotencyKey ?? matchedFailed?.idempotencyKey ?? createIdempotencyKey("msg");
       const now = new Date().toISOString();
-      const optimisticMsg: StoredIntakeMessage = {
-        id: optimisticId,
-        role: "CLIENT",
-        content: combinedContent,
-        createdAt: now,
-      };
 
-      const nextMessages = [...messages, optimisticMsg];
-      setMessages(nextMessages);
+      setLastFailedSubmission(null);
       setDraft("");
       setAttachments([]);
+      setMessageStatusMap((prev) => ({ ...prev, [optimisticId]: "sending" }));
 
-      const idempotencyKey = createIdempotencyKey("msg");
+      const nextMessages = existingOptimistic
+        ? messages
+        : [
+            ...messages,
+            {
+              id: optimisticId,
+              role: "CLIENT" as const,
+              content: combinedContent,
+              createdAt: now,
+            },
+          ];
+      if (!existingOptimistic) {
+        setMessages(nextMessages);
+      }
 
       try {
-        let payload: PublicIntakeResponsePayload;
+        let payload: PublicIntakeResponsePayload & { analysisStatus?: "SUCCEEDED" | "FAILED" | "IN_PROGRESS" };
         if (stored.mode === "public" && stored.sessionToken) {
           payload = (await publicIntakeApi.message(
             stored.sessionId,
             stored.sessionToken,
             { content: combinedContent, expectedStateVersion: session.stateVersion },
             idempotencyKey,
-          )) as PublicIntakeResponsePayload;
+          )) as PublicIntakeResponsePayload & { analysisStatus?: "SUCCEEDED" | "FAILED" | "IN_PROGRESS" };
         } else {
-          payload = await clientAuthenticatedApi.submitInterviewResponse(
+          payload = (await clientAuthenticatedApi.submitInterviewResponse(
             stored.projectId,
             stored.sessionId,
             { content: combinedContent, expectedStateVersion: session.stateVersion },
             idempotencyKey,
-          );
+          )) as PublicIntakeResponsePayload & { analysisStatus?: "SUCCEEDED" | "FAILED" | "IN_PROGRESS" };
         }
+
+        setMessageStatusMap((prev) => ({ ...prev, [optimisticId]: "delivered" }));
 
         const interpretation = payload.response?.interpretation ?? null;
         const assistantContent =
@@ -521,6 +629,7 @@ export default function ClientInterviewPage() {
         setReport(payload.report ?? report);
         setLastInterpretation(interpretation);
         setMessages(finalMessages);
+        setLastFailedSubmission(null);
 
         persistState({
           base: stored,
@@ -531,25 +640,73 @@ export default function ClientInterviewPage() {
           messages: finalMessages,
         });
       } catch (err) {
-        setMessages(messages);
+        setMessageStatusMap((prev) => ({ ...prev, [optimisticId]: "failed" }));
         setDraft(trimmed);
-        setLastFailedMessage(trimmed);
+        setLastFailedSubmission({ content: combinedContent, idempotencyKey, optimisticId });
+
+        const tryReconcileFromServer = async (): Promise<boolean> => {
+          try {
+            let refreshedSession: InterviewSessionView;
+            let serverTurns: Parameters<typeof turnsToStoredMessages>[0] = [];
+            if (stored.mode === "public" && stored.sessionToken) {
+              const reloaded = await publicIntakeApi.session(stored.sessionId, stored.sessionToken);
+              refreshedSession = reloaded.session;
+              serverTurns = reloaded.turns ?? [];
+            } else {
+              const [reloaded, history] = await Promise.all([
+                clientAuthenticatedApi.interview(stored.projectId, stored.sessionId),
+                clientAuthenticatedApi.interviewHistory(stored.projectId, stored.sessionId),
+              ]);
+              refreshedSession = reloaded.session;
+              serverTurns = history.turns ?? [];
+            }
+            setSession(refreshedSession);
+            const persistedClientTurn = serverTurns.some(
+              (turn) => turn.role === "CLIENT" && turn.content.trim() === combinedContent,
+            );
+            if (persistedClientTurn) {
+              const reconciledMessages = turnsToStoredMessages(serverTurns);
+              setMessages(reconciledMessages);
+              setDraft("");
+              setLastFailedSubmission(null);
+              persistState({
+                base: stored,
+                session: refreshedSession,
+                requirements,
+                report,
+                lastInterpretation,
+                messages: reconciledMessages,
+              });
+              return true;
+            }
+          } catch {
+            // Fall through to standard retryable error handling.
+          }
+          return false;
+        };
 
         if (err instanceof ClarivoApiError) {
-          if (err.code === "INTERVIEW_STATE_CONFLICT" || err.status === 409) {
-            if (stored.mode === "public" && stored.sessionToken) {
-              try {
-                const reloaded = (await publicIntakeApi.session(stored.sessionId, stored.sessionToken)) as {
-                  session: InterviewSessionView;
-                };
-                setSession(reloaded.session);
-              } catch {
-                // ignore
-              }
+          if (
+            err.code === "INTERVIEW_STATE_CONFLICT" ||
+            err.code === "INTERVIEW_RESPONSE_IN_PROGRESS" ||
+            err.code === "REQUEST_TIMEOUT"
+          ) {
+            const reconciled = await tryReconcileFromServer();
+            if (reconciled) {
+              setError(null);
+              return;
             }
+          }
+          if (err.code === "INTERVIEW_STATE_CONFLICT") {
             setError({
               code: err.code,
-              message: "The session state was updated. We refreshed your session — please retry sending your message.",
+              message: "The session state was updated. We refreshed your session — click Retry to send.",
+              retryable: true,
+            });
+          } else if (err.code === "INTERVIEW_RESPONSE_IN_PROGRESS") {
+            setError({
+              code: err.code,
+              message: "Your previous message is still being processed. Wait a moment, then click Retry.",
               retryable: true,
             });
           } else if (err.status === 401 || err.status === 403) {
@@ -558,10 +715,16 @@ export default function ClientInterviewPage() {
               message: "Your intake session is invalid or expired. Please request a new authorized link.",
               blocked: true,
             });
-          } else if (err.status === 503 || err.code.startsWith("AI_")) {
+          } else if (
+            err.code === "REQUEST_TIMEOUT" ||
+            err.status === 502 ||
+            err.status === 503 ||
+            err.code === "INVALID_AI_OUTPUT" ||
+            err.code.startsWith("AI_")
+          ) {
             setError({
               code: err.code,
-              message: "CLARIVO AI is temporarily unavailable. Your message is preserved — click Retry to send it.",
+              message: "We couldn't finish processing that message right now. Your draft is preserved — click Retry.",
               retryable: true,
             });
           } else {
@@ -574,6 +737,7 @@ export default function ClientInterviewPage() {
           });
         }
       } finally {
+        sendingRef.current = false;
         setSending(false);
       }
     },
@@ -612,7 +776,7 @@ export default function ClientInterviewPage() {
           role: "ASSISTANT",
           content: updatedSession.currentQuestion
             ? `No problem, we can revisit that later. Next question: ${updatedSession.currentQuestion.question}`
-            : "No problem, we've skipped that question for now.",
+            : "No problem, we left that decision open so it does not look confirmed. You can return to it from Your Next Steps.",
           createdAt: new Date().toISOString(),
           questionPrompt: updatedSession.currentQuestion?.question ?? null,
           questionPriority: updatedSession.currentQuestion?.priority ?? null,
@@ -631,6 +795,43 @@ export default function ClientInterviewPage() {
         setError({
           message: err instanceof ClarivoApiError ? err.message : "Could not skip question right now.",
         });
+      } finally {
+        setSending(false);
+      }
+      return;
+    }
+
+    if (stored.mode === "public" && stored.sessionToken) {
+      setSending(true);
+      setError(null);
+      try {
+        const updatedSession = (await publicIntakeApi.skipQuestion(stored.sessionId, stored.sessionToken, {
+          reason: "Client selected I will decide later",
+          expectedStateVersion: session.stateVersion,
+        })) as InterviewSessionView;
+        setSession(updatedSession);
+        const sysMsg: StoredIntakeMessage = {
+          id: `skip-${Date.now()}`,
+          role: "ASSISTANT",
+          content: updatedSession.currentQuestion
+            ? `No problem, we can revisit that later. Next question: ${updatedSession.currentQuestion.question}`
+            : "No problem, we left that decision open so it does not look confirmed. You can return to it from Your Next Steps.",
+          createdAt: new Date().toISOString(),
+          questionPrompt: updatedSession.currentQuestion?.question ?? null,
+          questionPriority: updatedSession.currentQuestion?.priority ?? null,
+        };
+        const nextMessages = [...messages, sysMsg];
+        setMessages(nextMessages);
+        persistState({
+          base: stored,
+          session: updatedSession,
+          requirements,
+          report,
+          lastInterpretation,
+          messages: nextMessages,
+        });
+      } catch (err) {
+        setError({ message: err instanceof ClarivoApiError ? err.message : "Could not skip question right now." });
       } finally {
         setSending(false);
       }
@@ -704,6 +905,7 @@ export default function ClientInterviewPage() {
           compact
           projectName={stored?.projectName ?? "New Project"}
           interviewStatus={locallyPaused ? "PAUSED" : (session?.status ?? null)}
+          selectedProjectId={authenticatedProject?.id ?? session?.projectId ?? stored?.projectId ?? null}
         />
       </div>
 
@@ -716,6 +918,8 @@ export default function ClientInterviewPage() {
               compact
               projectName={stored?.projectName ?? "New Project"}
               interviewStatus={locallyPaused ? "PAUSED" : (session?.status ?? null)}
+              selectedProjectId={authenticatedProject?.id ?? session?.projectId ?? stored?.projectId ?? null}
+              onNavigate={() => setMobileNavOpen(false)}
             />
             <button
               type="button"
@@ -732,8 +936,8 @@ export default function ClientInterviewPage() {
       {/* Main Content Area */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         {/* Top Header */}
-        <header className="flex shrink-0 items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-3">
+        <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-4 py-2.5 sm:px-6">
+          <div className="flex min-w-0 items-center gap-2.5">
             <button
               type="button"
               aria-label="Open navigation"
@@ -742,21 +946,24 @@ export default function ClientInterviewPage() {
             >
               <Menu className="h-4 w-4" />
             </button>
-            <div className="flex items-center gap-2.5">
-              <div className="hidden h-9 w-9 items-center justify-center rounded-[11px] border border-white/90 bg-white/85 text-[#5b3fd6] shadow-xs sm:flex">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <div className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-[11px] border border-white/90 bg-white/85 text-[#5b3fd6] shadow-xs sm:flex">
                 <FolderKanban className="h-4.5 w-4.5" />
               </div>
-              <div>
-                <h1 className="max-w-[180px] truncate text-[15px] font-bold text-[#0f172a] sm:max-w-[240px]">
+              <div className="min-w-0">
+                <h1
+                  data-tour-target="client-interview-question"
+                  className="max-w-[160px] truncate text-[14.5px] font-bold text-[#0f172a] sm:max-w-[240px]"
+                >
                   {stored?.projectName ?? "AI Discovery"}
                 </h1>
-                <p className="text-[11.5px] font-medium text-[#64748b]">AI Project Discovery</p>
+                <p className="hidden text-[11.5px] font-medium text-[#64748b] sm:block">AI Project Discovery</p>
               </div>
             </div>
           </div>
 
           {/* 5-Stage Progress Stepper */}
-          <nav aria-label="Discovery progress" className="hidden items-start md:flex">
+          <nav data-tour-target="client-interview-heading" aria-label="Discovery progress" className="hidden items-start xl:flex">
             {PIPELINE_STEPS.map((label, idx) => {
               const done = idx < activeStepIndex;
               const current = idx === activeStepIndex;
@@ -802,7 +1009,26 @@ export default function ClientInterviewPage() {
           </nav>
 
           {/* Right Controls */}
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+            {!isCompleted &&
+            ((isAuthenticated && (authenticatedProject?.id || session?.projectId || stored?.projectId)) ||
+              (stored?.mode === "public" && Boolean(stored.sessionToken))) ? (
+              <button
+                type="button"
+                disabled={telegramOpening}
+                onClick={() => void handleContinueOnTelegram()}
+                aria-label="Continue on Telegram"
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#bfdbfe] bg-[#eff6ff] px-2.5 py-1.5 text-[12px] font-semibold text-[#1d4ed8] shadow-xs transition hover:bg-[#dbeafe] disabled:opacity-60 sm:px-3"
+              >
+                {telegramOpening ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <MessageCircle className="h-3.5 w-3.5" />
+                )}
+                <span className="hidden md:inline">Continue on Telegram</span>
+                <span className="sm:hidden">Telegram</span>
+              </button>
+            ) : null}
             {hasActiveConversation && !isCompleted ? (
               <>
                 <button
@@ -820,6 +1046,7 @@ export default function ClientInterviewPage() {
 
                 <GradientButton
                   size="sm"
+                  data-tour-target="client-finish-discovery"
                   className="rounded-full"
                   disabled={completing || sending || session?.status !== "ACTIVE"}
                   onClick={() => void handleFinishDiscovery()}
@@ -851,6 +1078,43 @@ export default function ClientInterviewPage() {
             </Link>
           </div>
         </header>
+
+        {telegramLinkUrl ? (
+          <div className="mx-4 mb-2 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#bfdbfe] bg-[#eff6ff]/95 px-4 py-2.5 text-[12.5px] text-[#1e3a8a] sm:mx-6">
+            <div className="flex flex-wrap items-center gap-2">
+              <MessageCircle className="h-4 w-4 shrink-0 text-[#2563EB]" />
+              <span>
+                Telegram link ready (valid for 15 minutes):{" "}
+                <a
+                  href={telegramLinkUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-semibold underline hover:text-[#1d4ed8]"
+                >
+                  Open @GetClarivoBot in Telegram
+                </a>
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void bootstrap()}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-[#93c5fd] bg-white px-2.5 py-1 text-[11.5px] font-semibold text-[#1d4ed8] hover:bg-blue-50"
+              >
+                <RefreshCw className="h-3 w-3" />
+                <span>Sync messages</span>
+              </button>
+              <button
+                type="button"
+                aria-label="Dismiss Telegram link"
+                onClick={() => setTelegramLinkUrl(null)}
+                className="cursor-pointer rounded-full p-1 text-[#1d4ed8] hover:bg-blue-100"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        ) : null}
 
         {/* Workspace Body: Full-Width ChatGPT Conversation */}
         <div className="grid min-h-0 flex-1 grid-cols-1 px-4 pb-4 sm:px-6 sm:pb-5">
@@ -886,7 +1150,8 @@ export default function ClientInterviewPage() {
                     Let&apos;s discover your project
                   </h2>
                   <p className="mx-auto mt-2 max-w-lg text-[14.5px] leading-relaxed text-[#475569]">
-                    Tell me about your idea, and I&apos;ll help you turn it into a clear project plan.
+                    Tell me about your idea in your own words. I&apos;ll explain each question, keep your answers saved,
+                    and show you what still needs a decision.
                   </p>
 
                   {/* Centered Prompt Composer */}
@@ -1054,7 +1319,13 @@ export default function ClientInterviewPage() {
 
                 {isCompleted ? (
                   <div className="flex items-center justify-between border-b border-emerald-200 bg-emerald-50/90 px-5 py-2.5 text-[12.5px] text-emerald-900">
-                    <span className="font-medium">Discovery completed! Your draft project report is processing.</span>
+                    <span className="font-medium">
+                      {report?.status === "SUCCEEDED"
+                        ? "Discovery completed! Your project report and brief are ready."
+                        : report?.status === "FAILED"
+                          ? "Discovery completed! Report generation encountered an issue — retry from Dashboard."
+                          : "Discovery completed! Your draft project report is processing."}
+                    </span>
                     <div className="flex items-center gap-3">
                       <Link href="/client/summary" className="font-bold text-emerald-800 underline">
                         Summary
@@ -1067,11 +1338,28 @@ export default function ClientInterviewPage() {
                 ) : null}
 
                 {/* Spacious Scrollable Conversation Stream */}
-                <div ref={messagesScrollRef} className="flex-1 overflow-y-auto px-4 py-6 sm:px-6">
+                <div
+                  ref={messagesScrollRef}
+                  onScroll={(e) => {
+                    const el = e.currentTarget;
+                    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+                    setShowJumpToLatest(!nearBottom);
+                  }}
+                  className="relative flex-1 overflow-y-auto px-4 py-6 sm:px-6"
+                >
                   <div className="mx-auto max-w-[760px] space-y-6">
+                    <div className="rounded-2xl border border-white/90 bg-white/75 px-4 py-3 text-[12px] leading-relaxed text-[#475569] shadow-2xs">
+                      <span className="font-bold text-[#0f172a]">How AI Discovery works: </span>
+                      Answer in plain language — each reply extracts structured requirements for your developer in real time. Messages show{" "}
+                      <span className="font-semibold text-[#1e293b]">Sending</span>,{" "}
+                      <span className="font-semibold text-emerald-700">Delivered</span>, or{" "}
+                      <span className="font-semibold text-rose-700">Retry</span> if a slow connection occurs, and{" "}
+                      <span className="font-semibold text-[#1e293b]">Finish Discovery</span> prepares your summary &amp; brief.
+                    </div>
                     <AnimatePresence initial={false}>
                       {messages.map((msg) => {
                         const isClient = msg.role === "CLIENT";
+                        const delivery = messageStatusMap[msg.id];
                         if (isClient) {
                           return (
                             <motion.div
@@ -1081,11 +1369,20 @@ export default function ClientInterviewPage() {
                               transition={{ duration: 0.2 }}
                               className="flex flex-col items-end"
                             >
-                              <div className="max-w-[82%] rounded-[20px] rounded-br-[6px] bg-[linear-gradient(135deg,#4F46E5_0%,#7C3AED_100%)] px-4 py-3 text-[14.5px] leading-relaxed text-white shadow-[0_8px_20px_-8px_rgba(79,70,229,0.45)] sm:max-w-[74%]">
-                                <p className="whitespace-pre-wrap">{msg.content}</p>
+                              <div className="max-w-[82%] break-words rounded-[20px] rounded-br-[6px] bg-[linear-gradient(135deg,#4F46E5_0%,#7C3AED_100%)] px-4 py-3 text-[14.5px] leading-relaxed text-white shadow-[0_8px_20px_-8px_rgba(79,70,229,0.45)] sm:max-w-[74%]">
+                                <p className="whitespace-pre-wrap break-words">{msg.content}</p>
                               </div>
-                              <span className="mt-1 pr-1 text-[10.5px] text-[#94a3b8]">
-                                {new Date(msg.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                              <span className="mt-1 flex items-center gap-2 pr-1 text-[10.5px] text-[#94a3b8]">
+                                {delivery === "sending" ? (
+                                  <span className="text-[#4F46E5]">Sending...</span>
+                                ) : delivery === "failed" ? (
+                                  <span className="font-semibold text-rose-600">Failed to send</span>
+                                ) : delivery === "delivered" ? (
+                                  <span className="text-emerald-600">Delivered</span>
+                                ) : null}
+                                <span>
+                                  {new Date(msg.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                                </span>
                               </span>
                             </motion.div>
                           );
@@ -1136,31 +1433,46 @@ export default function ClientInterviewPage() {
                           <div className="flex-1">
                             <div className="flex items-center justify-between gap-2">
                               <span className="text-[11px] font-bold tracking-wide text-[#5b21b6] uppercase">
-                                Clarification Question
+                                One question to make the plan clearer
                               </span>
                               <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">
-                                {session.currentQuestion.priority}
+                                {priorityLabel(session.currentQuestion.priority)}
                               </span>
                             </div>
                             <p className="mt-1 text-[14px] font-semibold text-[#0f172a]">
                               {session.currentQuestion.question}
                             </p>
                             <div className="mt-3 flex flex-wrap gap-2">
-                              <button
-                                type="button"
-                                onClick={() => void sendMessage("Yes, I need this for my project.")}
-                                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[linear-gradient(135deg,#2563EB_0%,#7C3AED_100%)] px-3.5 py-1.5 text-[12px] font-semibold text-white shadow-xs transition hover:brightness-105"
-                              >
-                                <Check className="h-3.5 w-3.5" />
-                                <span>Yes, I need this</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => void sendMessage("No, this is not required for my project.")}
-                                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 py-1.5 text-[12px] font-semibold text-[#334155] transition hover:bg-slate-50"
-                              >
-                                <span>Not required</span>
-                              </button>
+                              {(() => {
+                                const q = session.currentQuestion.question.trim();
+                                const startsBooleanVerb =
+                                  /^(do|does|did|would|will|should|can|could|is|are|have|has)\b/i.test(q);
+                                const isOpenEndedRequest =
+                                  /\b(what|which|who|where|when|how|why)\b/i.test(q) ||
+                                  /^(can|could|would|will)\s+you\s+(tell|share|describe|explain|specify|list|clarify|provide|walk|let)\b/i.test(
+                                    q,
+                                  );
+                                const isEitherOr = /\bor\b/i.test(q);
+                                return startsBooleanVerb && !isOpenEndedRequest && !isEitherOr;
+                              })() ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => void sendMessage("Yes, I need this for my project.")}
+                                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[linear-gradient(135deg,#2563EB_0%,#7C3AED_100%)] px-3.5 py-1.5 text-[12px] font-semibold text-white shadow-xs transition hover:brightness-105"
+                                  >
+                                    <Check className="h-3.5 w-3.5" />
+                                    <span>Yes, I need this</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => void sendMessage("No, this is not required for my project.")}
+                                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 py-1.5 text-[12px] font-semibold text-[#334155] transition hover:bg-slate-50"
+                                  >
+                                    <span>Not required</span>
+                                  </button>
+                                </>
+                              ) : null}
                               <button
                                 type="button"
                                 onClick={() =>
@@ -1178,7 +1490,7 @@ export default function ClientInterviewPage() {
                                 onClick={() => void handleSkipQuestion()}
                                 className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-[12px] font-medium text-[#64748b] transition hover:bg-slate-100"
                               >
-                                <span>Skip / Not sure</span>
+                                <span>I&apos;ll decide later</span>
                               </button>
                             </div>
                           </div>
@@ -1211,16 +1523,35 @@ export default function ClientInterviewPage() {
                       <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" />
                       <span>{error.message}</span>
                     </div>
-                    {error.retryable && lastFailedMessage ? (
+                    {error.retryable && lastFailedSubmission ? (
                       <button
                         type="button"
-                        onClick={() => void sendMessage(lastFailedMessage)}
+                        onClick={() =>
+                          void sendMessage(lastFailedSubmission.content, lastFailedSubmission.idempotencyKey)
+                        }
                         className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1 text-[11.5px] font-semibold text-white hover:bg-rose-700"
                       >
                         <RefreshCw className="h-3 w-3" />
                         <span>Retry</span>
                       </button>
                     ) : null}
+                  </div>
+                ) : null}
+
+                {/* Floating Jump to Latest button when user scrolls up */}
+                {showJumpToLatest ? (
+                  <div className="flex justify-center pb-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+                        setShowJumpToLatest(false);
+                      }}
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#ddd6fe] bg-white/95 px-3.5 py-1 text-[11.5px] font-semibold text-[#4F46E5] shadow-md hover:bg-indigo-50"
+                    >
+                      <ChevronDown className="h-3.5 w-3.5" />
+                      <span>Jump to Latest</span>
+                    </button>
                   </div>
                 ) : null}
 
@@ -1269,6 +1600,10 @@ export default function ClientInterviewPage() {
 
                       <textarea
                         ref={composerRef}
+                        data-tour-target="client-interview-composer"
+                        data-tour-corroborated={
+                          !sending && messages.some((t) => t.role === "CLIENT") ? "step-10" : undefined
+                        }
                         rows={2}
                         disabled={isInputDisabled}
                         value={draft}
@@ -1288,6 +1623,9 @@ export default function ClientInterviewPage() {
                         }
                         className="w-full resize-none bg-transparent px-2.5 py-1 text-[14px] text-[#0f172a] placeholder:text-[#94a3b8] focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
                       />
+                      {!sending && messages.filter((t) => t.role === "CLIENT").length >= 2 ? (
+                        <span data-tour-corroborated="step-15" className="sr-only" />
+                      ) : null}
                       <div className="mt-1 flex items-center justify-between gap-2 pt-1.5">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <button
@@ -1339,6 +1677,7 @@ export default function ClientInterviewPage() {
 
                         <button
                           type="submit"
+                          data-tour-target="client-interview-send"
                           disabled={isInputDisabled || (!draft.trim() && attachments.length === 0)}
                           aria-label="Send message"
                           className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[linear-gradient(135deg,#2563EB_0%,#7C3AED_100%)] text-white shadow-[0_8px_18px_-6px_rgba(124,58,237,0.55)] transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-45"

@@ -5,14 +5,19 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   AlertCircle,
+  ArrowRight,
   Compass,
   Copy,
   FolderKanban,
+  HelpCircle,
+  ListChecks,
   Loader2,
   Lock,
   LogIn,
+  MessageSquare,
   MessageSquarePlus,
   RefreshCw,
+  ShieldAlert,
   Sparkles,
   X,
 } from "lucide-react";
@@ -22,6 +27,10 @@ import { DashboardShell } from "@/components/dashboard/DashboardShell";
 import { DASHBOARD_NAV_ITEMS, type DashboardNavId } from "@/components/dashboard/DashboardSidebar";
 import type { RequirementChangeItem } from "@/components/dashboard/RequirementsAndActivityRow";
 import { GlassCard, GradientButton } from "@/components/dashboard/glass-primitives";
+import {
+  getStoredDeveloperProjectId,
+  setStoredDeveloperProjectId,
+} from "@/lib/developer/selected-project";
 import {
   clarivoApi,
   type AuthUser,
@@ -67,6 +76,7 @@ export function DiscoveryStudioClient() {
   const projectsRef = useRef<ProjectSummary[]>([]);
   projectsRef.current = projects;
   const requestSeqRef = useRef(0);
+  const autoAnalyzedProjectsRef = useRef<Set<string>>(new Set());
 
   const [messages, setMessages] = useState<ProjectSourceMessage[]>([]);
   const [requirements, setRequirements] = useState<ProjectRequirementItem[]>([]);
@@ -76,6 +86,7 @@ export function DiscoveryStudioClient() {
   const [requirementChanges, setRequirementChanges] = useState<RequirementChangeItem[]>([]);
 
   const [activeFilter, setActiveFilter] = useState<ClassificationFilter>("ALL");
+  const [activeTab, setActiveTab] = useState<"requirements" | "clarifications" | "conflicts" | "sources">("requirements");
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedRequirement, setSelectedRequirement] = useState<ProjectRequirementItem | null>(null);
   const [conversationOpen, setConversationOpen] = useState(false);
@@ -98,12 +109,42 @@ export function DiscoveryStudioClient() {
       if (signal?.aborted || reqSeq !== requestSeqRef.current) return;
 
       const loadedMessages = detailRes.project.messages ?? [];
-      const loadedRequirements = reqRes.requirements;
+      let loadedRequirements = reqRes.requirements;
+      let loadedClarifications = clarRes.clarifications;
+      let loadedConflicts = confRes.conflicts;
+      let loadedOverview = ovRes;
+
+      if (
+        loadedMessages.length > 0 &&
+        loadedRequirements.length === 0 &&
+        !autoAnalyzedProjectsRef.current.has(projectId)
+      ) {
+        autoAnalyzedProjectsRef.current.add(projectId);
+        try {
+          await clarivoApi.projects.runAnalysis(projectId, makeIdempotencyKey("discovery-auto-analysis"));
+          if (signal?.aborted || reqSeq !== requestSeqRef.current) return;
+          const [nextReqRes, nextClarRes, nextConfRes, nextOvRes] = await Promise.all([
+            clarivoApi.projects.requirements(projectId, signal),
+            clarivoApi.projects.clarifications(projectId, signal),
+            clarivoApi.projects.conflicts(projectId, signal),
+            projectPortalApi.overview(projectId, signal),
+          ]);
+          if (signal?.aborted || reqSeq !== requestSeqRef.current) return;
+          loadedRequirements = nextReqRes.requirements;
+          loadedClarifications = nextClarRes.clarifications;
+          loadedConflicts = nextConfRes.conflicts;
+          loadedOverview = nextOvRes;
+        } catch (analysisErr) {
+          if (analysisErr instanceof DOMException && analysisErr.name === "AbortError") return;
+          // Keep discovery view responsive even if background extraction could not run.
+        }
+      }
+
       setMessages(loadedMessages);
       setRequirements(loadedRequirements);
-      setClarifications(clarRes.clarifications);
-      setConflicts(confRes.conflicts);
-      setOverview(ovRes);
+      setClarifications(loadedClarifications);
+      setConflicts(loadedConflicts);
+      setOverview(loadedOverview);
       setDiscoveryLoadedProjectId(projectId);
 
       // Load previous wording for revised requirements
@@ -168,6 +209,8 @@ export function DiscoveryStudioClient() {
         if (prev && fetched.some((p) => p.id === prev)) return prev;
         const initialQuery = initialQueryProjectIdRef.current;
         if (initialQuery && fetched.some((p) => p.id === initialQuery)) return initialQuery;
+        const stored = getStoredDeveloperProjectId();
+        if (stored && fetched.some((p) => p.id === stored)) return stored;
         return fetched[0]?.id ?? null;
       });
     } catch (err) {
@@ -222,6 +265,7 @@ export function DiscoveryStudioClient() {
 
   const handleSelectProject = (projectId: string) => {
     setSelectedProjectId(projectId);
+    setStoredDeveloperProjectId(projectId);
     setSelectedRequirement(null);
     setActiveFilter("ALL");
     router.replace(`/dashboard/discovery?projectId=${encodeURIComponent(projectId)}`);
@@ -356,6 +400,7 @@ export function DiscoveryStudioClient() {
     <>
       <DashboardShell
         activeNav="discovery"
+        selectedProjectId={activeProject?.id ?? selectedProjectId}
         onSelectNav={handleSelectNav}
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
@@ -443,7 +488,10 @@ export function DiscoveryStudioClient() {
           <ClassificationCardsRow
             counts={counts}
             activeFilter={activeFilter}
-            onSelectFilter={setActiveFilter}
+            onSelectFilter={(filter) => {
+              setActiveFilter(filter);
+              setActiveTab("requirements");
+            }}
             loading={projectsStatus === "loading" || isInitialProjectLoading}
           />
 
@@ -545,45 +593,127 @@ export function DiscoveryStudioClient() {
             </GlassCard>
           ) : (
             <>
-              {/* Two-Column Primary Workspace: Client Request + AI Discovered Requirements */}
-              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:gap-5">
+              {/* Clean Tabbed Discovery Classifications */}
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/95 bg-white/75 px-3 py-2.5 shadow-2xs backdrop-blur-md">
+                <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Discovery classifications">
+                  {[
+                    {
+                      id: "requirements" as const,
+                      label: "Requirements",
+                      count: queryFilteredRequirements.length,
+                      icon: ListChecks,
+                    },
+                    {
+                      id: "clarifications" as const,
+                      label: "Clarifications",
+                      count: `${clarifications.filter((c) => c.status === "OPEN").length}/${clarifications.length}`,
+                      icon: HelpCircle,
+                    },
+                    {
+                      id: "conflicts" as const,
+                      label: "Conflicts",
+                      count: conflicts.length,
+                      icon: ShieldAlert,
+                    },
+                    {
+                      id: "sources" as const,
+                      label: "Sources",
+                      count: messages.length,
+                      icon: MessageSquare,
+                    },
+                  ].map((tab) => {
+                    const Icon = tab.icon;
+                    const active = activeTab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => setActiveTab(tab.id)}
+                        className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3 py-1.5 text-[12.5px] font-semibold transition-all ${
+                          active
+                            ? "bg-[linear-gradient(135deg,#2563EB_0%,#7047EB_100%)] text-white shadow-2xs"
+                            : "text-[#526080] hover:bg-white/90 hover:text-[#10152E]"
+                        }`}
+                      >
+                        <Icon className="h-3.5 w-3.5" />
+                        <span>{tab.label}</span>
+                        <span
+                          className={`rounded-full px-1.5 py-0.5 text-[10.5px] font-bold ${
+                            active ? "bg-white/20 text-white" : "bg-slate-100 text-[#526080]"
+                          }`}
+                        >
+                          {tab.count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <Link
+                    href={`/dashboard/requirements?projectId=${encodeURIComponent(activeProject.id)}`}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200/80 bg-indigo-50/85 px-3 py-1.5 text-[12px] font-semibold text-[#4F46E5] hover:bg-indigo-100/80"
+                  >
+                    <span>Review in Requirements</span>
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </Link>
+                </div>
+              </div>
+
+              {activeTab === "requirements" ? (
+                <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2 lg:gap-5">
+                  <ClientRequestCard
+                    messages={messages}
+                    highlightedQuote={selectedRequirement?.evidence?.[0]?.quotedText ?? null}
+                    highlightedMessageId={selectedRequirement?.evidence?.[0]?.sourceMessageId ?? null}
+                    onOpenConversation={() => setConversationOpen(true)}
+                  />
+
+                  <DiscoveredRequirementsCard
+                    projectId={activeProject.id}
+                    requirements={queryFilteredRequirements}
+                    activeFilter={activeFilter}
+                    onResetFilter={() => setActiveFilter("ALL")}
+                    selectedRequirementId={selectedRequirement?.id ?? null}
+                    onSelectRequirement={(req) => setSelectedRequirement(req)}
+                  />
+                </div>
+              ) : null}
+
+              {activeTab === "clarifications" ? (
+                <KeyQuestionsBar
+                  projectId={activeProject.id}
+                  clarifications={clarifications}
+                  requirements={requirements}
+                  hasActiveInterview={hasActiveInterview}
+                  onGenerateInterviewLink={handleGenerateInterviewLink}
+                />
+              ) : null}
+
+              {activeTab === "conflicts" ? (
+                <ExpandableGovernanceSections
+                  projectId={activeProject.id}
+                  conflicts={conflicts}
+                  messages={messages}
+                  requirementChanges={requirementChanges}
+                  onDetectConflicts={handleDetectConflicts}
+                  onAskClientConflict={async () => {
+                    const link = await handleGenerateInterviewLink();
+                    setEmptyInterviewNotice(link.url);
+                  }}
+                />
+              ) : null}
+
+              {activeTab === "sources" ? (
                 <ClientRequestCard
                   messages={messages}
                   highlightedQuote={selectedRequirement?.evidence?.[0]?.quotedText ?? null}
                   highlightedMessageId={selectedRequirement?.evidence?.[0]?.sourceMessageId ?? null}
                   onOpenConversation={() => setConversationOpen(true)}
                 />
-
-                <DiscoveredRequirementsCard
-                  requirements={queryFilteredRequirements}
-                  activeFilter={activeFilter}
-                  onResetFilter={() => setActiveFilter("ALL")}
-                  selectedRequirementId={selectedRequirement?.id ?? null}
-                  onSelectRequirement={(req) => setSelectedRequirement(req)}
-                />
-              </div>
-
-              {/* Bottom Compact Key Questions to Clarify Bar */}
-              <KeyQuestionsBar
-                projectId={activeProject.id}
-                clarifications={clarifications}
-                requirements={requirements}
-                hasActiveInterview={hasActiveInterview}
-                onGenerateInterviewLink={handleGenerateInterviewLink}
-              />
-
-              {/* Compact Expandable Contradictions & Recent Requirement Changes */}
-              <ExpandableGovernanceSections
-                projectId={activeProject.id}
-                conflicts={conflicts}
-                messages={messages}
-                requirementChanges={requirementChanges}
-                onDetectConflicts={handleDetectConflicts}
-                onAskClientConflict={async () => {
-                  const link = await handleGenerateInterviewLink();
-                  setEmptyInterviewNotice(link.url);
-                }}
-              />
+              ) : null}
 
               {emptyInterviewNotice ? (
                 <div className="flex flex-col justify-between gap-3 rounded-2xl border border-blue-200/90 bg-white/90 px-4 py-3 text-[12px] shadow-2xs sm:flex-row sm:items-center">

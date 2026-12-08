@@ -202,4 +202,177 @@ describe("readiness and agreement engine", () => {
     expect((await owner.agent.get(`/api/v1/projects/${projectId}/agreement`)).body.agreement.status).toBe("PENDING");
     expect(await prisma.agreementDecisionRecord.count({ where: { agreementId: snapshot.agreement.id } })).toBe(2);
   });
+
+  it("handles idempotent requirement review, dependency validation, and invalidates approved agreement on material revision", async () => {
+    const suffix = `${Date.now()}-rev`;
+    const app = createApp({ prisma, aiProvider: new ReadinessProvider() });
+    const owner = await register(app, `rev-owner-${suffix}@example.com`);
+    const clientEmail = `rev-client-${suffix}@example.com`;
+    const client = await register(app, clientEmail);
+
+    const projectRes = await owner.agent
+      .post("/api/v1/projects")
+      .set("x-csrf-token", owner.csrf)
+      .set("idempotency-key", `${suffix}-project`)
+      .send({ name: "Revision & Dependency Project" });
+    expect(projectRes.status).toBe(201);
+    const projectId = projectRes.body.project.id as string;
+
+    await owner.agent
+      .post(`/api/v1/projects/${projectId}/members`)
+      .set("x-csrf-token", owner.csrf)
+      .set("idempotency-key", `${suffix}-member`)
+      .send({ email: clientEmail, role: "CLIENT" });
+
+    const msgRes = await owner.agent
+      .post(`/api/v1/projects/${projectId}/messages`)
+      .set("x-csrf-token", owner.csrf)
+      .set("idempotency-key", `${suffix}-msg`)
+      .send({ content: "The website must include a contact form.", channel: "website" });
+    expect(msgRes.status).toBe(201);
+
+    const analysisRes = await owner.agent
+      .post(`/api/v1/projects/${projectId}/analysis`)
+      .set("x-csrf-token", owner.csrf)
+      .set("idempotency-key", `${suffix}-analysis`)
+      .send({});
+    expect(analysisRes.status).toBe(201);
+
+    const req = (await owner.agent.get(`/api/v1/projects/${projectId}/requirements`)).body.requirements[0];
+    // First approval
+    const approve1 = await owner.agent
+      .post(`/api/v1/projects/${projectId}/requirements/${req.id}/approve`)
+      .set("x-csrf-token", owner.csrf)
+      .set("idempotency-key", `${suffix}-approve-1`)
+      .send({ expectedVersion: req.version });
+    expect(approve1.status).toBe(200);
+    expect(approve1.body.requirement.approvalStatus).toBe("APPROVED");
+
+    // BUG-22: Idempotent repeat approval with a different idempotency key does not error or bump version
+    const approve2 = await owner.agent
+      .post(`/api/v1/projects/${projectId}/requirements/${req.id}/approve`)
+      .set("x-csrf-token", owner.csrf)
+      .set("idempotency-key", `${suffix}-approve-2`)
+      .send({ expectedVersion: approve1.body.requirement.version });
+    expect(approve2.status).toBe(200);
+    expect(approve2.body.requirement.approvalStatus).toBe("APPROVED");
+
+    // BUG-25: Create a PROPOSED dependency (via Prisma or API) and validate/reject it via PATCH
+    const existingRun = await prisma.analysisRun.findFirstOrThrow({ where: { projectId } });
+    const secondReq = await prisma.requirement.create({
+      data: {
+        project: { connect: { id: projectId } },
+        analysisRun: { connect: { id: existingRun.id } },
+        description: "Send confirmation email after contact form submission.",
+        category: "FUNCTIONAL",
+        classification: "CONFIRMED",
+        approvalStatus: "APPROVED",
+        version: 1,
+        evidence: {
+          create: {
+            sourceMessage: { connect: { id: msgRes.body.message.id } },
+            quotation: "The website must include a contact form.",
+            startOffset: 0,
+            endOffset: Array.from("The website must include a contact form.").length,
+            sourceContentHash: "test-hash",
+            validationStatus: "VALID",
+            semanticSupport: true,
+          },
+        },
+      },
+    });
+    const proposedDep = await prisma.requirementDependency.create({
+      data: {
+        project: { connect: { id: projectId } },
+        fromRequirement: { connect: { id: secondReq.id } },
+        toRequirement: { connect: { id: req.id } },
+        description: "Confirmation email depends on contact form submission.",
+        source: "AI",
+        status: "PROPOSED",
+      },
+    });
+
+    const validateDep = await owner.agent
+      .patch(`/api/v1/projects/${projectId}/dependencies/${proposedDep.id}`)
+      .set("x-csrf-token", owner.csrf)
+      .send({ status: "VALIDATED" });
+    expect(validateDep.status).toBe(200);
+    expect(validateDep.body.dependency.status).toBe("VALIDATED");
+
+    const rejectDep = await owner.agent
+      .patch(`/api/v1/projects/${projectId}/dependencies/${proposedDep.id}`)
+      .set("x-csrf-token", owner.csrf)
+      .send({ status: "REJECTED" });
+    expect(rejectDep.status).toBe(200);
+    expect(rejectDep.body.dependency.status).toBe("REJECTED");
+
+    // Complete brief and approve snapshot by both parties
+    const brief = await owner.agent.get(`/api/v1/projects/${projectId}/brief`);
+    const edited = await owner.agent
+      .put(`/api/v1/projects/${projectId}/brief`)
+      .set("x-csrf-token", owner.csrf)
+      .send({
+        version: brief.body.brief.version,
+        content: {
+          objective: "Create a contact form website.",
+          scope: ["Contact form website"],
+          acceptanceCriteria: ["A visitor can submit name and email."],
+          clientResponsibilities: ["Provide contact details for the form"],
+          developerResponsibilities: ["Implement the contact form"],
+          deliveryExpectations: ["Review the implemented form"],
+        },
+      });
+    expect(edited.status).toBe(200);
+
+    const snapshotRes = await owner.agent
+      .post(`/api/v1/projects/${projectId}/brief-snapshots`)
+      .set("x-csrf-token", owner.csrf)
+      .set("idempotency-key", `${suffix}-snap`)
+      .send({});
+    expect(snapshotRes.status).toBe(201);
+    const snapshot = snapshotRes.body.snapshot;
+
+    expect(
+      (
+        await client.agent
+          .post(`/api/v1/projects/${projectId}/brief-snapshots/${snapshot.id}/approval/client`)
+          .set("x-csrf-token", client.csrf)
+          .set("idempotency-key", `${suffix}-client-app`)
+          .send({ snapshotVersion: snapshot.version, decision: "APPROVED" })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await owner.agent
+          .post(`/api/v1/projects/${projectId}/brief-snapshots/${snapshot.id}/approval/developer`)
+          .set("x-csrf-token", owner.csrf)
+          .set("idempotency-key", `${suffix}-dev-app`)
+          .send({ snapshotVersion: snapshot.version, decision: "APPROVED" })
+      ).status,
+    ).toBe(200);
+
+    // BUG-23: Material revision to requirement invalidates the APPROVED agreement
+    const reviseRes = await owner.agent
+      .post(`/api/v1/projects/${projectId}/requirements/${req.id}/revisions`)
+      .set("x-csrf-token", owner.csrf)
+      .send({
+        expectedVersion: approve2.body.requirement.version,
+        description: "The website must include a multi-step contact and quote request form.",
+        classification: "CONFIRMED",
+        evidence: [
+          {
+            sourceMessageId: msgRes.body.message.id,
+            quotation: "The website must include a contact form.",
+            startOffset: 0,
+            endOffset: Array.from("The website must include a contact form.").length,
+          },
+        ],
+        changeReason: "Expanded scope to include quote request.",
+      });
+    expect(reviseRes.status).toBe(201);
+
+    const agreementAfter = await owner.agent.get(`/api/v1/projects/${projectId}/agreement`);
+    expect(agreementAfter.status).toBe(200);
+    expect(agreementAfter.body.agreement.status).toBe("INVALIDATED");
+  });
 });

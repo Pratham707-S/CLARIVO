@@ -6,8 +6,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { clarivoApi, type AuthUser, type ProjectSummary } from "@/lib/api/endpoints";
 import { ClarivoApiError } from "@/lib/api/errors";
+import { getStoredDeveloperProjectId, setStoredDeveloperProjectId } from "@/lib/developer/selected-project";
 import { projectPortalApi, type ProjectOverviewResponse } from "@/lib/api/portal-endpoints";
 import { DEMO_SESSION_STORAGE_KEY } from "@/components/onboarding/DemoAccess";
+import { useJudgeGuide } from "@/components/judge-guide/JudgeGuideProvider";
 import { DashboardBackground } from "./DashboardBackground";
 import { DashboardOverview } from "./DashboardOverview";
 import { DashboardShell } from "./DashboardShell";
@@ -25,6 +27,7 @@ function makeIdempotencyKey(prefix: string): string {
 
 export function DashboardWorkspaceClient() {
   const router = useRouter();
+  const { reportProjectContext, markActionCorroborated } = useJudgeGuide();
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const [authChecked, setAuthChecked] = useState(false);
@@ -37,6 +40,7 @@ export function DashboardWorkspaceClient() {
 
   const [loadingData, setLoadingData] = useState(false);
   const [dataError, setDataError] = useState<string | null>(null);
+  const [portalAccessDenied, setPortalAccessDenied] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>("paste");
   const [workspaceExpanded, setWorkspaceExpanded] = useState(false);
@@ -48,16 +52,47 @@ export function DashboardWorkspaceClient() {
   const [creatingProject, setCreatingProject] = useState(false);
   const [createProjectError, setCreateProjectError] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("newProject") === "1") {
+      setNewProjectModalOpen(true);
+      params.delete("newProject");
+      const next = params.toString();
+      const nextUrl = next ? `${window.location.pathname}?${next}` : window.location.pathname;
+      window.history.replaceState({}, "", nextUrl);
+    }
+  }, []);
+
   const loadWorkspaceData = useCallback(async (signal?: AbortSignal) => {
     setLoadingData(true);
     setDataError(null);
+    setPortalAccessDenied(false);
 
     try {
       const { projects: fetchedProjects } = await clarivoApi.projects.list(signal);
       setProjects(fetchedProjects);
-      setSelectedProjectId((prev) => prev ?? fetchedProjects[0]?.id ?? null);
+      setSelectedProjectId((prev) => {
+        const stored = getStoredDeveloperProjectId();
+        const next =
+          (prev && fetchedProjects.some((p) => p.id === prev) ? prev : null) ??
+          (stored && fetchedProjects.some((p) => p.id === stored) ? stored : null) ??
+          fetchedProjects[0]?.id ??
+          null;
+        if (next) setStoredDeveloperProjectId(next);
+        return next;
+      });
 
-      const targetProjects = fetchedProjects.slice(0, 8);
+      const storedId = getStoredDeveloperProjectId();
+      const targetIds = new Set<string>();
+      if (storedId && fetchedProjects.some((p) => p.id === storedId)) {
+        targetIds.add(storedId);
+      }
+      for (const p of fetchedProjects) {
+        if (targetIds.size >= 4) break;
+        targetIds.add(p.id);
+      }
+      const targetProjects = fetchedProjects.filter((p) => targetIds.has(p.id));
       const overviewEntries = await Promise.all(
         targetProjects.map(async (p) => {
           const [overviewResult, telegramResult] = await Promise.allSettled([
@@ -89,6 +124,13 @@ export function DashboardWorkspaceClient() {
       setTelegramConnectionsByProject(nextTelegramCounts);
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") return;
+      if (err instanceof ClarivoApiError && err.status === 403) {
+        setProjects([]);
+        setOverviewsByProject({});
+        setTelegramConnectionsByProject({});
+        setPortalAccessDenied(true);
+        return;
+      }
       setDataError(
         err instanceof ClarivoApiError || err instanceof Error
           ? err.message
@@ -119,10 +161,12 @@ export function DashboardWorkspaceClient() {
             setWorkspaceExpanded(true);
           }
         }
-        const me = await clarivoApi.auth.me(controller.signal);
-        setUser(me.user);
+        const [meResult] = await Promise.all([
+          clarivoApi.auth.me(controller.signal),
+          loadWorkspaceData(controller.signal),
+        ]);
+        setUser(meResult.user);
         setAuthChecked(true);
-        await loadWorkspaceData(controller.signal);
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") return;
         setUser(null);
@@ -255,6 +299,8 @@ export function DashboardWorkspaceClient() {
     try {
       const { project } = await clarivoApi.projects.create(trimmed, makeIdempotencyKey("proj"));
       setSelectedProjectId(project.id);
+      reportProjectContext(project.id, project.name);
+      markActionCorroborated("step-03", `Created ${project.name}`);
       setNewProjectName("");
       setNewProjectModalOpen(false);
       await loadWorkspaceData();
@@ -313,6 +359,30 @@ export function DashboardWorkspaceClient() {
     );
   }
 
+  if (portalAccessDenied) {
+    return (
+      <div className="clarivo-dashboard-scope relative flex min-h-dvh items-center justify-center p-4">
+        <DashboardBackground />
+        <GlassCard strong className="w-full max-w-md p-7 text-center">
+          <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-rose-100 text-rose-700">
+            <Lock className="h-5 w-5" />
+          </span>
+          <h1 className="mt-4 text-xl font-bold text-[#10152E]">Developer Portal access required</h1>
+          <p className="mt-2 text-[13.5px] leading-relaxed text-[#526080]">
+            This account is not authorized to manage developer projects. Sign in with a developer or collaborator
+            account.
+          </p>
+          <Link
+            href="/client"
+            className="mt-6 inline-flex items-center justify-center rounded-xl bg-[linear-gradient(135deg,#2563EB_0%,#7047EB_100%)] px-5 py-2.5 text-[13.5px] font-semibold text-white"
+          >
+            Open Client Portal
+          </Link>
+        </GlassCard>
+      </div>
+    );
+  }
+
   const notifications = Object.entries(overviewsByProject)
     .filter(([, ov]) => ov.reportJob?.status === "SUCCEEDED" || ov.blockers.length > 0)
     .map(([projectId, ov]) => ({
@@ -344,6 +414,7 @@ export function DashboardWorkspaceClient() {
       <DashboardShell
         activeNav="overview"
         onSelectNav={handleSelectNav}
+        selectedProjectId={selectedProjectId}
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
         onNewProject={() => setNewProjectModalOpen(true)}
@@ -434,6 +505,7 @@ export function DashboardWorkspaceClient() {
 
             <input
               type="text"
+              data-tour-target="dev-new-project-card"
               value={newProjectName}
               onChange={(e) => setNewProjectName(e.target.value)}
               placeholder="e.g. Clinic Booking Platform"
@@ -453,7 +525,12 @@ export function DashboardWorkspaceClient() {
               >
                 Cancel
               </button>
-              <GradientButton size="sm" onClick={() => void handleCreateProject()} disabled={creatingProject}>
+              <GradientButton
+                data-tour-target="dev-create-project-btn"
+                size="sm"
+                onClick={() => void handleCreateProject()}
+                disabled={creatingProject}
+              >
                 {creatingProject ? "Creating..." : "Create Project"}
               </GradientButton>
             </div>

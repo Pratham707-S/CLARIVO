@@ -2,50 +2,57 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { motion, useReducedMotion } from "framer-motion";
+import type { Edge, Node } from "@xyflow/react";
 import {
-  ArrowDown,
   ArrowRight,
-  CheckCircle2,
   Download,
   GitBranch,
   Layers,
   LayoutGrid,
-  Link2,
   Maximize2,
   Minimize2,
-  Minus,
   Monitor,
-  Plus,
-  RotateCcw,
-  Sparkles,
+  Users,
   X,
 } from "lucide-react";
 import { ClientShell } from "@/components/client/ClientShell";
-import { GlassCard, GradientButton } from "@/components/dashboard/glass-primitives";
+import { ClientStepGuide } from "@/components/client/ClientStepGuide";
+import {
+  ClientBlueprintCanvas,
+  type ClientGraphNodeData,
+} from "@/components/client/ClientBlueprintCanvas";
+import { SystemDesignDiagram } from "@/components/blueprint/SystemDesignDiagram";
+import { GlassCard } from "@/components/dashboard/glass-primitives";
 import { useClientPortalData } from "@/hooks/use-client-portal";
 import type { ClientRequirement } from "@/lib/api/client-portal";
+import type { TechnicalPlanView } from "@/lib/api/endpoints";
 import { cn } from "@/lib/utils/cn";
 
 type BlueprintTab = "journey" | "architecture" | "modules" | "screens";
 
-interface BlueprintNode {
-  id: string;
-  title: string;
-  subtitle: string;
-  badge: string;
-  tone: "purple" | "blue" | "emerald" | "amber";
-  requirement?: ClientRequirement;
-  dependencies: string[];
+function isExcludedOrFuture(text: string): boolean {
+  return /\b(exclude|excluded|out of scope|not needed now|future phase|phase 2|later phase)\b/i.test(text);
+}
+
+function detectRole(text: string): string {
+  if (/\b(owner|admin|management)\b/i.test(text)) return "Owner / Admin";
+  if (/\b(trainer|coach|instructor|doctor|dentist|stylist)\b/i.test(text)) return "Staff / Specialist";
+  if (/\b(reception|receptionist|front desk|desk|staff)\b/i.test(text)) return "Reception / Ops";
+  if (/\b(member|customer|client|patient|student|buyer|user)\b/i.test(text)) return "Customer / Member";
+  return "Primary User";
+}
+
+function compactTitle(description: string): string {
+  const clean = description.replace(/\s+/g, " ").trim();
+  return clean.length > 64 ? `${clean.slice(0, 61)}...` : clean;
 }
 
 export default function ClientBlueprintPage() {
-  const prefersReducedMotion = useReducedMotion();
   const { loading, projects, selectedProjectId, setSelectedProjectId, clientView, actions, intakeSession } =
     useClientPortalData();
 
   const [tab, setTab] = useState<BlueprintTab>("journey");
-  const [zoom, setZoom] = useState(100);
+  const [selectedRole, setSelectedRole] = useState<string>("ALL");
   const [fullscreen, setFullscreen] = useState(false);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
 
@@ -56,43 +63,225 @@ export default function ClientBlueprintPage() {
     [clientView?.requirements, intakeSession?.requirements],
   );
   const brief = clientView?.brief ?? null;
+  const persistedDependencies = clientView?.dependencies ?? [];
+  const approvedPlan = clientView?.approvedTechnicalPlan ?? null;
 
-  const functional = requirements.filter((r) => r.category === "FUNCTIONAL");
-  const nonFunctional = requirements.filter((r) => r.category === "NON_FUNCTIONAL");
-  const deliverables = requirements.filter((r) => r.category === "DELIVERABLE");
-  const totalDependencies = requirements.reduce((acc, r) => acc + (r.dependencyCandidates?.length ?? 0), 0);
+  // Separate current-release requirements from excluded/future scope
+  const activeRequirements = useMemo(
+    () => requirements.filter((r) => !isExcludedOrFuture(r.description)),
+    [requirements],
+  );
+  const excludedOrFuture = useMemo(
+    () => requirements.filter((r) => isExcludedOrFuture(r.description)),
+    [requirements],
+  );
 
-  const nodes: BlueprintNode[] = useMemo(() => {
-    const source =
-      tab === "journey"
-        ? functional.length > 0
-          ? functional
-          : requirements
-        : tab === "architecture"
-          ? [...nonFunctional, ...functional].slice(0, 8)
-          : tab === "modules"
-            ? requirements
-            : [...functional, ...deliverables].slice(0, 8);
+  // Dynamically derive roles present in the project's active requirements
+  const availableRoles = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const req of activeRequirements) {
+      const role = detectRole(req.description);
+      counts.set(role, (counts.get(role) ?? 0) + 1);
+    }
+    return Array.from(counts.entries()).map(([role, count]) => ({ role, count }));
+  }, [activeRequirements]);
 
-    return source.map((req) => ({
-      id: req.id,
-      title: req.description,
-      subtitle: `${req.category.replace(/_/g, " ")} · ${req.classification}`,
-      badge: req.classification,
-      tone:
-        req.classification === "CONFIRMED"
-          ? "emerald"
-          : req.classification === "SUGGESTED"
-            ? "purple"
-            : req.classification === "UNCLEAR"
-              ? "amber"
-              : "blue",
-      requirement: req,
-      dependencies: (req.dependencyCandidates ?? []).map((d) => d.description),
-    }));
-  }, [tab, functional, nonFunctional, deliverables, requirements]);
+  const { graphNodes, graphEdges, nodeDetailMap } = useMemo(() => {
+    const details = new Map<string, { title: string; subtitle: string; req?: ClientRequirement; deps: string[] }>();
 
-  const selectedNode = nodes.find((n) => n.id === selectedNodeId) ?? nodes[0] ?? null;
+    if (tab === "journey") {
+      const filtered = activeRequirements.filter(
+        (r) => selectedRole === "ALL" || detectRole(r.description) === selectedRole,
+      );
+      // Group by role horizontally so unrelated roles are NEVER chained into one 17-node vertical column
+      const roleGroups = new Map<string, ClientRequirement[]>();
+      for (const req of filtered) {
+        const r = detectRole(req.description);
+        const list = roleGroups.get(r) ?? [];
+        list.push(req);
+        roleGroups.set(r, list);
+      }
+
+      const nodes: Node<ClientGraphNodeData>[] = [];
+      const edges: Edge[] = [];
+      const groupEntries = Array.from(roleGroups.entries());
+
+      groupEntries.forEach(([roleName, items], colIdx) => {
+        const capped = items.slice(0, 5);
+        capped.forEach((req, rowIdx) => {
+          const isValidatedDep = persistedDependencies.some(
+            (d) => (d.fromRequirementId === req.id || d.toRequirementId === req.id) && d.status === "VALIDATED",
+          );
+          const tone: ClientGraphNodeData["tone"] =
+            req.classification === "CONFIRMED"
+              ? "emerald"
+              : req.classification === "SUGGESTED"
+                ? "purple"
+                : "amber";
+
+          nodes.push({
+            id: req.id,
+            type: "clientNode",
+            position: { x: colIdx * 285, y: 20 + rowIdx * 128 },
+            data: {
+              title: compactTitle(req.description),
+              roleLabel: roleName,
+              badge: isValidatedDep ? "Validated" : req.classification === "CONFIRMED" ? "Proposed Flow" : req.classification,
+              tone,
+              isValidated: isValidatedDep,
+            },
+          });
+
+          details.set(req.id, {
+            title: req.description,
+            subtitle: `${roleName} · ${req.classification} · ${req.approvalStatus}`,
+            req,
+            deps: persistedDependencies
+              .filter((d) => d.fromRequirementId === req.id || d.toRequirementId === req.id)
+              .map((d) => `${d.status}: ${d.description}`),
+          });
+
+          if (rowIdx > 0) {
+            const prev = capped[rowIdx - 1]!;
+            const validatedEdge = persistedDependencies.find(
+              (d) =>
+                ((d.fromRequirementId === prev.id && d.toRequirementId === req.id) ||
+                  (d.fromRequirementId === req.id && d.toRequirementId === prev.id)) &&
+                d.status === "VALIDATED",
+            );
+            edges.push({
+              id: `e-${prev.id}-${req.id}`,
+              source: prev.id,
+              target: req.id,
+              type: "smoothstep",
+              style: {
+                stroke: validatedEdge ? "#059669" : "#94A3B8",
+                strokeDasharray: validatedEdge ? undefined : "5 4",
+                strokeWidth: 1.6,
+              },
+            });
+          }
+        });
+      });
+
+      return { graphNodes: nodes, graphEdges: edges, nodeDetailMap: details };
+    }
+
+    if (tab === "modules") {
+      const planModules = (
+        approvedPlan?.recommendations?.modules as
+          | Array<{ name?: string; description?: string; recommendation?: string }>
+          | undefined
+      )?.filter((m) => m.name);
+
+      const moduleItems =
+        planModules && planModules.length > 0
+          ? planModules.map((m, idx) => ({
+              id: `plan-mod-${idx}`,
+              title: m.name!,
+              roleLabel: approvedPlan ? "Approved Module" : "Proposed Module",
+              subtitle: m.description ?? m.recommendation ?? "",
+              badge: "Approved",
+              tone: "emerald" as const,
+              deps: m.recommendation ? [m.recommendation] : [],
+            }))
+          : [
+              {
+                id: "cat-functional",
+                title: "Core Product Capabilities",
+                roleLabel: "Requirement Group",
+                subtitle: `${activeRequirements.filter((r) => r.category === "FUNCTIONAL").length} core features`,
+                badge: "Proposed",
+                tone: "blue" as const,
+                deps: activeRequirements
+                  .filter((r) => r.category === "FUNCTIONAL")
+                  .slice(0, 6)
+                  .map((r) => r.description),
+              },
+              {
+                id: "cat-nonfunctional",
+                title: "Quality, Security & Performance",
+                roleLabel: "Requirement Group",
+                subtitle: `${activeRequirements.filter((r) => r.category === "NON_FUNCTIONAL").length} constraints`,
+                badge: "Proposed",
+                tone: "emerald" as const,
+                deps: activeRequirements
+                  .filter((r) => r.category === "NON_FUNCTIONAL")
+                  .slice(0, 6)
+                  .map((r) => r.description),
+              },
+              {
+                id: "cat-deliverables",
+                title: "Expected Deliverables",
+                roleLabel: "Requirement Group",
+                subtitle: `${activeRequirements.filter((r) => r.category === "DELIVERABLE").length} deliverables`,
+                badge: "Proposed",
+                tone: "purple" as const,
+                deps: activeRequirements
+                  .filter((r) => r.category === "DELIVERABLE")
+                  .slice(0, 6)
+                  .map((r) => r.description),
+              },
+            ].filter((m) => m.deps.length > 0);
+
+      const nodes: Node<ClientGraphNodeData>[] = moduleItems.map((mod, idx) => {
+        details.set(mod.id, { title: mod.title, subtitle: mod.subtitle, deps: mod.deps });
+        return {
+          id: mod.id,
+          type: "clientNode",
+          position: { x: (idx % 3) * 285, y: 20 + Math.floor(idx / 3) * 140 },
+          data: {
+            title: mod.title,
+            roleLabel: mod.roleLabel,
+            badge: mod.badge,
+            tone: mod.tone,
+            isValidated: Boolean(planModules && planModules.length > 0),
+          },
+        };
+      });
+
+      return { graphNodes: nodes, graphEdges: [] as Edge[], nodeDetailMap: details };
+    }
+
+    if (tab === "screens") {
+      // Role-specific screen flows derived only from matched active requirements
+      const buckets = [
+        { id: "scr-portal", role: "Customer / Member", title: "Member & Booking View", match: /book|schedule|browse|check-in|qr|profile|membership/i },
+        { id: "scr-billing", role: "Customer / Member", title: "Billing & Payments View", match: /pay|razorpay|invoice|billing|renewal|subscription/i },
+        { id: "scr-staff", role: "Staff / Specialist", title: "Trainer & Attendance View", match: /trainer|attendance|workout|session|coach/i },
+        { id: "scr-admin", role: "Owner / Admin", title: "Branch & Operations Dashboard", match: /dashboard|branch|admin|owner|report|analytics|reminder/i },
+      ];
+      const matchedScreens = buckets
+        .map((b) => ({ ...b, items: activeRequirements.filter((r) => b.match.test(r.description)) }))
+        .filter((b) => b.items.length > 0);
+
+      const nodes: Node<ClientGraphNodeData>[] = matchedScreens.map((scr, idx) => {
+        details.set(scr.id, {
+          title: scr.title,
+          subtitle: `${scr.role} · Proposed Screen (${scr.items.length} linked features)`,
+          ...(scr.items[0] ? { req: scr.items[0] } : {}),
+          deps: scr.items.slice(0, 6).map((r) => r.description),
+        });
+        return {
+          id: scr.id,
+          type: "clientNode",
+          position: { x: (idx % 2) * 300, y: 20 + Math.floor(idx / 2) * 140 },
+          data: {
+            title: scr.title,
+            roleLabel: scr.role,
+            badge: "Proposed",
+            tone: "purple",
+          },
+        };
+      });
+      return { graphNodes: nodes, graphEdges: [] as Edge[], nodeDetailMap: details };
+    }
+
+    return { graphNodes: [] as Node<ClientGraphNodeData>[], graphEdges: [] as Edge[], nodeDetailMap: details };
+  }, [tab, activeRequirements, selectedRole, persistedDependencies, approvedPlan]);
+
+  const inspectedDetail = selectedNodeId ? (nodeDetailMap.get(selectedNodeId) ?? null) : null;
+  const qs = selectedProjectId ? `?projectId=${encodeURIComponent(selectedProjectId)}` : "";
 
   function handleExportBlueprint() {
     const blob = new Blob(
@@ -101,13 +290,7 @@ export default function ClientBlueprintPage() {
           {
             project: activeProjectName,
             objective: brief?.objective ?? intakeSession?.lastInterpretation?.summary ?? null,
-            nodes: nodes.map((n) => ({
-              id: n.id,
-              title: n.title,
-              category: n.requirement?.category,
-              classification: n.requirement?.classification,
-              dependencies: n.dependencies,
-            })),
+            nodes: graphNodes.map((n) => n.data),
           },
           null,
           2,
@@ -133,7 +316,7 @@ export default function ClientBlueprintPage() {
   return (
     <ClientShell
       title="Visual Blueprint"
-      subtitle="Visualize how your project comes together."
+      subtitle="Role-based journeys, modules, and architecture on a clear light canvas"
       projectName={activeProjectName}
       interviewStatus={activeStatus}
       actionCount={actions.length}
@@ -141,288 +324,190 @@ export default function ClientBlueprintPage() {
       selectedProjectId={selectedProjectId}
       onSelectProject={setSelectedProjectId}
       headerRight={
-        requirements.length > 0 ? (
-          <button
-            type="button"
-            onClick={handleExportBlueprint}
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-[10px] border border-white/90 bg-white/85 px-3 py-1.5 text-[12.5px] font-semibold text-[#334155] shadow-xs transition hover:bg-white"
-          >
-            <Download className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Export</span>
-          </button>
-        ) : null
+        <button
+          type="button"
+          onClick={handleExportBlueprint}
+          className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-[10px] border border-white/90 bg-white/85 px-3 text-[12px] font-semibold text-[#334155] shadow-2xs hover:bg-white"
+        >
+          <Download className="h-3.5 w-3.5" />
+          <span className="hidden sm:inline">Export</span>
+        </button>
       }
     >
-      <div className="mx-auto max-w-6xl space-y-6">
-        {/* Blueprint Summary Banner */}
-        <motion.section
-          initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.35 }}
-          className="flex flex-col justify-between gap-5 rounded-[22px] border border-white/95 bg-[linear-gradient(135deg,rgba(245,243,255,0.94)_0%,rgba(238,242,255,0.88)_55%,rgba(221,214,254,0.72)_100%)] p-6 shadow-[0_20px_50px_-20px_rgba(91,33,182,0.22),inset_0_1px_0_rgba(255,255,255,0.95)] lg:flex-row lg:items-center"
-        >
-          <div className="flex items-start gap-4">
-            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[linear-gradient(135deg,#2563EB_0%,#7C3AED_100%)] text-white shadow-[0_10px_24px_-8px_rgba(124,58,237,0.5)]">
-              <Layers className="h-6 w-6" />
-            </div>
-            <div>
-              <h2 className="text-[19px] font-extrabold text-[#0f172a]">Project Blueprint</h2>
-              <p className="mt-1 max-w-xl text-[13.5px] leading-relaxed text-[#475569]">
-                {brief?.objective ||
-                  intakeSession?.lastInterpretation?.summary ||
-                  "Live visual structure generated strictly from your discovered requirements, dependencies, and deliverables."}
-              </p>
-            </div>
+      <div className={cn("space-y-4", fullscreen ? "fixed inset-0 z-50 overflow-y-auto bg-[#EEF2FF] p-5" : "")}>
+        <ClientStepGuide
+          pageTitle="Visual Blueprint"
+          purpose="Turns your confirmed requirements into an easy-to-follow user journey, module map, and architecture preview."
+          actionRequired="Switch tabs or filter by user role to verify the flow matches how your team and customers will use the product."
+          reachesDeveloper="Your developer uses this same structure and approved technical plan to build your system."
+          nextStep="If something in the journey looks incomplete, add details in AI Discovery or review the Project Brief."
+          nextActor={actions.length > 0 ? "You (Client)" : "Your Developer"}
+          primaryActionHref={`/client/brief${selectedProjectId ? `?projectId=${encodeURIComponent(selectedProjectId)}` : ""}`}
+          primaryActionLabel="Open Project Brief"
+        />
+        {/* Tabs + Role Selector */}
+        <GlassCard className="flex flex-wrap items-center justify-between gap-3 p-3">
+          <div data-tour-target="client-blueprint-tabs" className="flex flex-wrap gap-1.5">
+            {tabs.map((item) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => {
+                    setTab(item.key);
+                    setSelectedNodeId(null);
+                  }}
+                  className={cn(
+                    "inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3 py-1.5 text-[12.5px] font-semibold transition",
+                    tab === item.key
+                      ? "bg-[linear-gradient(135deg,#2563EB_0%,#7C3AED_100%)] text-white shadow-xs"
+                      : "text-[#475569] hover:bg-white hover:text-[#0f172a]",
+                  )}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
           </div>
 
-          <div className="grid grid-cols-3 gap-3">
-            <div className="rounded-2xl border border-white/90 bg-white/80 px-4 py-2.5 text-center">
-              <p className="text-[18px] font-extrabold text-[#0f172a]">{requirements.length}</p>
-              <p className="text-[11px] font-semibold text-[#64748b]">Requirements</p>
-            </div>
-            <div className="rounded-2xl border border-white/90 bg-white/80 px-4 py-2.5 text-center">
-              <p className="text-[18px] font-extrabold text-[#2563EB]">{totalDependencies}</p>
-              <p className="text-[11px] font-semibold text-[#64748b]">Dependencies</p>
-            </div>
-            <div className="rounded-2xl border border-white/90 bg-white/80 px-4 py-2.5 text-center">
-              <p className="text-[18px] font-extrabold text-[#7C3AED]">
-                {deliverables.length + (brief?.deliverables?.length ?? 0)}
-              </p>
-              <p className="text-[11px] font-semibold text-[#64748b]">Deliverables</p>
-            </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {tab === "journey" && availableRoles.length > 1 ? (
+              <label className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1 text-[12px] font-semibold text-[#0F172A]">
+                <Users className="h-3.5 w-3.5 text-[#4F46E5]" />
+                <select
+                  aria-label="Filter journey by role"
+                  value={selectedRole}
+                  onChange={(e) => {
+                    setSelectedRole(e.target.value);
+                    setSelectedNodeId(null);
+                  }}
+                  className="bg-transparent outline-none"
+                >
+                  <option value="ALL">All Roles ({activeRequirements.length})</option>
+                  {availableRoles.map((r) => (
+                    <option key={r.role} value={r.role}>
+                      {r.role} ({r.count})
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
+
+            <button
+              type="button"
+              onClick={() => setFullscreen((f) => !f)}
+              aria-label={fullscreen ? "Exit fullscreen" : "Fullscreen blueprint"}
+              className="rounded-xl border border-slate-200 bg-white p-2 text-[#475569] hover:text-[#0F172A]"
+            >
+              {fullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+            </button>
           </div>
-        </motion.section>
+        </GlassCard>
 
-        {/* Visualization Type Tabs */}
-        <div className="flex flex-wrap gap-2">
-          {tabs.map((item) => {
-            const Icon = item.icon;
-            return (
-              <button
-                key={item.key}
-                type="button"
-                onClick={() => setTab(item.key)}
-                className={cn(
-                  "inline-flex cursor-pointer items-center gap-2 rounded-full border px-4 py-2 text-[12.5px] font-semibold transition",
-                  tab === item.key
-                    ? "border-transparent bg-[linear-gradient(135deg,#2563EB_0%,#7C3AED_100%)] text-white shadow-[0_8px_18px_-6px_rgba(124,58,237,0.45)]"
-                    : "border-white/95 bg-white/80 text-[#475569] hover:bg-white hover:text-[#0f172a]",
-                )}
-              >
-                <Icon className="h-3.5 w-3.5" />
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Main Interactive Canvas + Node Inspector */}
         {loading ? (
-          <GlassCard className="h-80 animate-pulse p-6">
-            <div className="h-5 w-40 rounded bg-slate-200/75" />
-            <div className="mt-4 h-48 w-full rounded-xl bg-slate-200/60" />
+          <GlassCard className="h-[460px] animate-pulse p-6">
+            <div />
           </GlassCard>
-        ) : nodes.length === 0 ? (
-          <GlassCard strong className="p-8 text-center">
-            <Layers className="mx-auto h-9 w-9 text-[#7C3AED]" />
-            <h3 className="mt-3 text-[18px] font-bold text-[#0f172a]">No Blueprint Nodes Yet</h3>
-            <p className="mx-auto mt-1.5 max-w-md text-[13.5px] text-[#475569]">
-              Your Visual Blueprint builds automatically as CLARIVO discovers requirements and dependencies during AI
-              Discovery.
-            </p>
-            <Link href="/client/interview" className="mt-5 inline-block">
-              <GradientButton>
-                <Sparkles className="h-4 w-4" />
-                <span>Continue AI Discovery</span>
-                <ArrowRight className="h-4 w-4" />
-              </GradientButton>
-            </Link>
-          </GlassCard>
+        ) : tab === "architecture" ? (
+          approvedPlan ? (
+            <GlassCard strong className="p-5">
+              <SystemDesignDiagram
+                technicalPlan={approvedPlan as unknown as TechnicalPlanView}
+                readiness={null}
+              />
+            </GlassCard>
+          ) : (
+            <GlassCard strong className="p-8 text-center">
+              <Layers className="mx-auto h-8 w-8 text-[#4F46E5]" />
+              <h2 className="mt-3 text-[17px] font-bold text-[#0F172A]">
+                Proposed System Architecture Pending Developer Plan
+              </h2>
+              <p className="mx-auto mt-1.5 max-w-lg text-[13px] text-[#64748B]">
+                No developer-approved technical architecture has been published yet. Once your developer generates and
+                approves the technical stack, the interactive system diagram will appear here.
+              </p>
+              <Link
+                href={`/client/requirements${qs}`}
+                className="mt-4 inline-flex items-center gap-1 rounded-xl bg-indigo-50 px-3.5 py-2 text-[12.5px] font-semibold text-[#4F46E5] hover:bg-indigo-100"
+              >
+                <span>Review Requirements</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </GlassCard>
+          )
         ) : (
           <div
             className={cn(
-              "grid gap-5",
-              fullscreen
-                ? "fixed inset-4 z-50 grid-cols-1 lg:grid-cols-[1fr_340px]"
-                : "grid-cols-1 lg:grid-cols-[1fr_320px]",
+              "grid items-start gap-4",
+              inspectedDetail ? "xl:grid-cols-[minmax(0,1.6fr)_minmax(300px,0.75fr)]" : "",
             )}
           >
-            {/* Interactive Diagram Canvas */}
-            <GlassCard strong className="relative flex min-h-[460px] flex-col overflow-hidden p-5">
-              <div className="flex items-center justify-between gap-2 pb-3">
-                <div className="flex items-center gap-2">
-                  <GitBranch className="h-4 w-4 text-[#7C3AED]" />
-                  <span className="text-[14px] font-bold text-[#0f172a]">{tabs.find((t) => t.key === tab)?.label}</span>
-                </div>
-                <span className="rounded-full border border-[#ddd6fe] bg-[#f5f3ff] px-3 py-0.5 text-[11px] font-semibold text-[#5b21b6]">
-                  {nodes.length} Nodes
-                </span>
-              </div>
+            <div className="h-[540px]">
+              <ClientBlueprintCanvas
+                nodes={graphNodes}
+                edges={graphEdges}
+                onSelectNode={(id) => setSelectedNodeId((prev) => (prev === id ? null : id))}
+              />
+            </div>
 
-              {/* Dotted Canvas */}
-              <div
-                className="relative flex-1 overflow-auto rounded-[16px] border border-slate-200/75 bg-white/85 p-6"
-                style={{
-                  backgroundImage: "radial-gradient(rgba(124,58,237,0.16) 1px, transparent 1px)",
-                  backgroundSize: "18px 18px",
-                }}
-              >
-                {/* Zoom Controls */}
-                <div className="sticky top-0 z-10 float-right flex items-center gap-1 rounded-xl border border-slate-200/80 bg-white/95 p-1 shadow-xs">
+            {inspectedDetail ? (
+              <GlassCard strong className="space-y-3 p-5">
+                <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-3">
+                  <div>
+                    <p className="text-[10.5px] font-bold tracking-wider text-[#4F46E5] uppercase">Node Details</p>
+                    <h3 className="mt-0.5 text-[14.5px] font-bold text-[#0F172A]">{inspectedDetail.title}</h3>
+                    <p className="mt-0.5 text-[11.5px] text-[#64748B]">{inspectedDetail.subtitle}</p>
+                  </div>
                   <button
                     type="button"
-                    aria-label="Zoom out"
-                    onClick={() => setZoom((z) => Math.max(70, z - 10))}
-                    className="cursor-pointer rounded-lg p-1.5 text-[#475569] hover:bg-slate-100"
+                    onClick={() => setSelectedNodeId(null)}
+                    aria-label="Close blueprint inspector"
+                    className="rounded-lg border border-slate-200 bg-white p-1 text-[#64748B] hover:text-[#0F172A]"
                   >
-                    <Minus className="h-3.5 w-3.5" />
-                  </button>
-                  <span className="px-2 font-mono text-[11px] font-semibold text-[#0f172a]">{zoom}%</span>
-                  <button
-                    type="button"
-                    aria-label="Zoom in"
-                    onClick={() => setZoom((z) => Math.min(130, z + 10))}
-                    className="cursor-pointer rounded-lg p-1.5 text-[#475569] hover:bg-slate-100"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Reset zoom"
-                    onClick={() => setZoom(100)}
-                    className="cursor-pointer rounded-lg p-1.5 text-[#475569] hover:bg-slate-100"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={fullscreen ? "Exit fullscreen" : "Fullscreen"}
-                    onClick={() => setFullscreen((f) => !f)}
-                    className="cursor-pointer rounded-lg p-1.5 text-[#475569] hover:bg-slate-100"
-                  >
-                    {fullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+                    <X className="h-4 w-4" />
                   </button>
                 </div>
-
-                {/* Flow Nodes */}
-                <div
-                  className="mx-auto flex max-w-md flex-col items-center gap-2 py-4 transition-transform origin-top"
-                  style={{ transform: `scale(${zoom / 100})` }}
-                >
-                  <div className="rounded-full border border-[#ddd6fe] bg-[linear-gradient(135deg,#EEF2FF_0%,#F3E8FF_100%)] px-5 py-2 text-[13px] font-bold text-[#5b21b6] shadow-xs">
-                    {activeProjectName}
-                  </div>
-
-                  {nodes.map((node, idx) => {
-                    const isSelected = selectedNode?.id === node.id;
-                    return (
-                      <div key={node.id} className="flex w-full flex-col items-center">
-                        <ArrowDown className="my-1 h-4 w-4 text-[#7C3AED]/60" />
-                        <button
-                          type="button"
-                          onClick={() => setSelectedNodeId(node.id)}
-                          className={cn(
-                            "w-full cursor-pointer rounded-2xl border px-4 py-3 text-left transition",
-                            isSelected
-                              ? "border-[#7C3AED] bg-[#f5f3ff] shadow-[0_10px_24px_-12px_rgba(124,58,237,0.4)]"
-                              : node.tone === "emerald"
-                                ? "border-emerald-200 bg-emerald-50/70 hover:border-emerald-300"
-                                : "border-slate-200/90 bg-white hover:border-[#7C3AED]/45",
-                          )}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-[11px] font-bold text-[#64748b]">
-                              {idx + 1}. {node.subtitle}
-                            </span>
-                            {node.tone === "emerald" ? (
-                              <CheckCircle2 className="h-4 w-4 shrink-0 text-[#16A34A]" />
-                            ) : (
-                              <Sparkles className="h-4 w-4 shrink-0 text-[#7C3AED]" />
-                            )}
-                          </div>
-                          <p className="mt-1 text-[13.5px] font-semibold text-[#0f172a]">{node.title}</p>
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </GlassCard>
-
-            {/* Selected Node Details Panel */}
-            <GlassCard strong className="flex flex-col justify-between p-5">
-              {selectedNode ? (
-                <div className="space-y-4">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2.5">
-                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#f3efff] text-[#7C3AED]">
-                        <Layers className="h-4.5 w-4.5" />
-                      </div>
-                      <div>
-                        <span className="text-[11px] font-bold tracking-wide text-[#5b21b6] uppercase">
-                          Node Details
-                        </span>
-                        <h3 className="text-[15px] font-bold text-[#0f172a]">{selectedNode.badge}</h3>
-                      </div>
-                    </div>
-                    {fullscreen ? (
-                      <button
-                        type="button"
-                        aria-label="Close fullscreen"
-                        onClick={() => setFullscreen(false)}
-                        className="cursor-pointer rounded-lg p-1 text-[#64748b] hover:bg-white"
-                      >
-                        <X className="h-4 w-4" />
-                      </button>
-                    ) : null}
-                  </div>
-
-                  <p className="text-[13.5px] leading-relaxed text-[#334155]">{selectedNode.title}</p>
-
-                  <div className="space-y-2.5 border-t border-white/80 pt-3 text-[12.5px]">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[#64748b]">Category</span>
-                      <span className="rounded-full bg-[#f5f3ff] px-2.5 py-0.5 font-semibold text-[#5b21b6]">
-                        {selectedNode.requirement?.category.replace(/_/g, " ") ?? "Scope"}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-[#64748b]">Approval</span>
-                      <span className="font-semibold text-[#0f172a]">
-                        {selectedNode.requirement?.approvalStatus ?? "PENDING"}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="border-t border-white/80 pt-3">
-                    <p className="flex items-center gap-1.5 text-[11.5px] font-bold text-[#64748b] uppercase">
-                      <Link2 className="h-3.5 w-3.5" />
-                      <span>Dependencies ({selectedNode.dependencies.length})</span>
+                {inspectedDetail.req?.evidence?.[0]?.quotation ? (
+                  <div className="rounded-xl border border-slate-100 bg-white/85 p-3">
+                    <p className="text-[10.5px] font-bold text-[#64748B] uppercase">Client Evidence</p>
+                    <p className="mt-1 text-[12px] italic text-[#334155]">
+                      &ldquo;{inspectedDetail.req.evidence[0].quotation}&rdquo;
                     </p>
-                    {selectedNode.dependencies.length === 0 ? (
-                      <p className="mt-1.5 text-[12px] text-[#64748b]">No dependencies recorded for this node.</p>
-                    ) : (
-                      <ul className="mt-2 space-y-1.5">
-                        {selectedNode.dependencies.map((dep) => (
-                          <li key={dep} className="rounded-lg bg-white/85 px-2.5 py-1.5 text-[12px] text-[#334155]">
-                            {dep}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
                   </div>
-                </div>
-              ) : null}
-
-              <Link href="/client/requirements" className="mt-5 block">
-                <GradientButton size="sm" className="w-full">
-                  <span>Inspect in Requirements</span>
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </GradientButton>
-              </Link>
-            </GlassCard>
+                ) : null}
+                {inspectedDetail.deps.length > 0 ? (
+                  <div>
+                    <p className="text-[10.5px] font-bold text-[#64748B] uppercase">Included / Related Items</p>
+                    <ul className="mt-1.5 space-y-1 text-[12px] text-[#334155]">
+                      {inspectedDetail.deps.map((d, i) => (
+                        <li key={i} className="rounded-lg bg-white/80 px-2.5 py-1.5">
+                          {d}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+              </GlassCard>
+            ) : null}
           </div>
         )}
+
+        {excludedOrFuture.length > 0 ? (
+          <GlassCard className="p-4">
+            <p className="text-[12px] font-bold text-[#0F172A]">
+              Excluded or Future Scope ({excludedOrFuture.length}) — kept separate from current workflow
+            </p>
+            <ul className="mt-1.5 flex flex-wrap gap-2">
+              {excludedOrFuture.map((r) => (
+                <li key={r.id} className="rounded-lg border border-slate-200 bg-white/80 px-2.5 py-1 text-[11.5px] text-[#64748B]">
+                  {r.description}
+                </li>
+              ))}
+            </ul>
+          </GlassCard>
+        ) : null}
       </div>
     </ClientShell>
   );

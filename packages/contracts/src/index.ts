@@ -1,5 +1,14 @@
 import { z } from "zod";
 
+export { findExplicitProjectBudget } from "./project-budget.js";
+export {
+  buildProjectBriefPdf,
+  type BriefDocumentStage,
+  type BriefPdfDecision,
+  type BriefPdfInput,
+  type BriefPdfRequirement,
+} from "./brief-pdf.js";
+
 export const ApiErrorSchema = z.object({
   error: z.object({ code: z.string(), message: z.string(), requestId: z.string() }),
 });
@@ -70,6 +79,11 @@ export const CreateProjectInvitationSchema = z.object({
   expiresInHours: z.number().int().min(1).max(168).default(72),
 });
 export const AcceptProjectInvitationSchema = z.object({ password: z.string().min(12).max(128) });
+export const AcceptDeveloperConnectionSchema = z.object({
+  email: z.string().email().max(320),
+  password: z.string().min(12).max(128),
+  projectId: z.string().min(1).optional(),
+});
 export const CreateIntakeLinkSchema = z.object({
   projectId: z.string().min(1).optional(),
   expiresInHours: z
@@ -86,6 +100,7 @@ export const PublicIntakeStartSchema = z.object({
 export const PublicIntakeMessageSchema = z.object({
   content: z.string().trim().min(1).max(100_000),
   expectedStateVersion: z.number().int().positive(),
+  questionId: z.string().min(1).optional(),
 });
 export const CompleteInterviewSchema = z.object({ expectedStateVersion: z.number().int().positive() });
 export const ReportJobStatusSchema = z.enum(["PENDING", "RUNNING", "SUCCEEDED", "RETRYABLE_FAILED", "FAILED"]);
@@ -270,6 +285,7 @@ export const CreateInterviewSessionSchema = z.object({
 export const SubmitInterviewResponseSchema = z.object({
   content: z.string().trim().min(1).max(100_000),
   expectedStateVersion: z.number().int().positive(),
+  questionId: z.string().min(1).optional(),
 });
 export const SkipInterviewQuestionSchema = z.object({
   reason: z.string().trim().min(1).max(500),

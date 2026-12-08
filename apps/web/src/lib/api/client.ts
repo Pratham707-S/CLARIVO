@@ -22,7 +22,10 @@ export interface ApiRequestOptions {
   idempotencyKey?: string;
   signal?: AbortSignal;
   includeCsrf?: boolean;
+  timeoutMs?: number;
 }
+
+const DEFAULT_REQUEST_TIMEOUT_MS = 65_000;
 
 function resolveRequestUrl(path: string): string {
   const normalizedPath = path.startsWith("/") ? path : `/${path}`;
@@ -64,13 +67,47 @@ export async function apiRequest<TResponse>(path: string, options: ApiRequestOpt
     }
   }
 
-  const response = await fetch(url, {
-    method,
-    credentials: "include",
-    headers,
-    ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
-    ...(options.signal ? { signal: options.signal } : {}),
-  });
+  const timeoutMs = options.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+  const timeoutController = new AbortController();
+  let timedOut = false;
+  const onExternalAbort = () => timeoutController.abort();
+  if (options.signal) {
+    if (options.signal.aborted) {
+      timeoutController.abort();
+    } else {
+      options.signal.addEventListener("abort", onExternalAbort, { once: true });
+    }
+  }
+  const timer =
+    timeoutMs > 0
+      ? setTimeout(() => {
+          timedOut = true;
+          timeoutController.abort();
+        }, timeoutMs)
+      : null;
+
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method,
+      credentials: "include",
+      headers,
+      ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+      signal: timeoutController.signal,
+    });
+  } catch (err) {
+    if (timedOut) {
+      throw new ClarivoApiError({
+        status: 408,
+        code: "REQUEST_TIMEOUT",
+        message: "The request timed out while waiting for CLARIVO. Please retry.",
+      });
+    }
+    throw err;
+  } finally {
+    if (timer) clearTimeout(timer);
+    options.signal?.removeEventListener("abort", onExternalAbort);
+  }
 
   if (response.status === 204) {
     return undefined as TResponse;
@@ -84,6 +121,14 @@ export async function apiRequest<TResponse>(path: string, options: ApiRequestOpt
 
   if (!response.ok) {
     if (isBackendErrorPayload(payload)) {
+      if (response.status === 403 && typeof window !== "undefined") {
+        const pathname = window.location.pathname;
+        if (payload.error.code === "DEVELOPER_PORTAL_ROLE_REQUIRED" && pathname.startsWith("/dashboard")) {
+          window.location.replace("/client/entry");
+        } else if (payload.error.code === "CLIENT_PORTAL_ROLE_REQUIRED" && pathname.startsWith("/client")) {
+          window.location.replace("/dashboard");
+        }
+      }
       throw new ClarivoApiError({
         status: response.status,
         code: payload.error.code,

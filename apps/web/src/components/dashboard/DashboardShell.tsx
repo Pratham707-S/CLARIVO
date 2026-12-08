@@ -11,7 +11,8 @@ import { DashboardTopbar } from "./DashboardTopbar";
 
 export interface DashboardShellProps {
   activeNav: DashboardNavId;
-  onSelectNav: (id: DashboardNavId) => void;
+  onSelectNav?: (id: DashboardNavId) => void;
+  selectedProjectId?: string | null;
   searchQuery: string;
   onSearchChange: (value: string) => void;
   onNewProject: () => void;
@@ -22,6 +23,7 @@ export interface DashboardShellProps {
   isDemoWorkspace?: boolean;
   notifications?: Array<{ id: string; title: string; detail: string; href?: string }>;
   showAnalystPanel?: boolean;
+  boundedHeight?: boolean;
   onLogout?: () => void;
   children: ReactNode;
 }
@@ -29,6 +31,7 @@ export interface DashboardShellProps {
 export function DashboardShell({
   activeNav,
   onSelectNav,
+  selectedProjectId,
   searchQuery,
   onSearchChange,
   onNewProject,
@@ -39,6 +42,7 @@ export function DashboardShell({
   isDemoWorkspace = false,
   notifications = [],
   showAnalystPanel = false,
+  boundedHeight = false,
   onLogout,
   children,
 }: DashboardShellProps) {
@@ -56,13 +60,14 @@ export function DashboardShell({
   };
 
   return (
-    <div className="clarivo-dashboard-scope relative min-h-dvh w-full overflow-x-hidden text-[#10152E] lg:h-dvh lg:overflow-hidden">
+    <div className="clarivo-dashboard-scope relative flex min-h-dvh w-full overflow-x-clip text-[#0F172A] lg:h-dvh lg:overflow-hidden">
       <DashboardBackground />
 
-      <div className="flex min-h-dvh w-full gap-4 p-4 lg:h-full lg:gap-5 lg:p-5">
+      <div className="relative z-10 flex min-w-0 flex-1 items-start lg:h-dvh">
         <DashboardSidebar
           activeNav={activeNav}
-          onSelectNav={onSelectNav}
+          {...(onSelectNav ? { onSelectNav } : {})}
+          {...(selectedProjectId !== undefined ? { selectedProjectId } : {})}
           collapsed={sidebarCollapsed}
           onToggleCollapse={() => setSidebarCollapsed((prev) => !prev)}
           onNewProject={onNewProject}
@@ -71,20 +76,28 @@ export function DashboardShell({
           onCloseMobile={() => setMobileSidebarOpen(false)}
         />
 
-        <div className="flex min-w-0 flex-1 flex-col gap-4 overflow-y-auto pr-0.5 lg:gap-5">
-          <DashboardTopbar
-            searchQuery={searchQuery}
-            onSearchChange={onSearchChange}
-            onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
-            {...(showAnalystPanel ? { onToggleAnalyst: handleToggleAnalyst, analystOpen } : {})}
-            user={user ?? null}
-            previewMode={previewMode}
-            isDemoWorkspace={isDemoWorkspace}
-            notifications={notifications}
-            {...(onLogout ? { onLogout } : {})}
-          />
+        <div className="flex min-h-dvh min-w-0 flex-1 flex-col lg:h-dvh lg:overflow-hidden">
+          <div className="sticky top-0 z-30 shrink-0 border-b border-white/75 bg-white/65 px-4 py-2.5 backdrop-blur-xl sm:px-6">
+            <DashboardTopbar
+              searchQuery={searchQuery}
+              onSearchChange={onSearchChange}
+              onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
+              {...(showAnalystPanel ? { onToggleAnalyst: handleToggleAnalyst, analystOpen } : {})}
+              user={user ?? null}
+              previewMode={previewMode}
+              isDemoWorkspace={isDemoWorkspace}
+              notifications={notifications}
+              {...(onLogout ? { onLogout } : {})}
+            />
+          </div>
 
-          <main className="min-w-0 flex-1 pb-6">{children}</main>
+          <main
+            className={`min-h-0 min-w-0 flex-1 px-4 py-4 sm:px-6 sm:py-5 ${
+              boundedHeight ? "flex flex-col lg:overflow-hidden" : "lg:overflow-y-auto"
+            }`}
+          >
+            {children}
+          </main>
         </div>
 
         {showAnalystPanel ? (

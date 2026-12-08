@@ -4,20 +4,19 @@ import Link from "next/link";
 import { motion, useReducedMotion } from "framer-motion";
 import { AlertCircle, ArrowRight, FolderKanban, Lock, RefreshCw, Sparkles } from "lucide-react";
 import { ClientShell } from "@/components/client/ClientShell";
+import { ClientStepGuide } from "@/components/client/ClientStepGuide";
 import { GlassCard, GradientButton } from "@/components/dashboard/glass-primitives";
 import { ProjectJourneyStepper, PROJECT_STAGES } from "@/components/client/overview/ProjectJourneyStepper";
 import { ProjectOverviewSkeleton } from "@/components/client/overview/ProjectOverviewSkeleton";
 import {
-  BusinessGoalsCard,
   CoreFeaturesCard,
-  ProjectDetailsCard,
   ProjectNextActionCard,
-  ProjectSummarySection,
   RecentActivityCard,
 } from "@/components/client/overview/ProjectSections";
 import { ProjectStatsGrid } from "@/components/client/overview/ProjectStatsGrid";
 import { ProjectSummaryHero } from "@/components/client/overview/ProjectSummaryHero";
 import { useClientPortalData } from "@/hooks/use-client-portal";
+import { extractRecordedProjectFacts } from "@/lib/client/extract-project-facts";
 
 export default function ClientDashboardPage() {
   const prefersReducedMotion = useReducedMotion();
@@ -44,8 +43,16 @@ export default function ClientDashboardPage() {
   const agreement = clientView?.agreement ?? null;
   const latestSharedSnapshot = clientView?.latestSharedSnapshot ?? null;
   const activity = clientView?.activity ?? [];
-  const aiSummary = intakeSession?.lastInterpretation?.summary ?? null;
-  const reportStatus = intakeSession?.report?.status ?? null;
+  const aiSummary = intakeSession?.lastInterpretation?.summary ?? brief?.objective ?? null;
+  const reportStatus = clientView?.report?.status ?? intakeSession?.report?.status ?? null;
+  const facts = extractRecordedProjectFacts({
+    briefContent: brief ? (brief as unknown as Record<string, unknown>) : null,
+    messages:
+      intakeSession?.projectId === selectedProjectId
+        ? intakeSession.messages.filter((message) => message.role === "CLIENT")
+        : [],
+    requirements,
+  });
 
   const totalRequirements = requirements.length;
   const confirmedRequirements = requirements.filter((r) => r.classification === "CONFIRMED").length;
@@ -77,8 +84,16 @@ export default function ClientDashboardPage() {
     : "AI Project Discovery";
 
   const createdAt = clientView?.project?.createdAt ?? selectedProject?.createdAt ?? null;
+  const timestamps = [
+    clientView?.project?.updatedAt,
+    clientView?.session?.updatedAt,
+    clientView?.brief?.updatedAt,
+    clientView?.report?.updatedAt,
+    activity[0]?.createdAt,
+    intakeSession?.updatedAt,
+  ].filter((t): t is string => Boolean(t));
   const updatedAt =
-    clientView?.project?.updatedAt ?? clientView?.session?.updatedAt ?? intakeSession?.updatedAt ?? null;
+    timestamps.sort((a, b) => new Date(b).getTime() - new Date(a).getTime())[0] ?? null;
 
   const refreshButton = (
     <button
@@ -97,7 +112,19 @@ export default function ClientDashboardPage() {
       <ClientShell
         title="Project Overview"
         subtitle="Everything about your project in one place."
-        headerRight={refreshButton}
+        headerRight={
+        <div className="flex items-center gap-2">
+          {selectedProjectId ? (
+            <Link
+              href={`/client/entry?projectId=${encodeURIComponent(selectedProjectId)}`}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#cdd8ff] bg-white/90 px-3 py-1.5 text-[12px] font-semibold text-[#2563EB] shadow-xs transition hover:border-[#2563EB]"
+            >
+              <span>Website / Telegram</span>
+            </Link>
+          ) : null}
+          {refreshButton}
+        </div>
+      }
       >
         <ProjectOverviewSkeleton />
       </ClientShell>
@@ -109,7 +136,19 @@ export default function ClientDashboardPage() {
       <ClientShell
         title="Project Overview"
         subtitle="Everything about your project in one place."
-        headerRight={refreshButton}
+        headerRight={
+        <div className="flex items-center gap-2">
+          {selectedProjectId ? (
+            <Link
+              href={`/client/entry?projectId=${encodeURIComponent(selectedProjectId)}`}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#cdd8ff] bg-white/90 px-3 py-1.5 text-[12px] font-semibold text-[#2563EB] shadow-xs transition hover:border-[#2563EB]"
+            >
+              <span>Website / Telegram</span>
+            </Link>
+          ) : null}
+          {refreshButton}
+        </div>
+      }
       >
         <div className="flex min-h-[calc(100dvh-160px)] items-center justify-center px-2">
           <motion.div
@@ -181,7 +220,19 @@ export default function ClientDashboardPage() {
       <ClientShell
         title="Project Overview"
         subtitle="Everything about your project in one place."
-        headerRight={refreshButton}
+        headerRight={
+        <div className="flex items-center gap-2">
+          {selectedProjectId ? (
+            <Link
+              href={`/client/entry?projectId=${encodeURIComponent(selectedProjectId)}`}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#cdd8ff] bg-white/90 px-3 py-1.5 text-[12px] font-semibold text-[#2563EB] shadow-xs transition hover:border-[#2563EB]"
+            >
+              <span>Website / Telegram</span>
+            </Link>
+          ) : null}
+          {refreshButton}
+        </div>
+      }
       >
         <div className="flex min-h-[calc(100dvh-160px)] items-center justify-center px-2">
           <motion.div
@@ -203,7 +254,7 @@ export default function ClientDashboardPage() {
                 <Link href="/client/intake">
                   <GradientButton className="rounded-full px-6 py-2.5">
                     <Sparkles className="h-4 w-4" />
-                    <span>Start AI Discovery</span>
+                    <span>Start Your Project</span>
                     <ArrowRight className="h-4 w-4" />
                   </GradientButton>
                 </Link>
@@ -228,18 +279,90 @@ export default function ClientDashboardPage() {
       projects={projects}
       selectedProjectId={selectedProjectId}
       onSelectProject={setSelectedProjectId}
-      headerRight={refreshButton}
+      headerRight={
+        <div className="flex items-center gap-2">
+          {selectedProjectId ? (
+            <Link
+              href={`/client/entry?projectId=${encodeURIComponent(selectedProjectId)}`}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#cdd8ff] bg-white/90 px-3 py-1.5 text-[12px] font-semibold text-[#2563EB] shadow-xs transition hover:border-[#2563EB]"
+            >
+              <span>Website / Telegram</span>
+            </Link>
+          ) : null}
+          {refreshButton}
+        </div>
+      }
     >
-      <div className="mx-auto max-w-6xl space-y-6">
+      <div className="space-y-4">
+        <ClientStepGuide
+          pageTitle="Project Overview"
+          purpose="Shows your project's current stage, recorded scope, and any pending decisions in one plain-language dashboard."
+          actionRequired={
+            actions.length > 0
+              ? `Complete your ${actions.length} open next step(s) so your developer has everything needed.`
+              : latestSharedSnapshot && agreement?.status !== "APPROVED"
+                ? "Review the shared project brief on the Agreement page."
+                : "Check your project summary or continue discovery if anything is missing."
+          }
+          reachesDeveloper="Everything you confirm in discovery, requirements, and next steps syncs automatically to your developer's workspace."
+          nextStep={
+            agreement?.status === "APPROVED"
+              ? "Both parties have approved the final brief. You can download the Final Approved PDF anytime."
+              : latestSharedSnapshot
+                ? "Your developer shared a snapshot for review. Once both sides approve, the agreement is finalized."
+                : activeStatus === "COMPLETED"
+                  ? "Your developer is reviewing your requirements to prepare an official agreement snapshot."
+                  : "Finish your AI discovery conversation so your developer receives a complete project brief."
+          }
+          nextActor={
+            agreement?.status === "APPROVED"
+              ? "Complete"
+              : actions.length > 0 || Boolean(latestSharedSnapshot)
+                ? "You (Client)"
+                : "Your Developer"
+          }
+          primaryActionHref={
+            latestSharedSnapshot
+              ? `/client/agreement${selectedProjectId ? `?projectId=${encodeURIComponent(selectedProjectId)}` : ""}`
+              : actions.length > 0
+                ? `/client/actions${selectedProjectId ? `?projectId=${encodeURIComponent(selectedProjectId)}` : ""}`
+                : `/client/interview${selectedProjectId ? `?projectId=${encodeURIComponent(selectedProjectId)}` : ""}`
+          }
+          primaryActionLabel={
+            latestSharedSnapshot ? "Open Agreement" : actions.length > 0 ? "Review Next Steps" : "Continue Discovery"
+          }
+        />
         <ProjectSummaryHero
           projectName={activeProjectName}
-          description={brief?.objective ?? aiSummary}
+          description={facts.objective ?? aiSummary}
           categoryLabel={categoryLabel}
           interviewStatus={activeStatus}
           stageLabel={stageLabel}
           createdAt={createdAt}
           updatedAt={updatedAt}
         />
+
+        {/* Structured Recorded Facts (Budget, Timeline, Platform, Target Users) */}
+        <div data-tour-target="client-overview-facts" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div className="rounded-[14px] border border-white/95 bg-white/80 p-3.5 shadow-2xs">
+            <p className="text-[11px] font-bold tracking-wider text-[#64748b] uppercase">Budget</p>
+            <p className="mt-1 truncate text-[14px] font-bold text-[#0f172a]">{facts.budget ?? "Not recorded yet"}</p>
+          </div>
+          <div className="rounded-[14px] border border-white/95 bg-white/80 p-3.5 shadow-2xs">
+            <p className="text-[11px] font-bold tracking-wider text-[#64748b] uppercase">Timeline</p>
+            <p className="mt-1 truncate text-[14px] font-bold text-[#0f172a]">{facts.timeline ?? "Not recorded yet"}</p>
+          </div>
+          <div className="rounded-[14px] border border-white/95 bg-white/80 p-3.5 shadow-2xs">
+            <p className="text-[11px] font-bold tracking-wider text-[#64748b] uppercase">Target Platform</p>
+            <p className="mt-1 truncate text-[14px] font-bold text-[#0f172a]">{facts.platform ?? "Web Application"}</p>
+          </div>
+          <div className="rounded-[14px] border border-white/95 bg-white/80 p-3.5 shadow-2xs">
+            <p className="text-[11px] font-bold tracking-wider text-[#64748b] uppercase">Target Users</p>
+            <p className="mt-1 truncate text-[14px] font-bold text-[#0f172a]">
+              {facts.targetAudience.length > 0 ? facts.targetAudience.slice(0, 3).join(", ") : "Not specified yet"}
+            </p>
+          </div>
+        </div>
 
         <ProjectStatsGrid
           totalRequirements={totalRequirements}
@@ -248,25 +371,20 @@ export default function ClientDashboardPage() {
           aiSuggestions={aiSuggestions}
         />
 
-        <ProjectSummarySection brief={brief} aiSummary={aiSummary} />
-
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-          <BusinessGoalsCard brief={brief} aiSummary={aiSummary} />
-          <CoreFeaturesCard requirements={requirements} />
+        <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1.25fr)_minmax(300px,0.75fr)]">
+          <ProjectJourneyStepper activeStageIndex={activeStageIndex} />
+          <ProjectNextActionCard
+            interviewStatus={activeStatus}
+            agreementStatus={agreement?.status ?? null}
+            hasSharedSnapshot={Boolean(latestSharedSnapshot)}
+            projectId={selectedProjectId ?? intakeSession?.projectId ?? null}
+          />
         </div>
 
-        <ProjectDetailsCard brief={brief} requirements={requirements} />
-
-        <ProjectJourneyStepper activeStageIndex={activeStageIndex} />
-
-        <RecentActivityCard activity={activity} />
-
-        <ProjectNextActionCard
-          interviewStatus={activeStatus}
-          agreementStatus={agreement?.status ?? null}
-          hasSharedSnapshot={Boolean(latestSharedSnapshot)}
-          projectId={selectedProjectId ?? intakeSession?.projectId ?? null}
-        />
+        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
+          <CoreFeaturesCard requirements={requirements} />
+          <RecentActivityCard activity={activity} />
+        </div>
       </div>
     </ClientShell>
   );

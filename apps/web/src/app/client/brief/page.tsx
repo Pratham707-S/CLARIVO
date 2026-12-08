@@ -19,6 +19,7 @@ import { ClientShell } from "@/components/client/ClientShell";
 import { GlassCard, GradientButton } from "@/components/dashboard/glass-primitives";
 import { useClientPortalData } from "@/hooks/use-client-portal";
 import { extractRecordedProjectFacts } from "@/lib/client/extract-project-facts";
+import { downloadSnapshotBriefPdf, downloadWorkingDraftBriefPdf } from "@/lib/client/download-brief-pdf";
 import { cn } from "@/lib/utils/cn";
 
 type BriefTab =
@@ -184,6 +185,51 @@ export default function ClientBriefPage() {
             >
               <Copy className="h-3.5 w-3.5" />
               <span>{copied ? "Copied!" : "Copy"}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (snapshot && selectedProjectId) {
+                  void downloadSnapshotBriefPdf({
+                    projectId: selectedProjectId,
+                    snapshotId: snapshot.id,
+                    snapshotVersion: snapshot.version,
+                    projectName: activeProjectName,
+                    publicSession:
+                      intakeSession?.mode === "public" && intakeSession.sessionToken
+                        ? { sessionId: intakeSession.sessionId, sessionToken: intakeSession.sessionToken }
+                        : null,
+                  });
+                } else {
+                  downloadWorkingDraftBriefPdf({
+                    projectName: activeProjectName,
+                    summary: facts.objective,
+                    objective: facts.objective,
+                    targetUsers: facts.targetAudience,
+                    requirements: requirements.map((r) => ({
+                      description: r.description,
+                      classification: r.classification,
+                      approvalStatus: r.approvalStatus,
+                      version: r.version,
+                    })),
+                    includedScope: scopeBreakdown.inScope,
+                    excludedScope: scopeBreakdown.excluded,
+                    futureScope: scopeBreakdown.future,
+                    deliverables: brief?.deliverables ?? [],
+                    budget: facts.budget,
+                    timeline: facts.timeline,
+                    constraints: brief?.nonFunctionalRequirements ?? [],
+                    clientResponsibilities: brief?.clientResponsibilities ?? [],
+                    agreementStatus: clientView?.agreement?.status ?? "DRAFT",
+                  });
+                }
+              }}
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-[10px] border border-indigo-200 bg-white px-3 text-[12px] font-semibold text-[#4F46E5] shadow-2xs hover:bg-indigo-50"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">
+                {clientView?.agreement?.status === "APPROVED" ? "Download Final PDF" : "Download PDF"}
+              </span>
             </button>
             <button
               type="button"

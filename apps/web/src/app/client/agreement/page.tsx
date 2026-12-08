@@ -27,6 +27,7 @@ import { clientAuthenticatedApi } from "@/lib/api/client-portal";
 import { publicIntakeApi } from "@/lib/api/intake-endpoints";
 import { clarivoApi } from "@/lib/api/endpoints";
 import { ClarivoApiError } from "@/lib/api/errors";
+import { downloadSnapshotBriefPdf } from "@/lib/client/download-brief-pdf";
 import { savePendingClientAuthContext, saveStoredIntakeSession } from "@/lib/client/intake-session-store";
 import { cn } from "@/lib/utils/cn";
 
@@ -51,6 +52,7 @@ export default function ClientAgreementPage() {
 
   const [reason, setReason] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [linkingAccount, setLinkingAccount] = useState(false);
   const [switchingDeveloper, setSwitchingDeveloper] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -126,6 +128,28 @@ export default function ClientAgreementPage() {
       setError(err instanceof ClarivoApiError ? err.message : "Could not record your agreement decision.");
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function handleDownloadBriefPdf() {
+    if (!selectedProjectId || !snapshot) return;
+    setDownloadingPdf(true);
+    setError(null);
+    try {
+      await downloadSnapshotBriefPdf({
+        projectId: selectedProjectId,
+        snapshotId: snapshot.id,
+        snapshotVersion: snapshot.version,
+        projectName: activeProjectName,
+        publicSession:
+          !user && intakeSession?.mode === "public" && intakeSession.sessionToken
+            ? { sessionId: intakeSession.sessionId, sessionToken: intakeSession.sessionToken }
+            : null,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not download the project brief PDF.");
+    } finally {
+      setDownloadingPdf(false);
     }
   }
 
@@ -492,12 +516,41 @@ export default function ClientAgreementPage() {
                     <Layers className="h-5 w-5" />
                   </div>
                   <div>
-                    <h3 className="text-[14.5px] font-bold text-[#0f172a]">Agreement Snapshot v{snapshot.version}</h3>
-                    <p className="font-mono text-[11.5px] text-[#64748b]">Hash: {snapshot.contentHash.slice(0, 16)}…</p>
+                    <h3 className="text-[14.5px] font-bold text-[#0f172a]">
+                      {agreement?.status === "APPROVED"
+                        ? `Final Approved Project Plan (v${snapshot.version})`
+                        : `Shared Project Plan (v${snapshot.version})`}
+                    </h3>
+                    <p className="text-[12px] text-[#475569]">
+                      {agreement?.status === "APPROVED"
+                        ? "Both parties approved this exact plan. Download the finalized PDF below."
+                        : "Both you and your developer must approve this exact plan version before it becomes finalized."}
+                    </p>
+                    <details className="mt-1 text-[11.5px] text-[#64748b]">
+                      <summary className="cursor-pointer font-semibold text-[#5b3fd6] hover:underline">
+                        Technical Verification Details
+                      </summary>
+                      <p className="mt-1 font-mono break-all">
+                        Snapshot v{snapshot.version} · SHA-256: {snapshot.contentHash}
+                      </p>
+                    </details>
                   </div>
                 </div>
 
                 <div className="flex flex-wrap gap-2.5">
+                  <button
+                    type="button"
+                    disabled={downloadingPdf}
+                    onClick={() => void handleDownloadBriefPdf()}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-[10px] border border-indigo-200 bg-white px-3.5 py-2 text-[12.5px] font-semibold text-[#1e293b] hover:bg-indigo-50 disabled:opacity-50"
+                  >
+                    {downloadingPdf ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+                    <span>
+                      {agreement?.status === "APPROVED"
+                        ? "Download Final Brief (PDF)"
+                        : "Download Shared Brief (PDF)"}
+                    </span>
+                  </button>
                   {isDemoClient && selectedProjectId ? (
                     <button
                       type="button"
@@ -633,6 +686,15 @@ export default function ClientAgreementPage() {
                   {error}
                 </div>
               ) : null}
+
+              <div className="mt-4 rounded-xl border border-slate-200/80 bg-white/75 p-3.5 text-[12px] leading-relaxed text-[#475569]">
+                <p className="font-bold text-[#0f172a]">How this agreement works</p>
+                <ul className="mt-1.5 space-y-1">
+                  <li>• <strong>What you are approving:</strong> The fixed v{snapshot.version} project requirements, scope, budget, and timeline shown above.</li>
+                  <li>• <strong>After both parties approve:</strong> The plan becomes finalized and you can download the official signed-off Project Brief PDF.</li>
+                  <li>• <strong>If scope changes later:</strong> Any new scope revision invalidates prior approvals and requires a fresh snapshot review by both parties.</li>
+                </ul>
+              </div>
 
               <div className="mt-4">
                 <label htmlFor="agreement-notes" className="block text-[12px] font-semibold text-[#475569]">

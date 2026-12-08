@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Prisma, PrismaClient } from "@prisma/client";
+import { buildProjectBriefPdf } from "@clarivo/contracts";
 import { AppError } from "../http/errors.js";
 import { evaluateReadiness } from "./readiness.js";
 
@@ -27,7 +28,15 @@ export async function generateBriefSnapshot(prisma: PrismaClient, input: { proje
   const readiness = await evaluateReadiness(prisma, { projectId: input.projectId, actorId: input.actorId });
   const draft = asRecord(project.briefDraft?.content);
   const content = {
+    projectName: project.name,
+    summary: draft.projectSummary ?? draft.objective ?? null,
     objective: draft.objective ?? null,
+    targetUsers: arrayValue(draft.targetUsers ?? draft.targetAudience),
+    budget: typeof draft.budget === "string" ? draft.budget : null,
+    timeline: typeof draft.timeline === "string" ? draft.timeline : null,
+    exclusions: arrayValue(draft.exclusions),
+    futureScope: arrayValue(draft.futureScope),
+    constraints: arrayValue(draft.constraints ?? draft.nonFunctionalRequirements),
     deliverables: arrayValue(draft.deliverables),
     scopeBoundaries: arrayValue(draft.scopeBoundaries ?? draft.scope),
     acceptanceCriteria: arrayValue(draft.acceptanceCriteria),
@@ -218,6 +227,59 @@ export async function currentAgreement(prisma: PrismaClient, projectId: string) 
     where: { projectId },
     orderBy: { createdAt: "desc" },
     include: { snapshot: true, decisions: { orderBy: { createdAt: "asc" } } },
+  });
+}
+
+export function pdfExport(
+  snapshot: {
+    version: number;
+    content: unknown;
+    contentHash: string;
+    agreement?: {
+      status: string;
+      decisions?: Array<{ party: string; decision: string; createdAt: Date | string; reason?: string | null }>;
+    } | null;
+  },
+  fallbackProjectName = "CLARIVO Project",
+): Uint8Array {
+  const content = asRecord(snapshot.content);
+  const decisions = snapshot.agreement?.decisions ?? [];
+  const devDecision = [...decisions].reverse().find((d) => d.party === "DEVELOPER");
+  const clientDecision = [...decisions].reverse().find((d) => d.party === "CLIENT");
+  const isApproved = snapshot.agreement?.status === "APPROVED";
+  const rawReqs = Array.isArray(content.requirements) ? content.requirements : [];
+
+  return buildProjectBriefPdf({
+    documentStage: isApproved ? "FINAL_APPROVED" : "SHARED_REVIEW",
+    projectName: typeof content.projectName === "string" ? content.projectName : fallbackProjectName,
+    summary: typeof content.summary === "string" ? content.summary : null,
+    objective: typeof content.objective === "string" ? content.objective : null,
+    targetUsers: arrayValue(content.targetUsers),
+    requirements: rawReqs
+      .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === "object"))
+      .map((r) => ({
+        description: typeof r.description === "string" ? r.description : "",
+        ...(typeof r.classification === "string" ? { classification: r.classification } : {}),
+        ...(typeof r.approvalStatus === "string" ? { approvalStatus: r.approvalStatus } : {}),
+        ...(typeof r.version === "number" ? { version: r.version } : {}),
+      }))
+      .filter((r) => r.description.length > 0),
+    includedScope: arrayValue(content.scopeBoundaries),
+    excludedScope: arrayValue(content.exclusions),
+    futureScope: arrayValue(content.futureScope),
+    deliverables: arrayValue(content.deliverables),
+    budget: typeof content.budget === "string" ? content.budget : null,
+    timeline: typeof content.timeline === "string" ? content.timeline : null,
+    constraints: arrayValue(content.constraints),
+    clientResponsibilities: arrayValue(content.clientResponsibilities),
+    developerResponsibilities: arrayValue(content.developerResponsibilities),
+    acceptanceCriteria: arrayValue(content.acceptanceCriteria),
+    snapshotVersion: snapshot.version,
+    verificationHash: snapshot.contentHash,
+    agreementStatus: snapshot.agreement?.status ?? "PENDING",
+    developerApprovalStatus: devDecision?.decision ?? "PENDING",
+    clientApprovalStatus: clientDecision?.decision ?? "PENDING",
+    decisions,
   });
 }
 

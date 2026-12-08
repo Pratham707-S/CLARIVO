@@ -413,27 +413,60 @@ async function applyInterpretation(
   sourceMessageId: string,
   interpretation: InterviewInterpretation,
 ) {
+  const session = await prisma.interviewSession.findUniqueOrThrow({ where: { id: input.sessionId } });
   for (const proposal of interpretation.requirementProposals) {
     const current = await prisma.requirement.findFirst({
       where: {
         id: proposal.requirementId,
-        projectId: (await prisma.interviewSession.findUniqueOrThrow({ where: { id: input.sessionId } })).projectId,
+        projectId: session.projectId,
       },
     });
     if (!current) continue;
-    await reviseRequirement(prisma, {
-      projectId: current.projectId,
-      requirementId: current.id,
-      userId: input.userId,
-      revision: { ...proposal, expectedVersion: current.version },
-    });
+    try {
+      await reviseRequirement(prisma, {
+        projectId: current.projectId,
+        requirementId: current.id,
+        userId: input.userId,
+        revision: { ...proposal, expectedVersion: current.version },
+      });
+    } catch (error) {
+      if (error instanceof AppError && error.code === "EVIDENCE_REQUIRED") {
+        await reviseRequirement(prisma, {
+          projectId: current.projectId,
+          requirementId: current.id,
+          userId: input.userId,
+          revision: {
+            ...proposal,
+            classification: "UNCLEAR",
+            unresolvedDecisions: [
+              ...new Set([
+                ...proposal.unresolvedDecisions,
+                "AI-proposed confirmation lacked valid supporting evidence; review required.",
+              ]),
+            ],
+            expectedVersion: current.version,
+          },
+        }).catch(() => undefined);
+      }
+      await prisma.auditEvent.create({
+        data: {
+          projectId: session.projectId,
+          actorId: input.userId,
+          action: "AI_PROPOSAL_QUARANTINED",
+          metadata: {
+            sessionId: input.sessionId,
+            responseId,
+            sourceMessageId,
+            requirementId: current.id,
+            reason: error instanceof Error ? error.message : String(error),
+          },
+        },
+      });
+    }
   }
-  const session = await prisma.interviewSession.findUniqueOrThrow({ where: { id: input.sessionId } });
   if (interpretation.intent === "CONTRADICTORY")
     await detectConflicts(prisma, { projectId: session.projectId, userId: input.userId });
   await recomputeBlockers(prisma, { projectId: session.projectId, userId: input.userId });
-  void responseId;
-  void sourceMessageId;
 }
 
 async function finalizeResponse(

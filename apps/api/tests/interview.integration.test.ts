@@ -996,4 +996,157 @@ describe("adaptive client interview", () => {
     expect(sources).toHaveLength(1);
     expect(reqs).toHaveLength(1);
   });
+
+  it("quarantines invalid AI CONFIRMED proposals instead of failing valid multi-role client turns (QA-LIVE-01)", async () => {
+    const { submitInterviewResponse } = await import("../src/application/interview.js");
+    const suffix = `${Date.now()}-qa-live-01`;
+    const owner = await register(createApp({ prisma }), `qa-live-01-${suffix}@example.com`);
+    const projectRes = await owner.agent
+      .post("/api/v1/projects")
+      .set("x-csrf-token", owner.csrf)
+      .set("Idempotency-Key", `${suffix}-proj`)
+      .send({ name: "QA-LIVE-01 Regression" });
+    const projectId = projectRes.body.project.id as string;
+    const ownerUserId = (
+      await prisma.user.findUniqueOrThrow({ where: { email: `qa-live-01-${suffix}@example.com` } })
+    ).id;
+
+    await prisma.sourceMessage.create({
+      data: {
+        projectId,
+        channel: "website-intake",
+        content:
+          'CLARIVO successfully received your initial request. Provide only your next natural response as the workshop owner.',
+      },
+    });
+    const existingReq = await prisma.requirement.create({
+      data: {
+        project: { connect: { id: projectId } },
+        analysisRun: {
+          create: {
+            project: { connect: { id: projectId } },
+            status: "SUCCEEDED",
+            model: "mock",
+            idempotencyKey: suffix,
+            requestHash: suffix,
+          },
+        },
+        description: "Customer management functionality",
+        category: "FUNCTIONAL",
+        classification: "UNCLEAR",
+        validationStatus: "INVALID",
+      },
+    });
+    const session = await prisma.interviewSession.create({
+      data: {
+        project: { connect: { id: projectId } },
+        status: "ACTIVE",
+        stateVersion: 1,
+      },
+    });
+    await prisma.interviewQuestion.create({
+      data: {
+        sessionId: session.id,
+        sequence: 1,
+        question: "Who will be the primary users of this website?",
+        priority: "HIGH",
+        status: "OPEN",
+      },
+    });
+
+    const multiRoleMessage =
+      "There will be four types of users: customers, reception staff, mechanics, and workshop owners. Customers should be able to book servicing and track their vehicles. Reception staff will manage bookings and payments, mechanics will manage their assigned service jobs, and the owners will oversee both workshops.";
+
+    const provider: AIProvider = {
+      async analyze() {
+        return {
+          projectObjective: "Automobile service management platform",
+          requirements: [],
+          clarificationQuestions: [],
+          clientResponsibilities: [],
+          scopeAmbiguities: [],
+          briefDraft: {
+            objective: "Automobile service management platform",
+            scope: [],
+            deliverables: [],
+            nonFunctionalRequirements: [],
+            clientResponsibilities: [],
+            unresolvedDecisions: [],
+          },
+        };
+      },
+      async interpretInterview() {
+        return {
+          intent: "ANSWER",
+          summary: "Defined four user roles across two workshops.",
+          assistantMessage: "Got it — customers, reception staff, mechanics, and workshop owners. What payment methods should reception support?",
+          requirementProposals: [
+            {
+              requirementId: existingReq.id,
+              description: "Customer management functionality",
+              classification: "CONFIRMED",
+              evidence: [],
+              unresolvedDecisions: [],
+              changeReason: "Client described customer role.",
+            },
+          ],
+          nextQuestion: {
+            question: "What payment methods should reception support?",
+            priority: "MEDIUM",
+            requirementIds: [],
+          },
+          conversationAction: "ASK_QUESTION",
+          answersCurrentQuestion: true,
+          requiresHumanReview: false,
+        };
+      },
+      async generateTechnicalPlan() {
+        return { summary: "", dependencies: [], alternatives: [], unresolvedDecisions: [] };
+      },
+      async answerDeveloperAnalyst() {
+        return { answer: "", citations: [] };
+      },
+    };
+
+    const result = await submitInterviewResponse(
+      { prisma, provider, model: "mock", backgroundAnalysis: false },
+      {
+        sessionId: session.id,
+        userId: ownerUserId,
+        content: multiRoleMessage,
+        expectedStateVersion: 1,
+        idempotencyKey: `${suffix}-msg-1`,
+      },
+    );
+    expect(result).toBeTruthy();
+
+    // Retry with identical idempotency key must not duplicate records
+    await submitInterviewResponse(
+      { prisma, provider, model: "mock", backgroundAnalysis: false },
+      {
+        sessionId: session.id,
+        userId: ownerUserId,
+        content: multiRoleMessage,
+        expectedStateVersion: 1,
+        idempotencyKey: `${suffix}-msg-1`,
+      },
+    );
+
+    const updatedReq = await prisma.requirement.findUniqueOrThrow({ where: { id: existingReq.id } });
+    expect(updatedReq.classification).toBe("UNCLEAR");
+    const quarantinedAudit = await prisma.auditEvent.findFirst({
+      where: { projectId, action: "AI_PROPOSAL_QUARANTINED" },
+    });
+    expect(quarantinedAudit).not.toBeNull();
+
+    const matchingSources = await prisma.sourceMessage.findMany({
+      where: { projectId, content: multiRoleMessage },
+    });
+    expect(matchingSources).toHaveLength(1);
+
+    const clientTurns = await prisma.interviewTurn.findMany({
+      where: { sessionId: session.id, role: "CLIENT" },
+    });
+    expect(clientTurns).toHaveLength(1);
+  });
 });

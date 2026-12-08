@@ -9,6 +9,12 @@ import {
   writeGuideState,
 } from "../storage";
 import { getStepsForMode, JUDGE_GUIDE_STEPS } from "../steps";
+import {
+  findVisibleElementBySelectors,
+  isProjectMismatchForGuide,
+  resolvePreviousStepNavigation,
+  shouldAutoAdvanceRoute,
+} from "../navigation";
 
 describe("Judge Guided Walkthrough engine", () => {
   beforeEach(() => {
@@ -95,5 +101,104 @@ describe("Judge Guided Walkthrough engine", () => {
     expect(step03?.optional).toBeFalsy();
     expect(step21?.optional).toBe(true);
     expect(step30?.actionDriven).toBe(true);
+  });
+
+  it("navigates Previous across same-portal routes and suppresses auto-advance override", () => {
+    const quick = getStepsForMode("quick");
+    const step05Idx = quick.findIndex((s) => s.id === "step-05");
+    expect(step05Idx).toBe(4);
+
+    const res = resolvePreviousStepNavigation({
+      modeSteps: quick,
+      currentIndex: step05Idx,
+      pathname: "/dashboard/interviews",
+      projectId: "proj-abc",
+    });
+    expect(res?.prevStep.id).toBe("step-04");
+    expect(res?.navigateTo).toBe("/dashboard?projectId=proj-abc");
+
+    const state = createInitialGuideState("quick");
+    state.currentStepId = "step-04";
+    // When suppressAutoAdvance is true (after Previous), visiting /dashboard/interviews must NOT snap back to step-05
+    expect(
+      shouldAutoAdvanceRoute({
+        state,
+        currentStep: quick[3]!,
+        pathname: "/dashboard/interviews",
+        suppressAutoAdvance: true,
+      }),
+    ).toBeNull();
+  });
+
+  it("auto-advances only on forward uncompleted route transitions", () => {
+    const quick = getStepsForMode("quick");
+    const state = createInitialGuideState("quick");
+
+    const s2 = shouldAutoAdvanceRoute({
+      state,
+      currentStep: quick[1]!, // step-02
+      pathname: "/dashboard",
+      suppressAutoAdvance: false,
+    });
+    expect(s2?.nextStepId).toBe("step-03");
+
+    state.completedStepIds.push("step-02");
+    expect(
+      shouldAutoAdvanceRoute({
+        state,
+        currentStep: quick[1]!,
+        pathname: "/dashboard",
+        suppressAutoAdvance: false,
+      }),
+    ).toBeNull();
+  });
+
+  it("skips hidden zero-sized mobile elements and falls back cleanly for closed modals/drawers", () => {
+    const hiddenMobile = { getBoundingClientRect: () => ({ width: 0, height: 0 }) } as unknown as Element;
+    const visibleDesktop = { getBoundingClientRect: () => ({ width: 180, height: 36 }) } as unknown as Element;
+    const fallbackCta = { getBoundingClientRect: () => ({ width: 160, height: 36 }) } as unknown as Element;
+
+    const pickedVisible = findVisibleElementBySelectors(
+      (sel) => (sel === '[data-tour-target="dev-nav-interviews"]' ? [hiddenMobile, visibleDesktop] : []),
+      '[data-tour-target="dev-nav-interviews"]',
+    );
+    expect(pickedVisible?.rect.width).toBe(180);
+
+    const pickedFallback = findVisibleElementBySelectors(
+      (sel) => (sel === '[data-tour-target="dev-new-project-cta"]' ? [fallbackCta] : []),
+      '[data-tour-target="dev-new-project-card"]',
+      '[data-tour-target="dev-new-project-cta"]',
+    );
+    expect(pickedFallback?.rect.width).toBe(160);
+
+    expect(
+      findVisibleElementBySelectors(() => [], '[data-tour-target="missing"]'),
+    ).toBeNull();
+  });
+
+  it("enforces project isolation on developer dashboard and conditional agreement gating", () => {
+    const state = createInitialGuideState("complete");
+    state.projectId = "proj-demo-1";
+    expect(
+      isProjectMismatchForGuide({
+        state,
+        urlProjectId: "proj-other-2",
+        pathname: "/dashboard/requirements",
+      }),
+    ).toBe(true);
+    expect(
+      isProjectMismatchForGuide({
+        state,
+        urlProjectId: "proj-demo-1",
+        pathname: "/dashboard/requirements",
+      }),
+    ).toBe(false);
+
+    // Every step in both modes has valid targetSelector and unique id
+    const ids = new Set(JUDGE_GUIDE_STEPS.map((s) => s.id));
+    expect(ids.size).toBe(33);
+    for (const step of JUDGE_GUIDE_STEPS) {
+      expect(step.targetSelector).toMatch(/^\[data-tour-target=/);
+    }
   });
 });

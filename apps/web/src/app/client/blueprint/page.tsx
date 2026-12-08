@@ -336,7 +336,7 @@ export default function ClientBlueprintPage() {
       <div className={cn("space-y-4", fullscreen ? "fixed inset-0 z-50 overflow-y-auto bg-[#EEF2FF] p-5" : "")}>
         {/* Tabs + Role Selector */}
         <GlassCard className="flex flex-wrap items-center justify-between gap-3 p-3">
-          <div className="flex flex-wrap gap-1.5">
+          <div data-tour-target="client-blueprint-tabs" className="flex flex-wrap gap-1.5">
             {tabs.map((item) => {
               const Icon = item.icon;
               return (

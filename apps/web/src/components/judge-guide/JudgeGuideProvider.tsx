@@ -14,11 +14,15 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   clearGuideState,
   createInitialGuideState,
-  detectPortalFromPath,
   readGuideState,
   subscribeGuideState,
   writeGuideState,
 } from "@/lib/judge-guide/storage";
+import {
+  isProjectMismatchForGuide,
+  resolvePreviousStepNavigation,
+  shouldAutoAdvanceRoute,
+} from "@/lib/judge-guide/navigation";
 import { getStepsForMode, JUDGE_GUIDE_STEPS } from "@/lib/judge-guide/steps";
 import type { GuideMode, GuideStepDefinition, JudgeGuideState } from "@/lib/judge-guide/types";
 
@@ -50,28 +54,36 @@ export function JudgeGuideProvider({ children }: { children: ReactNode }) {
   const router = useRouter();
   const [urlProjectId, setUrlProjectId] = useState<string | null>(null);
   const [state, setState] = useState<JudgeGuideState | null>(null);
+  const stateRef = useRef<JudgeGuideState | null>(null);
   const [corroboratedIds, setCorroboratedIds] = useState<Record<string, boolean>>({});
   const suppressAutoAdvanceRef = useRef(false);
+  const navigatingViaPrevRef = useRef(false);
 
   useEffect(() => {
-    suppressAutoAdvanceRef.current = false;
+    if (navigatingViaPrevRef.current) {
+      navigatingViaPrevRef.current = false;
+    } else {
+      suppressAutoAdvanceRef.current = false;
+    }
     setUrlProjectId(new URLSearchParams(window.location.search).get("projectId"));
   }, [pathname]);
 
   useEffect(() => {
-    setState(readGuideState());
+    const initial = readGuideState();
+    stateRef.current = initial;
+    setState(initial);
     return subscribeGuideState((next) => {
+      stateRef.current = next;
       setState(next);
     });
   }, []);
 
   const updateState = useCallback((updater: (prev: JudgeGuideState | null) => JudgeGuideState | null) => {
-    setState((prev) => {
-      const next = updater(prev);
-      if (next) writeGuideState(next);
-      else clearGuideState();
-      return next;
-    });
+    const next = updater(stateRef.current);
+    stateRef.current = next;
+    setState(next);
+    if (next) writeGuideState(next);
+    else clearGuideState();
   }, []);
 
   const modeSteps = useMemo(() => {
@@ -89,13 +101,7 @@ export function JudgeGuideProvider({ children }: { children: ReactNode }) {
     return modeSteps[currentIndex] ?? JUDGE_GUIDE_STEPS.find((s) => s.id === state.currentStepId) ?? null;
   }, [currentIndex, modeSteps, state]);
 
-  const projectMismatch = Boolean(
-    state?.active &&
-      state.projectId &&
-      urlProjectId &&
-      state.projectId !== urlProjectId &&
-      pathname.startsWith("/dashboard"),
-  );
+  const projectMismatch = isProjectMismatchForGuide({ state, urlProjectId, pathname });
 
   const isQuickComplete = Boolean(
     state?.active &&
@@ -142,70 +148,26 @@ export function JudgeGuideProvider({ children }: { children: ReactNode }) {
 
   // Automatic route/state corroboration for action-driven transitions (only once per step; never override manual Previous)
   useEffect(() => {
-    if (!state?.active || !currentStep || suppressAutoAdvanceRef.current) return;
-    if (state.completedStepIds.includes(currentStep.id)) return;
-    const portal = detectPortalFromPath(pathname);
-    if (portal === "auth" || portal === "public") return;
+    const match = shouldAutoAdvanceRoute({
+      state,
+      currentStep,
+      pathname,
+      suppressAutoAdvance: suppressAutoAdvanceRef.current,
+    });
+    if (!match) return;
 
-    if (currentStep.id === "step-02" && pathname.startsWith("/dashboard")) {
-      markActionCorroborated("step-02", "Demo developer workspace opened");
-      updateState((prev) =>
-        prev
-          ? {
-              ...prev,
-              currentStepId: "step-03",
-              expectedPortal: "developer",
-              updatedAt: Date.now(),
-            }
-          : prev,
-      );
-      return;
-    }
-
-    if (currentStep.id === "step-04" && pathname.startsWith("/dashboard/interviews")) {
-      markActionCorroborated("step-04", "Opened Client Interviews");
-      updateState((prev) =>
-        prev
-          ? {
-              ...prev,
-              currentStepId: "step-05",
-              expectedPortal: "developer",
-              updatedAt: Date.now(),
-            }
-          : prev,
-      );
-      return;
-    }
-
-    if (currentStep.id === "step-06" && pathname.startsWith("/client/intake")) {
-      markActionCorroborated("step-06", "Opened Client Intake");
-      updateState((prev) =>
-        prev
-          ? {
-              ...prev,
-              currentStepId: "step-08",
-              expectedPortal: "client",
-              updatedAt: Date.now(),
-            }
-          : prev,
-      );
-      return;
-    }
-
-    if (currentStep.id === "step-08" && pathname.startsWith("/client/interview")) {
-      markActionCorroborated("step-08", "Started Website AI Discovery");
-      updateState((prev) =>
-        prev
-          ? {
-              ...prev,
-              currentStepId: "step-09",
-              expectedPortal: "client",
-              updatedAt: Date.now(),
-            }
-          : prev,
-      );
-    }
-  }, [currentStep, markActionCorroborated, pathname, state?.active, updateState]);
+    markActionCorroborated(match.completedStepId, match.label);
+    updateState((prev) =>
+      prev
+        ? {
+            ...prev,
+            currentStepId: match.nextStepId,
+            expectedPortal: match.nextPortal,
+            updatedAt: Date.now(),
+          }
+        : prev,
+    );
+  }, [currentStep, markActionCorroborated, pathname, state, updateState]);
 
   // Observe DOM-corroborated elements ([data-tour-corroborated="step-XX"])
   useEffect(() => {
@@ -241,7 +203,10 @@ export function JudgeGuideProvider({ children }: { children: ReactNode }) {
           }
         }
       }
+      suppressAutoAdvanceRef.current = false;
+      navigatingViaPrevRef.current = false;
       setCorroboratedIds({});
+      stateRef.current = initial;
       writeGuideState(initial);
       setState(initial);
     },
@@ -273,20 +238,32 @@ export function JudgeGuideProvider({ children }: { children: ReactNode }) {
   }, [canAdvance, currentIndex, currentStep, markActionCorroborated, modeSteps, state?.active, updateState]);
 
   const prevStep = useCallback(() => {
-    if (!state?.active || currentIndex <= 0) return;
+    if (!stateRef.current?.active || currentIndex <= 0) return;
     suppressAutoAdvanceRef.current = true;
-    const prevDef = modeSteps[currentIndex - 1]!;
+    const resolution = resolvePreviousStepNavigation({
+      modeSteps,
+      currentIndex,
+      pathname,
+      projectId: stateRef.current.projectId ?? urlProjectId,
+    });
+    if (!resolution) return;
+
     updateState((prev) =>
       prev
         ? {
             ...prev,
-            currentStepId: prevDef.id,
-            expectedPortal: prevDef.portal,
+            currentStepId: resolution.prevStep.id,
+            expectedPortal: resolution.prevStep.portal,
             updatedAt: Date.now(),
           }
         : prev,
     );
-  }, [currentIndex, modeSteps, state?.active, updateState]);
+
+    if (resolution.navigateTo) {
+      navigatingViaPrevRef.current = true;
+      router.push(resolution.navigateTo);
+    }
+  }, [currentIndex, modeSteps, pathname, router, updateState, urlProjectId]);
 
   const skipStep = useCallback(() => {
     if (!state?.active || !currentStep?.optional) return;
@@ -320,7 +297,10 @@ export function JudgeGuideProvider({ children }: { children: ReactNode }) {
     (mode?: GuideMode) => {
       const targetMode = mode ?? state?.mode ?? "quick";
       const fresh = createInitialGuideState(targetMode);
+      suppressAutoAdvanceRef.current = false;
+      navigatingViaPrevRef.current = false;
       setCorroboratedIds({});
+      stateRef.current = fresh;
       writeGuideState(fresh);
       setState(fresh);
       if (pathname !== "/get-started") {
@@ -332,7 +312,9 @@ export function JudgeGuideProvider({ children }: { children: ReactNode }) {
 
   const clearGuide = useCallback(() => {
     suppressAutoAdvanceRef.current = false;
+    navigatingViaPrevRef.current = false;
     setCorroboratedIds({});
+    stateRef.current = null;
     clearGuideState();
     setState(null);
   }, []);

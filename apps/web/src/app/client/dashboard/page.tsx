@@ -300,7 +300,7 @@ export default function ClientDashboardPage() {
         />
 
         {/* Structured Recorded Facts (Budget, Timeline, Platform, Target Users) */}
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div data-tour-target="client-overview-facts" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           <div className="rounded-[14px] border border-white/95 bg-white/80 p-3.5 shadow-2xs">
             <p className="text-[11px] font-bold tracking-wider text-[#64748b] uppercase">Budget</p>
             <p className="mt-1 truncate text-[14px] font-bold text-[#0f172a]">{facts.budget ?? "Not recorded yet"}</p>

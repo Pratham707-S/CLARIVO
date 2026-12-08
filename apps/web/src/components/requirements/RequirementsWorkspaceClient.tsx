@@ -439,11 +439,12 @@ export function RequirementsWorkspaceClient() {
 
         {/* Main Table + Non-blocking Right Inspector Split */}
         <div className="flex items-start gap-4">
-          <GlassCard strong className="min-w-0 flex-1 overflow-hidden p-0">
+          <GlassCard data-tour-target="dev-requirement-list" strong className="min-w-0 flex-1 overflow-hidden p-0">
             <div className="flex flex-col gap-3 border-b border-white/80 p-4 2xl:flex-row 2xl:items-center 2xl:justify-between 2xl:px-5">
               <div className="relative min-w-0 w-full 2xl:max-w-xs">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#64748B]" />
                 <input
+                  data-tour-target="dev-requirements-search"
                   value={search}
                   onChange={(event) => setSearch(event.target.value)}
                   placeholder="Search requirements..."

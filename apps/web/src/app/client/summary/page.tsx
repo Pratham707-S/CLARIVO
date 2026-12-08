@@ -120,7 +120,7 @@ export default function ClientSummaryPage() {
     >
       <div className="space-y-4">
         {/* Compact Completion Banner */}
-        <GlassCard strong className="p-5">
+        <GlassCard data-tour-target="client-discovery-summary" strong className="p-5">
           <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
             <div className="min-w-0 space-y-1.5">
               <div className="flex flex-wrap items-center gap-2">

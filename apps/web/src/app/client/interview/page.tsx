@@ -899,7 +899,10 @@ export default function ClientInterviewPage() {
                 <FolderKanban className="h-4.5 w-4.5" />
               </div>
               <div className="min-w-0">
-                <h1 className="max-w-[160px] truncate text-[14.5px] font-bold text-[#0f172a] sm:max-w-[240px]">
+                <h1
+                  data-tour-target="client-interview-question"
+                  className="max-w-[160px] truncate text-[14.5px] font-bold text-[#0f172a] sm:max-w-[240px]"
+                >
                   {stored?.projectName ?? "AI Discovery"}
                 </h1>
                 <p className="hidden text-[11.5px] font-medium text-[#64748b] sm:block">AI Project Discovery</p>

@@ -179,7 +179,7 @@ export function VersionHistoryWorkspaceClient() {
 
   return (
     <DeveloperProjectShell activeNav="history" data={data}>
-      <div className="space-y-4">
+      <div data-tour-target="dev-version-comparison" className="space-y-4">
         <PageHeader
           icon={<FileClock className="h-6 w-6" />}
           title="Version History"

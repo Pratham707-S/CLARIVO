@@ -591,6 +591,13 @@ export function BlueprintStudioClient() {
               <button
                 key={tab}
                 type="button"
+                data-tour-target={
+                  tab === "tech-stack"
+                    ? "dev-blueprint-tech-stack"
+                    : tab === "system-design"
+                      ? "dev-blueprint-system-design"
+                      : undefined
+                }
                 onClick={() => setActiveTab(tab)}
                 className={`flex items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-[12.5px] font-semibold transition-colors ${activeTab === tab ? "bg-[linear-gradient(135deg,#2563EB_0%,#7047EB_100%)] text-white shadow-sm" : "text-[#10152E] hover:bg-white/80"}`}
               >

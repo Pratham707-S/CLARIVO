@@ -1,15 +1,26 @@
 "use client";
 
+import { motion } from "framer-motion";
 import { ChevronDown } from "lucide-react";
 import { useState } from "react";
 import { PRICING_FAQS } from "@/config/pricing";
+import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import { cn } from "@/lib/utils/cn";
 
 export function PricingFaq() {
   const [openId, setOpenId] = useState<string | null>(PRICING_FAQS[0]?.id ?? null);
+  const reducedMotion = useReducedMotion();
 
   return (
-    <section aria-labelledby="pricing-faq-heading" id="faq" className="mx-auto mt-16 w-full max-w-[840px] sm:mt-24">
+    <motion.section
+      aria-labelledby="pricing-faq-heading"
+      id="faq"
+      initial={reducedMotion ? false : { opacity: 0, y: 24 }}
+      whileInView={{ opacity: 1, y: 0 }}
+      viewport={{ once: true, amount: 0.12 }}
+      transition={reducedMotion ? { duration: 0 } : { duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
+      className="mx-auto mt-16 w-full max-w-[840px] sm:mt-24"
+    >
       <div className="text-center">
         <span className="inline-flex items-center rounded-full border border-[rgba(170,183,197,0.4)] bg-white/75 px-3 py-1 text-[11.5px] font-semibold uppercase tracking-[0.08em] text-[#527FA8] backdrop-blur-md">
           FAQ
@@ -73,6 +84,6 @@ export function PricingFaq() {
           );
         })}
       </div>
-    </section>
+    </motion.section>
   );
 }

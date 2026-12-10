@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { motion } from "framer-motion";
 import { ArrowRight, Check, Clock, Info, Sparkles } from "lucide-react";
 import { useState } from "react";
 import { CenterLightBeam } from "@/components/backgrounds/CenterLightBeam";
@@ -14,6 +15,7 @@ import {
   type BillingCycle,
   type FeatureAvailability,
 } from "@/config/pricing";
+import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import { cn } from "@/lib/utils/cn";
 import { PricingComparison } from "./PricingComparison";
 import { PricingFaq } from "./PricingFaq";
@@ -36,6 +38,7 @@ function FeatureStatusTag({ availability }: { availability: FeatureAvailability 
 
 export function PricingPageClient() {
   const [billingCycle, setBillingCycle] = useState<BillingCycle>("yearly");
+  const reducedMotion = useReducedMotion();
 
   return (
     <div className="relative min-h-dvh w-full overflow-x-hidden">
@@ -45,13 +48,27 @@ export function PricingPageClient() {
 
       <main className="relative z-10 mx-auto w-full max-w-[1200px] px-4 pt-[108px] pb-16 sm:px-8 sm:pt-[124px] lg:px-10">
         {/* Hero Header */}
-        <section aria-labelledby="pricing-heading" className="mx-auto max-w-3xl text-center">
-          <div className="inline-flex items-center gap-1.5 rounded-full border border-[rgba(170,183,197,0.42)] bg-[rgba(230,238,246,0.68)] px-3.5 py-1.5 shadow-[0_6px_18px_rgba(36,56,85,0.06)] backdrop-blur-md">
+        <motion.section
+          aria-labelledby="pricing-heading"
+          initial={reducedMotion ? false : { opacity: 0, y: 18 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={reducedMotion ? { duration: 0 } : { duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
+          className="mx-auto max-w-3xl text-center"
+        >
+          <motion.div
+            {...(reducedMotion
+              ? {}
+              : {
+                  animate: { y: [0, -4, 0] },
+                  transition: { duration: 4.5, repeat: Infinity, ease: "easeInOut" },
+                })}
+            className="inline-flex items-center gap-1.5 rounded-full border border-[rgba(170,183,197,0.42)] bg-[rgba(230,238,246,0.68)] px-3.5 py-1.5 shadow-[0_6px_18px_rgba(36,56,85,0.06)] backdrop-blur-md"
+          >
             <Sparkles className="h-3.5 w-3.5 text-[#527FA8]" strokeWidth={2} aria-hidden="true" />
             <span className="clarivo-shiny-text text-[12px] font-semibold tracking-tight sm:text-[13px]">
               Transparent SaaS Pricing
             </span>
-          </div>
+          </motion.div>
 
           <h1
             id="pricing-heading"
@@ -131,18 +148,27 @@ export function PricingPageClient() {
               </span>
             </div>
           </div>
-        </section>
+        </motion.section>
 
         {/* Pricing Cards Grid */}
         <section aria-label="Pricing plans" className="mt-10 grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
-          {PRICING_PLANS.map((plan) => {
+          {PRICING_PLANS.map((plan, index) => {
             const displayPrice =
               billingCycle === "yearly" ? plan.yearlyPricePerMonthUsd : plan.monthlyPriceUsd;
             const isHighlighted = Boolean(plan.highlighted);
 
             return (
-              <article
+              <motion.article
                 key={plan.id}
+                initial={reducedMotion ? false : { opacity: 0, y: 24 }}
+                whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true, amount: 0.15 }}
+                transition={
+                  reducedMotion
+                    ? { duration: 0 }
+                    : { duration: 0.5, delay: index * 0.08, ease: [0.22, 1, 0.36, 1] }
+                }
+                {...(reducedMotion ? {} : { whileHover: { y: -5 } })}
                 className={cn(
                   "relative flex flex-col justify-between rounded-3xl border p-6 backdrop-blur-xl transition-shadow duration-200 sm:p-7",
                   isHighlighted
@@ -154,16 +180,22 @@ export function PricingPageClient() {
                   <div className="flex items-center justify-between gap-3">
                     <h2 className="text-[1.25rem] font-bold tracking-tight text-[#111827]">{plan.name}</h2>
                     {plan.badge ? (
-                      <span
+                      <motion.span
+                        {...(isHighlighted && !reducedMotion
+                          ? {
+                              animate: { y: [0, -3, 0] },
+                              transition: { duration: 3.6, repeat: Infinity, ease: "easeInOut" },
+                            }
+                          : {})}
                         className={cn(
                           "rounded-full px-3 py-1 text-[11px] font-semibold tracking-tight",
                           isHighlighted
-                            ? "bg-[#182332] text-white"
+                            ? "bg-[#182332] text-white shadow-[0_6px_16px_rgba(24,35,50,0.18)]"
                             : "border border-[#a9aec8]/50 bg-[#eef2ff] text-[#4C5C84]",
                         )}
                       >
                         {plan.badge}
-                      </span>
+                      </motion.span>
                     ) : null}
                   </div>
 
@@ -222,7 +254,7 @@ export function PricingPageClient() {
                     </Link>
                   )}
                 </div>
-              </article>
+              </motion.article>
             );
           })}
         </section>
@@ -234,8 +266,12 @@ export function PricingPageClient() {
         <PricingFaq />
 
         {/* Bottom Guidance CTA */}
-        <section
+        <motion.section
           aria-label="Explore CLARIVO"
+          initial={reducedMotion ? false : { opacity: 0, y: 20 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true, amount: 0.2 }}
+          transition={reducedMotion ? { duration: 0 } : { duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
           className="mx-auto mt-16 max-w-3xl rounded-3xl border border-white/85 bg-white/75 p-6 text-center shadow-[0_18px_44px_rgba(36,56,85,0.08)] backdrop-blur-xl sm:mt-20 sm:p-10"
         >
           <h2 className="text-[1.5rem] font-bold tracking-[-0.02em] text-[#111827] sm:text-[1.875rem]">
@@ -255,7 +291,7 @@ export function PricingPageClient() {
               Sign in to Workspace
             </Link>
           </div>
-        </section>
+        </motion.section>
       </main>
 
       <FooterSection />

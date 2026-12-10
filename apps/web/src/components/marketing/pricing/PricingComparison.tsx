@@ -1,11 +1,13 @@
 "use client";
 
+import { motion } from "framer-motion";
 import { Check, Minus } from "lucide-react";
 import {
   PRICING_COMPARISON_GROUPS,
   type ComparisonCellValue,
   type FeatureAvailability,
 } from "@/config/pricing";
+import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import { cn } from "@/lib/utils/cn";
 
 function AvailabilityBadge({ availability }: { availability: FeatureAvailability }) {
@@ -51,8 +53,17 @@ function ComparisonValue({ value, highlighted }: { value: ComparisonCellValue; h
 }
 
 export function PricingComparison() {
+  const reducedMotion = useReducedMotion();
+
   return (
-    <section aria-labelledby="comparison-heading" className="mx-auto mt-16 w-full max-w-[1120px] sm:mt-20">
+    <motion.section
+      aria-labelledby="comparison-heading"
+      initial={reducedMotion ? false : { opacity: 0, y: 24 }}
+      whileInView={{ opacity: 1, y: 0 }}
+      viewport={{ once: true, amount: 0.1 }}
+      transition={reducedMotion ? { duration: 0 } : { duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
+      className="mx-auto mt-16 w-full max-w-[1120px] sm:mt-20"
+    >
       <div className="mx-auto max-w-2xl text-center">
         <span className="inline-flex items-center rounded-full border border-[rgba(170,183,197,0.4)] bg-white/75 px-3 py-1 text-[11.5px] font-semibold uppercase tracking-[0.08em] text-[#527FA8] backdrop-blur-md">
           Feature Comparison
@@ -136,7 +147,7 @@ export function PricingComparison() {
           </div>
         ))}
       </div>
-    </section>
+    </motion.section>
   );
 }
 

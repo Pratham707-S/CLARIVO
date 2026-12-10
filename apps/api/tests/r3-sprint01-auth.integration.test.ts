@@ -28,6 +28,49 @@ describe("Round 3 Sprint 01 — independent Developer & Client authentication", 
 
   afterAll(async () => prisma.$disconnect());
 
+  it("classifies legacy accounts conservatively without changing memberships", async () => {
+    const suffix = `${Date.now()}-legacy`;
+    const clientOnly = await prisma.user.create({
+      data: { email: `legacy-client-${suffix}@test.invalid`, passwordHash: "legacy", role: "DEVELOPER" },
+    });
+    const developerOnly = await prisma.user.create({
+      data: { email: `legacy-developer-${suffix}@test.invalid`, passwordHash: "legacy", role: "DEVELOPER" },
+    });
+    const mixed = await prisma.user.create({
+      data: { email: `legacy-mixed-${suffix}@test.invalid`, passwordHash: "legacy", role: "DEVELOPER" },
+    });
+    const clientProject = await prisma.project.create({
+      data: { name: `Legacy client ${suffix}`, members: { create: { userId: clientOnly.id, role: "CLIENT" } } },
+    });
+    const mixedClientProject = await prisma.project.create({
+      data: { name: `Legacy mixed client ${suffix}`, members: { create: { userId: mixed.id, role: "CLIENT" } } },
+    });
+    const mixedOwnerProject = await prisma.project.create({
+      data: { name: `Legacy mixed owner ${suffix}`, members: { create: { userId: mixed.id, role: "OWNER" } } },
+    });
+    await prisma.$executeRaw`
+      UPDATE "User" AS u
+      SET "role" = 'CLIENT'::"AccountRole"
+      WHERE u."role" = 'DEVELOPER'::"AccountRole"
+        AND EXISTS (SELECT 1 FROM "ProjectMember" pm WHERE pm."userId" = u."id" AND pm."role" = 'CLIENT'::"ProjectRole")
+        AND NOT EXISTS (SELECT 1 FROM "ProjectMember" pm WHERE pm."userId" = u."id" AND pm."role" IN ('OWNER'::"ProjectRole", 'COLLABORATOR'::"ProjectRole"));
+    `;
+    const roles = await prisma.user.findMany({
+      where: { id: { in: [clientOnly.id, developerOnly.id, mixed.id] } },
+      select: { id: true, role: true },
+    });
+    expect(roles).toEqual(
+      expect.arrayContaining([
+        { id: clientOnly.id, role: "CLIENT" },
+        { id: developerOnly.id, role: "DEVELOPER" },
+        { id: mixed.id, role: "DEVELOPER" },
+      ]),
+    );
+    expect(await prisma.projectMember.count({ where: { projectId: clientProject.id, userId: clientOnly.id } })).toBe(1);
+    expect(await prisma.projectMember.count({ where: { projectId: mixedClientProject.id, userId: mixed.id } })).toBe(1);
+    expect(await prisma.projectMember.count({ where: { projectId: mixedOwnerProject.id, userId: mixed.id } })).toBe(1);
+  });
+
   it("registers independent Developer & Client accounts, enforces role boundaries, and preserves invitation compatibility", async () => {
     const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     const password = "sprint01-secure-password";
@@ -114,16 +157,35 @@ describe("Round 3 Sprint 01 — independent Developer & Client authentication", 
     expect(devProj.status).toBe(201);
     const projectId = devProj.body.project.id as string;
 
+    // A connection does not elevate a CLIENT into the Developer Portal or allow
+    // creation of a developer-owned project.
+    await prisma.developerClientConnection.create({
+      data: {
+        developerId: devReg.body.user.id,
+        clientId: clientReg.body.user.id,
+        tokenHash: `legacy-auth-test-${suffix}`,
+      },
+    });
+    const connectedClientCreate = await request(app)
+      .post("/api/v1/projects")
+      .set("Cookie", clientCookie)
+      .set("x-csrf-token", clientCsrf)
+      .set("idempotency-key", `connected-client-project-${suffix}`)
+      .send({ name: "Still unauthorized" });
+    expect(connectedClientCreate.status).toBe(403);
+
     const unauthorizedClientRead = await request(app)
       .get(`/api/v1/projects/${projectId}/overview`)
       .set("Cookie", clientCookie);
     expect([403, 404]).toContain(unauthorizedClientRead.status);
 
-    const otherDevReg = await request(app).post("/api/v1/auth/register").send({
-      email: `r3-other-dev-${suffix}@test.invalid`,
-      password,
-      role: "DEVELOPER",
-    });
+    const otherDevReg = await request(app)
+      .post("/api/v1/auth/register")
+      .send({
+        email: `r3-other-dev-${suffix}@test.invalid`,
+        password,
+        role: "DEVELOPER",
+      });
     expect(otherDevReg.status).toBe(201);
     const otherDevCookie = extractCookies(otherDevReg);
     const unauthorizedOtherDevRead = await request(app)

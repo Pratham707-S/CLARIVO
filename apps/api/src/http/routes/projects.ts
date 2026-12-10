@@ -87,14 +87,10 @@ export function projectsRouter(dependencies: { prisma: PrismaClient }): Router {
         `project:create:${user.id}`,
         key,
         async (transaction) => {
-          const connection = await transaction.developerClientConnection.findFirst({
-            where: { clientId: user.id, status: "ACTIVE" },
-            select: { developerId: true },
-          });
-          if (user.role === "CLIENT" && !connection) {
+          if (user.role === "CLIENT") {
             throw new AppError(
               "DEVELOPER_PORTAL_ROLE_REQUIRED",
-              "Client accounts cannot create developer-owned projects.",
+              "Client accounts cannot create developer-owned projects. Use an authorized client project or invitation.",
               403,
             );
           }
@@ -102,12 +98,7 @@ export function projectsRouter(dependencies: { prisma: PrismaClient }): Router {
             data: {
               name: body.name,
               members: {
-                create: connection
-                  ? [
-                      { userId: connection.developerId, role: "OWNER" },
-                      { userId: user.id, role: "CLIENT" },
-                    ]
-                  : [{ userId: user.id, role: "OWNER" }],
+                create: [{ userId: user.id, role: "OWNER" }],
               },
             },
           });
@@ -116,10 +107,10 @@ export function projectsRouter(dependencies: { prisma: PrismaClient }): Router {
               projectId: project.id,
               actorId: user.id,
               action: "PROJECT_CREATED",
-              metadata: { name: project.name, connectedDeveloperId: connection?.developerId ?? null },
+              metadata: { name: project.name },
             },
           });
-          return { project: { id: project.id, name: project.name, role: connection ? "CLIENT" : "OWNER" } };
+          return { project: { id: project.id, name: project.name, role: "OWNER" } };
         },
       );
       response.status(201).json(result);

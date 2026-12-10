@@ -1,14 +1,104 @@
 import { Router } from "express";
 import type { PrismaClient } from "@prisma/client";
-import { AcceptDeveloperConnectionSchema } from "@clarivo/contracts";
-import { acceptDeveloperOnboardingLink, createDeveloperOnboardingLink, inspectDeveloperOnboardingLink, revokeDeveloperOnboardingLinks } from "../../application/connections.js";
+import {
+  AcceptDeveloperConnectionSchema,
+  CreateProjectConnectionRequestSchema,
+  DeveloperSearchSchema,
+  ProjectConnectionDecisionSchema,
+} from "@clarivo/contracts";
+import {
+  acceptDeveloperOnboardingLink,
+  createDeveloperOnboardingLink,
+  inspectDeveloperOnboardingLink,
+  revokeDeveloperOnboardingLinks,
+} from "../../application/connections.js";
 import { requireAuth, requireCsrf } from "../auth.js";
 import { parseBody } from "../validation.js";
 import { setAuthCookies } from "../cookies.js";
 import { randomBytes } from "node:crypto";
+import {
+  createProjectConnectionRequest,
+  decideProjectConnectionRequest,
+  listClientConnectionRequests,
+  listDeveloperConnectionRequests,
+  searchDevelopers,
+} from "../../application/client-collaboration.js";
+import { AppError } from "../errors.js";
 
 export function connectionsRouter(dependencies: { prisma: PrismaClient; secureCookies: boolean }): Router {
   const router = Router();
+
+  router.get("/api/v1/client/developers/search", requireAuth(), async (request, response, next) => {
+    try {
+      const user = request.user!;
+      if (user.role !== "CLIENT")
+        throw new AppError("CLIENT_ROLE_REQUIRED", "Only Client accounts can search for developers.", 403);
+      const query = parseBody(DeveloperSearchSchema, { query: String(request.query.query ?? "") });
+      response.json({ developers: await searchDevelopers(dependencies.prisma, query.query) });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post(
+    "/api/v1/client/projects/:projectId/connection-requests",
+    requireAuth(),
+    requireCsrf,
+    async (request, response, next) => {
+      try {
+        const body = parseBody(CreateProjectConnectionRequestSchema, request.body);
+        const result = await createProjectConnectionRequest(dependencies.prisma, {
+          projectId: String(request.params.projectId),
+          clientId: request.user!.id,
+          developerId: body.developerId,
+          consent: body.consent,
+        });
+        response.status(201).json({ request: result });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.get("/api/v1/client/connection-requests", requireAuth(), async (request, response, next) => {
+    try {
+      response.json({ requests: await listClientConnectionRequests(dependencies.prisma, request.user!.id) });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get("/api/v1/developer/connection-requests", requireAuth(), async (request, response, next) => {
+    try {
+      if (request.user!.role !== "DEVELOPER")
+        throw new AppError("DEVELOPER_ROLE_REQUIRED", "Only Developers can review project requests.", 403);
+      response.json({ requests: await listDeveloperConnectionRequests(dependencies.prisma, request.user!.id) });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post(
+    "/api/v1/developer/connection-requests/:requestId/decision",
+    requireAuth(),
+    requireCsrf,
+    async (request, response, next) => {
+      try {
+        const body = parseBody(ProjectConnectionDecisionSchema, request.body);
+        if (request.user!.role !== "DEVELOPER")
+          throw new AppError("DEVELOPER_ROLE_REQUIRED", "Only Developers can review project requests.", 403);
+        const result = await decideProjectConnectionRequest(
+          dependencies.prisma,
+          String(request.params.requestId),
+          request.user!.id,
+          body.decision,
+        );
+        response.json({ request: result });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
 
   router.post("/api/v1/developer/connections/link", requireAuth(), requireCsrf, async (request, response, next) => {
     try {
@@ -19,14 +109,19 @@ export function connectionsRouter(dependencies: { prisma: PrismaClient; secureCo
     }
   });
 
-  router.post("/api/v1/developer/connections/link/revoke", requireAuth(), requireCsrf, async (request, response, next) => {
-    try {
-      await revokeDeveloperOnboardingLinks(dependencies.prisma, request.user!.id);
-      response.status(204).send();
-    } catch (error) {
-      next(error);
-    }
-  });
+  router.post(
+    "/api/v1/developer/connections/link/revoke",
+    requireAuth(),
+    requireCsrf,
+    async (request, response, next) => {
+      try {
+        await revokeDeveloperOnboardingLinks(dependencies.prisma, request.user!.id);
+        response.status(204).send();
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
 
   router.get("/api/v1/developer/connections/:token", async (request, response, next) => {
     try {
@@ -40,7 +135,13 @@ export function connectionsRouter(dependencies: { prisma: PrismaClient; secureCo
   router.post("/api/v1/developer/connections/:token/accept", async (request, response, next) => {
     try {
       const body = parseBody(AcceptDeveloperConnectionSchema, request.body);
-      const result = await acceptDeveloperOnboardingLink(dependencies.prisma, String(request.params.token), body.email, body.password, body.projectId);
+      const result = await acceptDeveloperOnboardingLink(
+        dependencies.prisma,
+        String(request.params.token),
+        body.email,
+        body.password,
+        body.projectId,
+      );
       setAuthCookies(response, result.sessionToken, randomBytes(32).toString("base64url"), dependencies.secureCookies);
       response.status(201).json({ user: result.user, developer: result.developer });
     } catch (error) {

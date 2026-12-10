@@ -17,6 +17,7 @@ import { ProjectStatsGrid } from "@/components/client/overview/ProjectStatsGrid"
 import { ProjectSummaryHero } from "@/components/client/overview/ProjectSummaryHero";
 import { useClientPortalData } from "@/hooks/use-client-portal";
 import { extractRecordedProjectFacts } from "@/lib/client/extract-project-facts";
+import { ClientDeveloperConnectionPanel } from "@/components/client/ClientDeveloperConnectionPanel";
 
 export default function ClientDashboardPage() {
   const prefersReducedMotion = useReducedMotion();
@@ -92,8 +93,7 @@ export default function ClientDashboardPage() {
     activity[0]?.createdAt,
     intakeSession?.updatedAt,
   ].filter((t): t is string => Boolean(t));
-  const updatedAt =
-    timestamps.sort((a, b) => new Date(b).getTime() - new Date(a).getTime())[0] ?? null;
+  const updatedAt = timestamps.sort((a, b) => new Date(b).getTime() - new Date(a).getTime())[0] ?? null;
 
   const refreshButton = (
     <button
@@ -113,18 +113,18 @@ export default function ClientDashboardPage() {
         title="Project Overview"
         subtitle="Everything about your project in one place."
         headerRight={
-        <div className="flex items-center gap-2">
-          {selectedProjectId ? (
-            <Link
-              href={`/client/entry?projectId=${encodeURIComponent(selectedProjectId)}`}
-              className="inline-flex items-center gap-1.5 rounded-full border border-[#cdd8ff] bg-white/90 px-3 py-1.5 text-[12px] font-semibold text-[#2563EB] shadow-xs transition hover:border-[#2563EB]"
-            >
-              <span>Website / Telegram</span>
-            </Link>
-          ) : null}
-          {refreshButton}
-        </div>
-      }
+          <div className="flex items-center gap-2">
+            {selectedProjectId ? (
+              <Link
+                href={`/client/entry?projectId=${encodeURIComponent(selectedProjectId)}`}
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#cdd8ff] bg-white/90 px-3 py-1.5 text-[12px] font-semibold text-[#2563EB] shadow-xs transition hover:border-[#2563EB]"
+              >
+                <span>Website / Telegram</span>
+              </Link>
+            ) : null}
+            {refreshButton}
+          </div>
+        }
       >
         <ProjectOverviewSkeleton />
       </ClientShell>
@@ -137,18 +137,18 @@ export default function ClientDashboardPage() {
         title="Project Overview"
         subtitle="Everything about your project in one place."
         headerRight={
-        <div className="flex items-center gap-2">
-          {selectedProjectId ? (
-            <Link
-              href={`/client/entry?projectId=${encodeURIComponent(selectedProjectId)}`}
-              className="inline-flex items-center gap-1.5 rounded-full border border-[#cdd8ff] bg-white/90 px-3 py-1.5 text-[12px] font-semibold text-[#2563EB] shadow-xs transition hover:border-[#2563EB]"
-            >
-              <span>Website / Telegram</span>
-            </Link>
-          ) : null}
-          {refreshButton}
-        </div>
-      }
+          <div className="flex items-center gap-2">
+            {selectedProjectId ? (
+              <Link
+                href={`/client/entry?projectId=${encodeURIComponent(selectedProjectId)}`}
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#cdd8ff] bg-white/90 px-3 py-1.5 text-[12px] font-semibold text-[#2563EB] shadow-xs transition hover:border-[#2563EB]"
+              >
+                <span>Website / Telegram</span>
+              </Link>
+            ) : null}
+            {refreshButton}
+          </div>
+        }
       >
         <div className="flex min-h-[calc(100dvh-160px)] items-center justify-center px-2">
           <motion.div
@@ -221,18 +221,18 @@ export default function ClientDashboardPage() {
         title="Project Overview"
         subtitle="Everything about your project in one place."
         headerRight={
-        <div className="flex items-center gap-2">
-          {selectedProjectId ? (
-            <Link
-              href={`/client/entry?projectId=${encodeURIComponent(selectedProjectId)}`}
-              className="inline-flex items-center gap-1.5 rounded-full border border-[#cdd8ff] bg-white/90 px-3 py-1.5 text-[12px] font-semibold text-[#2563EB] shadow-xs transition hover:border-[#2563EB]"
-            >
-              <span>Website / Telegram</span>
-            </Link>
-          ) : null}
-          {refreshButton}
-        </div>
-      }
+          <div className="flex items-center gap-2">
+            {selectedProjectId ? (
+              <Link
+                href={`/client/entry?projectId=${encodeURIComponent(selectedProjectId)}`}
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#cdd8ff] bg-white/90 px-3 py-1.5 text-[12px] font-semibold text-[#2563EB] shadow-xs transition hover:border-[#2563EB]"
+              >
+                <span>Website / Telegram</span>
+              </Link>
+            ) : null}
+            {refreshButton}
+          </div>
+        }
       >
         <div className="flex min-h-[calc(100dvh-160px)] items-center justify-center px-2">
           <motion.div
@@ -249,9 +249,8 @@ export default function ClientDashboardPage() {
                 {user.name ? `Welcome, ${user.name}!` : "Your Client Account Is Active"}
               </h2>
               <p className="mt-2 text-[14px] leading-relaxed text-[#475569]">
-                You are signed in to your personal Client Portal ({user.email}). Private client-owned project creation is
-                coming in Sprint 02. In the meantime, you can open a developer invitation link or explore the
-                Interactive Demo.
+                You are signed in to your personal Client Portal ({user.email}). Start a private project or open a
+                developer invitation link whenever you are ready.
               </p>
               <div className="mt-6 flex flex-wrap justify-center gap-3">
                 <Link href="/client/intake">
@@ -350,6 +349,8 @@ export default function ClientDashboardPage() {
           createdAt={createdAt}
           updatedAt={updatedAt}
         />
+
+        {selectedProject ? <ClientDeveloperConnectionPanel project={selectedProject} /> : null}
 
         {/* Structured Recorded Facts (Budget, Timeline, Platform, Target Users) */}
         <div data-tour-target="client-overview-facts" className="grid grid-cols-2 gap-3 lg:grid-cols-4">

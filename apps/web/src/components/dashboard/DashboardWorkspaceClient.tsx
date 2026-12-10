@@ -12,6 +12,7 @@ import { DEMO_SESSION_STORAGE_KEY } from "@/components/onboarding/DemoAccess";
 import { useJudgeGuide } from "@/components/judge-guide/JudgeGuideProvider";
 import { DashboardBackground } from "./DashboardBackground";
 import { DashboardOverview } from "./DashboardOverview";
+import { DeveloperConnectionRequestsPanel } from "./DeveloperConnectionRequestsPanel";
 import { DashboardShell } from "./DashboardShell";
 import { DASHBOARD_NAV_ITEMS, type DashboardNavId } from "./DashboardSidebar";
 import type { WorkspaceTab } from "./OverviewHeroWorkspace";
@@ -449,6 +450,7 @@ export function DashboardWorkspaceClient() {
           </div>
         ) : null}
 
+        <DeveloperConnectionRequestsPanel />
         <DashboardOverview
           user={user}
           isDemoWorkspace={isDemoWorkspace}

@@ -29,7 +29,11 @@ import { ClarivoLogo } from "@/components/shared/ClarivoLogo";
 import { publicIntakeApi } from "@/lib/api/intake-endpoints";
 import { clarivoApi, type AuthUser } from "@/lib/api/endpoints";
 import { ClarivoApiError } from "@/lib/api/errors";
-import type { PublicIntakeStartPayload } from "@/lib/api/client-portal";
+import {
+  clientAuthenticatedApi,
+  type PublicIntakeResponsePayload,
+  type PublicIntakeStartPayload,
+} from "@/lib/api/client-portal";
 import {
   createIdempotencyKey,
   loadStoredIntakeSession,
@@ -246,10 +250,10 @@ function IntakeContent() {
     const combinedDesc = `${description.trim()}${attachmentText}`.trim();
     const resolvedName = projectName.trim() || deriveProjectName(description.trim() || attachments[0]?.name || "");
 
-    if (!trimmedToken) {
+    if (!trimmedToken && authUser?.role !== "CLIENT") {
       setShowTokenRecovery(true);
       setError({
-        message: "An authorized intake invitation link is required. Paste your intake token below to continue.",
+        message: "Sign in as a Client to start a private project, or paste an authorized invitation link.",
       });
       return;
     }
@@ -270,14 +274,32 @@ function IntakeContent() {
     pendingStartKeyRef.current = { signature, key: idempotencyKey };
 
     try {
-      const payload = (await publicIntakeApi.start(
-        trimmedToken,
-        { projectName: resolvedName, content: combinedDesc },
-        idempotencyKey,
-      )) as PublicIntakeStartPayload;
+      let response: PublicIntakeResponsePayload;
+      let sessionToken: string | undefined;
+      if (authUser?.role === "CLIENT" && !trimmedToken) {
+        const project = (await clarivoApi.projects.createClient(resolvedName, idempotencyKey)).project;
+        const interview = await clientAuthenticatedApi.createInterview(
+          project.id,
+          createIdempotencyKey("intake-interview"),
+        );
+        response = await clientAuthenticatedApi.submitInterviewResponse(
+          project.id,
+          interview.session.id,
+          { content: combinedDesc, expectedStateVersion: interview.session.stateVersion },
+          createIdempotencyKey("intake-message"),
+        );
+        setActiveProjectId(project.id);
+      } else {
+        const payload = (await publicIntakeApi.start(
+          trimmedToken,
+          { projectName: resolvedName, content: combinedDesc },
+          idempotencyKey,
+        )) as PublicIntakeStartPayload;
+        response = payload.response;
+        sessionToken = payload.sessionToken;
+      }
       pendingStartKeyRef.current = null;
 
-      const { sessionToken, response } = payload;
       const now = new Date().toISOString();
       const interpretation = response.response?.interpretation;
 
@@ -312,9 +334,9 @@ function IntakeContent() {
       ];
 
       saveStoredIntakeSession({
-        mode: "public",
-        linkToken: trimmedToken,
-        sessionToken,
+        mode: authUser?.role === "CLIENT" && !trimmedToken ? "authenticated" : "public",
+        ...(trimmedToken ? { linkToken: trimmedToken } : {}),
+        ...(sessionToken ? { sessionToken } : {}),
         sessionId: response.session.id,
         projectId: response.session.projectId,
         projectName: resolvedName,
@@ -377,10 +399,10 @@ function IntakeContent() {
     }
     if (description.trim().length >= 20 && linkToken.trim()) {
       void startWebsiteDiscovery();
-    } else if (!linkToken.trim() && description.trim().length >= 20) {
+    } else if (!linkToken.trim() && authUser?.role !== "CLIENT" && description.trim().length >= 20) {
       setShowTokenRecovery(true);
       setError({
-        message: "An authorized intake invitation link is required. Paste your intake token below to continue.",
+        message: "Sign in as a Client to start a private project, or paste an authorized invitation link.",
       });
     } else {
       textareaRef.current?.focus();
@@ -412,7 +434,10 @@ function IntakeContent() {
       }
 
       if (authUser && activeProjectId) {
-        const res = await clarivoApi.projects.createClientTelegramLink(activeProjectId, createIdempotencyKey("tg-auth"));
+        const res = await clarivoApi.projects.createClientTelegramLink(
+          activeProjectId,
+          createIdempotencyKey("tg-auth"),
+        );
         const deepLink = `https://t.me/GetClarivoBot?start=${encodeURIComponent(res.telegram.token)}`;
         setTelegramDeepLinkUrl(deepLink);
         window.open(deepLink, "_blank", "noopener,noreferrer");
@@ -1084,10 +1109,7 @@ function IntakeContent() {
                       <span>Open @GetClarivoBot in Telegram</span>
                       <ArrowRight className="h-3.5 w-3.5" />
                     </a>
-                    <Link
-                      href="/client/interview"
-                      className="font-semibold text-[#5b3fd6] hover:underline"
-                    >
+                    <Link href="/client/interview" className="font-semibold text-[#5b3fd6] hover:underline">
                       Or open Website Workspace →
                     </Link>
                   </div>

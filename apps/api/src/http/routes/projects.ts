@@ -1,12 +1,19 @@
 import { Router } from "express";
 import type { PrismaClient, ProjectRole } from "@prisma/client";
-import { AddProjectMemberSchema, CreateProjectSchema, CreateSourceMessageSchema } from "@clarivo/contracts";
+import {
+  AddProjectMemberSchema,
+  CreateClientProjectSchema,
+  CreateProjectSchema,
+  CreateSourceMessageSchema,
+} from "@clarivo/contracts";
 import { executeIdempotent } from "../../application/idempotency.js";
 import { projectMembership, requireRole } from "../../application/projects.js";
 import { getProjectClientView } from "../../application/client-view.js";
 import { requireAuth, requireCsrf } from "../auth.js";
 import { AppError } from "../errors.js";
 import { parseBody } from "../validation.js";
+import { DirectProjectMessageSchema } from "@clarivo/contracts";
+import { listDirectMessages, sendDirectMessage } from "../../application/client-collaboration.js";
 
 type ClientActionSession = {
   id: string;
@@ -75,6 +82,44 @@ export function buildClientActions(
 export function projectsRouter(dependencies: { prisma: PrismaClient }): Router {
   const router = Router();
   router.use("/api/v1/projects", requireAuth());
+
+  router.post("/api/v1/client/projects", requireAuth(), requireCsrf, async (request, response, next) => {
+    try {
+      const user = request.user!;
+      if (user.role !== "CLIENT")
+        throw new AppError("CLIENT_ROLE_REQUIRED", "Only a Client account can create a private project.", 403);
+      const key = request.header("idempotency-key");
+      if (!key) throw new AppError("IDEMPOTENCY_KEY_REQUIRED", "An Idempotency-Key header is required.", 400);
+      const body = parseBody(CreateClientProjectSchema, request.body);
+      const result = await executeIdempotent(
+        dependencies.prisma,
+        `client-project:create:${user.id}`,
+        key,
+        async (transaction) => {
+          const project = await transaction.project.create({
+            data: {
+              name: body.name,
+              origin: "CLIENT",
+              clientOwnerId: user.id,
+              members: { create: [{ userId: user.id, role: "CLIENT" }] },
+            },
+          });
+          await transaction.auditEvent.create({
+            data: {
+              projectId: project.id,
+              actorId: user.id,
+              action: "CLIENT_PROJECT_CREATED",
+              metadata: { origin: "CLIENT" },
+            },
+          });
+          return { project: { id: project.id, name: project.name, role: "CLIENT" as const } };
+        },
+      );
+      response.status(201).json(result);
+    } catch (error) {
+      next(error);
+    }
+  });
 
   router.post("/api/v1/projects", requireCsrf, async (request, response, next) => {
     try {
@@ -174,7 +219,6 @@ export function projectsRouter(dependencies: { prisma: PrismaClient }): Router {
   router.get("/api/v1/projects/:projectId", async (request, response, next) => {
     try {
       const membership = await projectMembership(dependencies.prisma, request.params.projectId, request.user!.id);
-      requireRole(membership.role, ["OWNER", "COLLABORATOR"]);
       const project = await dependencies.prisma.project.findUnique({
         where: { id: request.params.projectId },
         include: {
@@ -183,6 +227,9 @@ export function projectsRouter(dependencies: { prisma: PrismaClient }): Router {
         },
       });
       if (!project) throw new AppError("PROJECT_NOT_FOUND", "The requested project could not be found.", 404);
+      if (membership.role === "CLIENT" && project.origin !== "CLIENT")
+        throw new AppError("FORBIDDEN", "Use the Client project view for this project.", 403);
+      requireRole(membership.role, ["OWNER", "COLLABORATOR", "CLIENT"]);
       response.json({
         project: {
           id: project.id,
@@ -309,6 +356,33 @@ export function projectsRouter(dependencies: { prisma: PrismaClient }): Router {
         }),
       ]);
       response.json({ actions: buildClientActions(clarifications, sessions, agreement) });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get("/api/v1/projects/:projectId/discussion", async (request, response, next) => {
+    try {
+      response.json({
+        messages: await listDirectMessages(dependencies.prisma, readParam(request.params.projectId), request.user!.id),
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post("/api/v1/projects/:projectId/discussion", requireCsrf, async (request, response, next) => {
+    try {
+      const key = request.header("idempotency-key");
+      if (!key) throw new AppError("IDEMPOTENCY_KEY_REQUIRED", "An Idempotency-Key header is required.", 400);
+      const body = parseBody(DirectProjectMessageSchema, request.body);
+      const message = await sendDirectMessage(dependencies.prisma, {
+        projectId: readParam(request.params.projectId),
+        senderId: request.user!.id,
+        content: body.content,
+        idempotencyKey: key,
+      });
+      response.status(201).json({ message });
     } catch (error) {
       next(error);
     }

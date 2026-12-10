@@ -25,6 +25,14 @@ export const RegisterCredentialsSchema = CredentialsSchema.extend({
   name: z.string().trim().min(1).max(120).optional(),
 });
 export const CreateProjectSchema = z.object({ name: z.string().trim().min(1).max(200) });
+export const CreateClientProjectSchema = z.object({ name: z.string().trim().min(1).max(200) });
+export const DeveloperSearchSchema = z.object({ query: z.string().trim().min(2).max(80) });
+export const CreateProjectConnectionRequestSchema = z.object({
+  developerId: z.string().min(1),
+  consent: z.literal(true),
+});
+export const ProjectConnectionDecisionSchema = z.object({ decision: z.enum(["ACCEPTED", "DECLINED"]) });
+export const DirectProjectMessageSchema = z.object({ content: z.string().trim().min(1).max(5000) });
 export const DemoDeveloperSessionResponseSchema = z.object({
   demo: z.literal(true),
   user: z.object({ id: z.string(), email: z.string().email() }),

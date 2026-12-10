@@ -15,6 +15,14 @@ function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
 }
 
+function workspaceHandle(email: string, name: string | null): string {
+  const source = (name || email.split("@")[0] || "developer")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+  return `${source || "developer"}-${randomBytes(4).toString("hex")}`;
+}
+
 export async function registerUser(
   prisma: PrismaClient,
   email: string,
@@ -27,7 +35,18 @@ export async function registerUser(
   const name = options?.name?.trim() || null;
   try {
     const user = await prisma.user.create({
-      data: { email: normalizedEmail, passwordHash, role, ...(name ? { name } : {}) },
+      data: {
+        email: normalizedEmail,
+        passwordHash,
+        role,
+        ...(name ? { name } : {}),
+        ...(role === "DEVELOPER"
+          ? {
+              workspaceName: name || normalizedEmail.split("@")[0],
+              workspaceHandle: workspaceHandle(normalizedEmail, name),
+            }
+          : {}),
+      },
       select: { id: true, email: true, name: true, role: true },
     });
     return { ...user, token: await createSession(prisma, user.id) };

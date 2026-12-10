@@ -4,7 +4,7 @@ import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { motion, useReducedMotion } from "framer-motion";
-import { AlertCircle, ArrowLeft, ArrowRight, Code2, Eye, EyeOff, Loader2, Lock, Mail, User } from "lucide-react";
+import { AlertCircle, ArrowLeft, ArrowRight, Eye, EyeOff, Loader2, Lock, Mail } from "lucide-react";
 import { CenterLightBeam } from "@/components/backgrounds/CenterLightBeam";
 import { ExperimentABackground } from "@/components/backgrounds/ExperimentABackground";
 import { ClarivoLogo } from "@/components/shared/ClarivoLogo";
@@ -64,8 +64,8 @@ export function resolveAuthRedirectContext(params: {
   const claimSessionToken = storedIntake?.sessionToken ?? pendingContext?.sessionToken ?? null;
   const shouldClaimIntake = Boolean(
     claimSessionId &&
-      claimSessionToken &&
-      (hasPublicIntake || hasPendingClaim || claimIntakeFlag || redirectTarget.startsWith("/client")),
+    claimSessionToken &&
+    (hasPublicIntake || hasPendingClaim || claimIntakeFlag || redirectTarget.startsWith("/client")),
   );
 
   return { redirectTarget, shouldClaimIntake, claimSessionId, claimSessionToken };
@@ -270,12 +270,18 @@ export function AuthFormCard({ mode }: AuthFormCardProps) {
             {isLogin ? "Welcome Back" : "Create Workspace"}
           </p>
           <h1 className="mt-2 font-display text-2xl font-bold tracking-[-0.02em] text-[#10152E] sm:text-[28px]">
-            {isLogin ? "Sign in to CLARIVO" : "Create your CLARIVO account"}
+            {isLogin
+              ? "Sign in to CLARIVO"
+              : accountRole === "CLIENT"
+                ? "Create your Client account"
+                : "Create your Developer workspace"}
           </h1>
           <p className="mt-1.5 text-[13.5px] leading-relaxed text-[#526080]">
             {isLogin
               ? "Access your AI Business Analyst workspace, client interviews, and requirement briefs."
-              : "Start turning messy client conversations into evidence-backed project blueprints."}
+              : accountRole === "CLIENT"
+                ? "Describe your idea and build a clear project plan with CLARIVO."
+                : "Turn client conversations into evidence-backed project blueprints."}
           </p>
           {claimIntake || safeNext.startsWith("/client") ? (
             <p className="mt-2.5 rounded-xl border border-indigo-200/80 bg-indigo-50/80 px-3 py-2 text-[12px] font-medium text-[#3730a3]">
@@ -286,36 +292,6 @@ export function AuthFormCard({ mode }: AuthFormCardProps) {
           <form onSubmit={handleSubmit} noValidate className="mt-6 space-y-4">
             {!isLogin ? (
               <div className="space-y-3">
-                <div>
-                  <span className="block text-[12.5px] font-semibold text-[#10152E]">Account Type</span>
-                  <div className="mt-1.5 grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setAccountRole("CLIENT")}
-                      className={`flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-[12.5px] font-semibold transition ${
-                        accountRole === "CLIENT"
-                          ? "border-[#7047EB] bg-indigo-50 text-[#5b3fd6]"
-                          : "border-white/95 bg-white/75 text-[#475569] hover:bg-white"
-                      }`}
-                    >
-                      <User className="h-3.5 w-3.5" />
-                      <span>I want to build something</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setAccountRole("DEVELOPER")}
-                      className={`flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-[12.5px] font-semibold transition ${
-                        accountRole === "DEVELOPER"
-                          ? "border-[#2563EB] bg-blue-50 text-[#1d4ed8]"
-                          : "border-white/95 bg-white/75 text-[#475569] hover:bg-white"
-                      }`}
-                    >
-                      <Code2 className="h-3.5 w-3.5" />
-                      <span>I build things for clients</span>
-                    </button>
-                  </div>
-                </div>
-
                 <div>
                   <label htmlFor="auth-name" className="block text-[12.5px] font-semibold text-[#10152E]">
                     Display Name <span className="font-normal text-[#64748b]">(optional)</span>
@@ -336,7 +312,7 @@ export function AuthFormCard({ mode }: AuthFormCardProps) {
 
             <div>
               <label htmlFor="auth-email" className="block text-[12.5px] font-semibold text-[#10152E]">
-                Work Email
+                {accountRole === "CLIENT" ? "Email address" : "Work Email"}
               </label>
               <div className="relative mt-1.5">
                 <Mail className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />

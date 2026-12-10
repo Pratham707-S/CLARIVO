@@ -373,12 +373,50 @@ export const clarivoApi = {
         `/api/v1/developer/connections/${encodeURIComponent(token)}/accept`,
         { method: "POST", body: { email, password, ...(projectId ? { projectId } : {}) }, includeCsrf: false },
       ),
+    searchDevelopers: (query: string) =>
+      apiRequest<{
+        developers: Array<{ id: string; displayName: string; workspaceName: string; handle: string | null }>;
+      }>(`/api/v1/client/developers/search?query=${encodeURIComponent(query)}`),
+    createProjectRequest: (projectId: string, developerId: string, idempotencyKey: string) =>
+      apiRequest<{ request: { id: string; projectId: string; developerId: string; status: string } }>(
+        `/api/v1/client/projects/${encodeURIComponent(projectId)}/connection-requests`,
+        { method: "POST", body: { developerId, consent: true }, idempotencyKey },
+      ),
+    clientRequests: () =>
+      apiRequest<{
+        requests: Array<{
+          id: string;
+          status: string;
+          project: { id: string; name: string };
+          developer: { id: string; name: string | null; workspaceName: string | null; workspaceHandle: string | null };
+        }>;
+      }>("/api/v1/client/connection-requests"),
+    developerRequests: () =>
+      apiRequest<{
+        requests: Array<{
+          id: string;
+          status: string;
+          project: { id: string; name: string };
+          client: { id: string; name: string | null };
+        }>;
+      }>("/api/v1/developer/connection-requests"),
+    decideProjectRequest: (requestId: string, decision: "ACCEPTED" | "DECLINED", idempotencyKey: string) =>
+      apiRequest<{ request: { id: string; status: string } }>(
+        `/api/v1/developer/connection-requests/${encodeURIComponent(requestId)}/decision`,
+        { method: "POST", body: { decision }, idempotencyKey },
+      ),
   },
   projects: {
     list: (signal?: AbortSignal, portal: ProjectPortal = "developer") =>
       apiRequest<ProjectListResponse>(`/api/v1/projects?portal=${portal}`, signal ? { signal } : {}),
     create: (name: string, idempotencyKey: string) =>
       apiRequest<{ project: ProjectSummary }>("/api/v1/projects", {
+        method: "POST",
+        body: { name },
+        idempotencyKey,
+      }),
+    createClient: (name: string, idempotencyKey: string) =>
+      apiRequest<{ project: ProjectSummary }>("/api/v1/client/projects", {
         method: "POST",
         body: { name },
         idempotencyKey,
@@ -409,14 +447,11 @@ export const clarivoApi = {
         signal ? { signal } : {},
       ),
     createSnapshot: (projectId: string, idempotencyKey: string) =>
-      apiRequest<{ snapshot: BriefSnapshotView }>(
-        `/api/v1/projects/${encodeURIComponent(projectId)}/brief-snapshots`,
-        {
-          method: "POST",
-          body: {},
-          idempotencyKey,
-        },
-      ),
+      apiRequest<{ snapshot: BriefSnapshotView }>(`/api/v1/projects/${encodeURIComponent(projectId)}/brief-snapshots`, {
+        method: "POST",
+        body: {},
+        idempotencyKey,
+      }),
     developerApproval: (
       projectId: string,
       snapshotId: string,

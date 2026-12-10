@@ -18,9 +18,9 @@ const FOOTER_COLUMNS: readonly FooterColumn[] = [
   {
     heading: "Product",
     links: [
-      { label: "Features", href: "#features" },
-      { label: "How it works", href: "#how-it-works", pending: true },
-      { label: "Get started", href: "/signup" },
+      { label: "Features", href: "/#features" },
+      { label: "Pricing", href: "/pricing" },
+      { label: "Get started", href: "/get-started" },
     ],
   },
   {

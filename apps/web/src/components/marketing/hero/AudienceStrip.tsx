@@ -78,6 +78,7 @@ export function AudienceStrip({ replayKey = 0 }: AudienceStripProps) {
 
   return (
     <section
+      id="use-cases"
       ref={sectionRef}
       aria-label="Built for"
       className="relative z-10 mx-auto w-full max-w-[960px] px-4 py-4 sm:px-6"

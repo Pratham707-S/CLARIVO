@@ -12,9 +12,9 @@ import { ProductDropdown } from "./ProductDropdown";
 import { StarBorderButton } from "./StarBorderButton";
 
 const PRIMARY_NAV_ITEMS = [
-  { label: "Use Cases", href: "#use-cases" },
-  { label: "How it Works", href: "#how-it-works" },
-  { label: "Pricing", href: "#pricing" },
+  { label: "Use Cases", href: "/#use-cases" },
+  { label: "How it Works", href: "/#features" },
+  { label: "Pricing", href: "/pricing" },
 ] as const;
 
 export function Navbar() {

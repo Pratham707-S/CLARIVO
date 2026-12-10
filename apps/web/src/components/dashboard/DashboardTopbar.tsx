@@ -42,6 +42,8 @@ export function DashboardTopbar({
   const [profileOpen, setProfileOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const notificationsRef = useRef<HTMLDivElement>(null);
+  const profileRef = useRef<HTMLDivElement>(null);
   const prefersReducedMotion = useReducedMotion();
 
   useEffect(() => {
@@ -50,9 +52,26 @@ export function DashboardTopbar({
         e.preventDefault();
         searchInputRef.current?.focus();
       }
+      if (e.key === "Escape") {
+        setNotificationsOpen(false);
+        setProfileOpen(false);
+      }
+    };
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (notificationsRef.current && !notificationsRef.current.contains(target)) {
+        setNotificationsOpen(false);
+      }
+      if (profileRef.current && !profileRef.current.contains(target)) {
+        setProfileOpen(false);
+      }
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    document.addEventListener("mousedown", onPointerDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("mousedown", onPointerDown);
+    };
   }, []);
 
   const rawLocalPart = user?.email ? (user.email.split("@")[0] ?? user.email) : "Developer";
@@ -117,15 +136,16 @@ export function DashboardTopbar({
         </div>
 
         {/* Notifications */}
-        <div className="relative">
+        <div ref={notificationsRef} className="relative">
           <button
             type="button"
             onClick={() => {
               setNotificationsOpen((prev) => !prev);
               setProfileOpen(false);
             }}
+            aria-expanded={notificationsOpen}
             aria-label="Notifications"
-            className="relative inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-[11px] border border-white/85 bg-white/55 text-[#526080] transition-colors hover:bg-white/85 hover:text-[#10152E]"
+            className="relative inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-[11px] border border-white/85 bg-white/55 text-[#526080] transition-colors hover:bg-white/85 hover:text-[#10152E] focus-visible:outline-2 focus-visible:outline-[#2563EB]"
           >
             <Bell className="h-4 w-4" />
             {notifications.length > 0 ? (
@@ -140,7 +160,7 @@ export function DashboardTopbar({
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -4, scale: 0.98 }}
                 transition={{ duration: 0.16 }}
-                className="absolute right-0 mt-2 w-72 rounded-[14px] border border-white/90 bg-white/95 p-3.5 shadow-[0_18px_40px_-10px_rgba(37,99,235,0.2)] backdrop-blur-xl"
+                className="fixed top-[72px] right-4 left-4 z-50 rounded-[14px] border border-white/90 bg-white/95 p-3.5 shadow-[0_18px_40px_-10px_rgba(37,99,235,0.2)] backdrop-blur-xl sm:absolute sm:top-auto sm:left-auto sm:right-0 sm:mt-2 sm:w-72"
               >
                 <p className="text-[12px] font-bold text-[#10152E]">Workspace Notifications</p>
                 {notifications.length === 0 ? (
@@ -176,15 +196,16 @@ export function DashboardTopbar({
         ) : null}
 
         {/* User Avatar & Dropdown */}
-        <div className="relative">
+        <div ref={profileRef} className="relative">
           <button
             type="button"
             onClick={() => {
               setProfileOpen((prev) => !prev);
               setNotificationsOpen(false);
             }}
+            aria-expanded={profileOpen}
             aria-label="User profile menu"
-            className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-[11px] border border-white/85 bg-white/60 px-2.5 text-left transition-colors hover:bg-white/90"
+            className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-[11px] border border-white/85 bg-white/60 px-2.5 text-left transition-colors hover:bg-white/90 focus-visible:outline-2 focus-visible:outline-[#2563EB]"
           >
             <span className="flex h-6.5 w-6.5 items-center justify-center rounded-full bg-gradient-to-br from-[#2563EB] to-[#7047EB] text-[10.5px] font-bold text-white">
               {initials}
@@ -205,7 +226,7 @@ export function DashboardTopbar({
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -4, scale: 0.98 }}
                 transition={{ duration: 0.16 }}
-                className="absolute right-0 mt-2 w-56 rounded-[14px] border border-white/90 bg-white/95 p-2 shadow-[0_18px_40px_-10px_rgba(37,99,235,0.2)] backdrop-blur-xl"
+                className="absolute right-0 z-50 mt-2 w-[min(14rem,calc(100vw-2rem))] rounded-[14px] border border-white/90 bg-white/95 p-2 shadow-[0_18px_40px_-10px_rgba(37,99,235,0.2)] backdrop-blur-xl"
               >
                 <div className="border-b border-slate-200/70 px-2.5 py-2">
                   <p className="truncate text-[12px] font-bold text-[#10152E]">{displayName}</p>

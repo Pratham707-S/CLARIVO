@@ -18,6 +18,7 @@ import {
   Workflow,
   X,
 } from "lucide-react";
+import { useEffect } from "react";
 import { motion } from "framer-motion";
 import Link from "next/link";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
@@ -86,6 +87,17 @@ export function DashboardSidebar({
 }: DashboardSidebarProps) {
   const prefersReducedMotion = useReducedMotion();
 
+  useEffect(() => {
+    if (!mobileOpen || !onCloseMobile) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        onCloseMobile();
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [mobileOpen, onCloseMobile]);
+
   const renderSidebarBody = (isMobileDrawer: boolean) => {
     const isCompact = collapsed && !isMobileDrawer;
 
@@ -95,8 +107,8 @@ export function DashboardSidebar({
         {...(isMobileDrawer ? {} : { animate: { width: isCompact ? 76 : 258 } })}
         transition={prefersReducedMotion ? { duration: 0 } : SIDEBAR_SPRING}
         className={cn(
-          "relative flex h-full flex-col justify-between overflow-hidden rounded-[22px] border border-white/85 bg-[linear-gradient(165deg,rgba(255,255,255,0.62)_0%,rgba(238,242,255,0.48)_55%,rgba(221,214,254,0.36)_100%)] p-4 shadow-[0_14px_42px_rgba(99,102,241,0.10),inset_0_1px_0_rgba(255,255,255,0.92)] backdrop-blur-xl",
-          isMobileDrawer ? "w-[266px]" : "",
+          "relative flex h-full flex-col justify-between overflow-y-auto rounded-[22px] border border-white/85 bg-[linear-gradient(165deg,rgba(255,255,255,0.62)_0%,rgba(238,242,255,0.48)_55%,rgba(221,214,254,0.36)_100%)] p-4 shadow-[0_14px_42px_rgba(99,102,241,0.10),inset_0_1px_0_rgba(255,255,255,0.92)] backdrop-blur-xl",
+          isMobileDrawer ? "w-[min(266px,calc(100vw-1.5rem))]" : "",
         )}
       >
         <div>
@@ -253,7 +265,12 @@ export function DashboardSidebar({
       <aside className="hidden h-full shrink-0 lg:block">{renderSidebarBody(false)}</aside>
 
       {mobileOpen ? (
-        <div className="fixed inset-0 z-50 flex lg:hidden">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Developer portal navigation"
+          className="fixed inset-0 z-50 flex lg:hidden"
+        >
           <div aria-hidden="true" onClick={onCloseMobile} className="fixed inset-0 bg-[#10152E]/25 backdrop-blur-xs" />
           <div className="relative z-10 h-full p-3">{renderSidebarBody(true)}</div>
         </div>

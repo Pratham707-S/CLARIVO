@@ -41,7 +41,7 @@ export function RoleCard({
       transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.45, delay, ease: [0.22, 1, 0.36, 1] }}
       whileHover={prefersReducedMotion ? {} : { y: -4 }}
       className={cn(
-        "group relative flex flex-col justify-between overflow-hidden rounded-[30px] border p-7 sm:p-9",
+        "group relative flex flex-col justify-between overflow-hidden rounded-[30px] border p-5 sm:p-8 lg:p-9",
         "backdrop-blur-2xl transition-all duration-300",
         isDeveloper
           ? "border-white/85 bg-[linear-gradient(135deg,rgba(235,245,255,0.52)_0%,rgba(224,238,255,0.36)_55%,rgba(219,234,254,0.28)_100%)] shadow-[0_24px_60px_-20px_rgba(37,99,235,0.22),inset_0_1px_1px_rgba(255,255,255,0.92)] hover:border-blue-300/90 hover:shadow-[0_30px_70px_-20px_rgba(37,99,235,0.3),inset_0_1px_1px_rgba(255,255,255,1)]"
@@ -80,7 +80,7 @@ export function RoleCard({
                 <CheckCircle2
                   className={cn("h-4.5 w-4.5 shrink-0", isDeveloper ? "text-[#3B82F6]" : "text-[#7C3AED]")}
                 />
-                <span className="sm:whitespace-nowrap">{item}</span>
+                <span>{item}</span>
               </li>
             ))}
           </ul>

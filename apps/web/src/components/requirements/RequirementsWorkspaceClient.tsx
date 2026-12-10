@@ -345,7 +345,7 @@ export function RequirementsWorkspaceClient() {
               </p>
             </div>
           </div>
-          <label className="flex min-w-[230px] items-center gap-2 rounded-xl border border-white/95 bg-white/80 px-3 py-2 text-[12px] font-semibold text-[#10152E] shadow-2xs">
+          <label className="flex w-full items-center gap-2 rounded-xl border border-white/95 bg-white/80 px-3 py-2 text-[12px] font-semibold text-[#10152E] shadow-2xs sm:w-auto sm:min-w-[230px]">
             <Layers3 className="h-4 w-4 text-[#7047EB]" />
             <select
               value={selectedProjectId ?? ""}

@@ -175,20 +175,20 @@ export default function ClientBlueprintPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-3 gap-3">
-            <div className="rounded-2xl border border-white/90 bg-white/80 px-4 py-2.5 text-center">
-              <p className="text-[18px] font-extrabold text-[#0f172a]">{requirements.length}</p>
-              <p className="text-[11px] font-semibold text-[#64748b]">Requirements</p>
+          <div className="grid grid-cols-3 gap-2 sm:gap-3">
+            <div className="rounded-2xl border border-white/90 bg-white/80 px-2.5 py-2.5 text-center sm:px-4">
+              <p className="text-[17px] font-extrabold text-[#0f172a] sm:text-[18px]">{requirements.length}</p>
+              <p className="truncate text-[10.5px] font-semibold text-[#64748b] sm:text-[11px]">Requirements</p>
             </div>
-            <div className="rounded-2xl border border-white/90 bg-white/80 px-4 py-2.5 text-center">
-              <p className="text-[18px] font-extrabold text-[#2563EB]">{totalDependencies}</p>
-              <p className="text-[11px] font-semibold text-[#64748b]">Dependencies</p>
+            <div className="rounded-2xl border border-white/90 bg-white/80 px-2.5 py-2.5 text-center sm:px-4">
+              <p className="text-[17px] font-extrabold text-[#2563EB] sm:text-[18px]">{totalDependencies}</p>
+              <p className="truncate text-[10.5px] font-semibold text-[#64748b] sm:text-[11px]">Dependencies</p>
             </div>
-            <div className="rounded-2xl border border-white/90 bg-white/80 px-4 py-2.5 text-center">
-              <p className="text-[18px] font-extrabold text-[#7C3AED]">
+            <div className="rounded-2xl border border-white/90 bg-white/80 px-2.5 py-2.5 text-center sm:px-4">
+              <p className="text-[17px] font-extrabold text-[#7C3AED] sm:text-[18px]">
                 {deliverables.length + (brief?.deliverables?.length ?? 0)}
               </p>
-              <p className="text-[11px] font-semibold text-[#64748b]">Deliverables</p>
+              <p className="truncate text-[10.5px] font-semibold text-[#64748b] sm:text-[11px]">Deliverables</p>
             </div>
           </div>
         </motion.section>

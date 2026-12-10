@@ -111,7 +111,7 @@ export function ProductDropdown() {
             animate={reducedMotion ? { opacity: 1 } : { opacity: 1, y: 0, scale: 1 }}
             exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 6, scale: 0.98 }}
             transition={reducedMotion ? { duration: 0.05 } : { duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-            className="absolute top-full left-1/2 z-50 mt-3 w-[540px] -translate-x-1/2 rounded-2xl border border-white/90 bg-white/85 p-3 shadow-[0_22px_50px_-14px_rgba(37,99,235,0.18),0_4px_16px_-4px_rgba(15,23,42,0.06)] backdrop-blur-xl"
+            className="absolute top-full left-1/2 z-50 mt-3 w-[min(540px,calc(100vw-2rem))] -translate-x-1/2 rounded-2xl border border-white/90 bg-white/85 p-3 shadow-[0_22px_50px_-14px_rgba(37,99,235,0.18),0_4px_16px_-4px_rgba(15,23,42,0.06)] backdrop-blur-xl"
           >
             <div className="grid grid-cols-2 gap-1.5">
               {PRODUCT_CAPABILITIES.map((item) => {

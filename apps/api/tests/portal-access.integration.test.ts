@@ -2,10 +2,28 @@ import { beforeAll, afterAll, describe, expect, it } from "vitest";
 import request from "supertest";
 import { createApp } from "../src/app.js";
 import { createPrismaClient } from "../src/infrastructure/prisma.js";
+import { MockAIProvider } from "../src/integrations/ai/mock.js";
 import { assertSafeDestructiveTestDatabase } from "./test-database-safety.js";
 
 const prisma = createPrismaClient();
-const app = createApp({ prisma });
+const app = createApp({
+  prisma,
+  aiProvider: new MockAIProvider({
+    projectObjective: "A project",
+    requirements: [],
+    clarificationQuestions: [],
+    clientResponsibilities: [],
+    scopeAmbiguities: [],
+    briefDraft: {
+      objective: "A project",
+      scope: [],
+      deliverables: [],
+      nonFunctionalRequirements: [],
+      clientResponsibilities: [],
+      unresolvedDecisions: [],
+    },
+  }),
+});
 
 function cookies(response: request.Response) {
   return (response.headers["set-cookie"] ?? []).join("; ");

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { getSafeRedirectTarget, resolveAuthRedirectContext } from "@/components/onboarding/AuthFormCard";
 import type { StoredIntakeSession } from "../intake-session-store";
+import { roleAwareRedirect } from "../auth-redirect";
 
 const MOCK_PUBLIC_INTAKE: StoredIntakeSession = {
   mode: "public",
@@ -74,5 +75,28 @@ describe("Client Agreement auth redirect and claim resolution", () => {
     expect(getSafeRedirectTarget("//evil.example/steal")).toBe("/dashboard");
     expect(getSafeRedirectTarget("https://evil.example")).toBe("/dashboard");
     expect(getSafeRedirectTarget("/\\evil")).toBe("/dashboard");
+  });
+
+  it("keeps nested destinations within the authenticated account portal", () => {
+    expect(roleAwareRedirect("/dashboard/requirements?projectId=p1", "CLIENT")).toEqual({
+      path: "/client/dashboard",
+      mismatched: true,
+    });
+    expect(roleAwareRedirect("/client/brief?projectId=p1", "DEVELOPER")).toEqual({
+      path: "/dashboard",
+      mismatched: true,
+    });
+    expect(roleAwareRedirect("/client/brief?projectId=p1", "CLIENT")).toEqual({
+      path: "/client/brief?projectId=p1",
+      mismatched: false,
+    });
+    expect(roleAwareRedirect("/dashboard/requirements", "DEVELOPER")).toEqual({
+      path: "/dashboard/requirements",
+      mismatched: false,
+    });
+    expect(roleAwareRedirect("https://evil.example/path", "CLIENT")).toEqual({
+      path: "/client/dashboard",
+      mismatched: true,
+    });
   });
 });

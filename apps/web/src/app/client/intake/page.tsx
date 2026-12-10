@@ -364,10 +364,23 @@ function IntakeContent() {
             message:
               "An intake session was already started with this request. You can resume your active session or adjust your description.",
           });
-        } else if (err.status === 503 || err.code.startsWith("AI_")) {
+        } else if (err.code === "AI_NOT_CONFIGURED") {
           setError({
             code: err.code,
-            message: "CLARIVO AI is temporarily busy. Your description is preserved below — please retry.",
+            message:
+              "AI Discovery is not configured on this local server yet. Ask the workspace owner to add the Gemini API key, then retry.",
+          });
+        } else if (err.code === "AI_QUOTA_EXCEEDED") {
+          setError({
+            code: err.code,
+            message:
+              "AI Discovery has reached its current usage limit. Your description is preserved; please try again later.",
+          });
+        } else if (err.code === "AI_TIMEOUT" || err.code === "AI_UNAVAILABLE" || err.status === 503) {
+          setError({
+            code: err.code,
+            message:
+              "CLARIVO AI could not complete the request right now. Your description is preserved below — please retry.",
           });
         } else {
           setError({ code: err.code, message: err.message });

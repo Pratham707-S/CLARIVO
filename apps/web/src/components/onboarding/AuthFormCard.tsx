@@ -19,6 +19,7 @@ import {
   type PendingClientAuthContext,
   type StoredIntakeSession,
 } from "@/lib/client/intake-session-store";
+import { defaultPortalPath, roleAwareRedirect } from "@/lib/client/auth-redirect";
 
 interface AuthFormCardProps {
   mode: "login" | "signup";
@@ -196,11 +197,17 @@ export function AuthFormCard({ mode }: AuthFormCardProps) {
       storedIntake,
       pendingContext,
     });
-    let redirectTarget = resolved.redirectTarget;
-    if (verifiedRole === "CLIENT" && redirectTarget === "/dashboard") {
-      redirectTarget = "/client/dashboard";
-    } else if (verifiedRole === "DEVELOPER" && redirectTarget === "/client/dashboard" && !resolved.shouldClaimIntake) {
-      redirectTarget = "/dashboard";
+    const roleRedirect = roleAwareRedirect(
+      urlNext ?? (resolved.shouldClaimIntake ? resolved.redirectTarget : null),
+      verifiedRole,
+    );
+    let redirectTarget = roleRedirect.path;
+    if (roleRedirect.mismatched) {
+      setError(
+        verifiedRole === "CLIENT"
+          ? "This account is a Client account, so we opened your Client Portal. Use a Developer account to access the Developer Portal."
+          : "This account is a Developer account, so we opened your Developer Portal. Use a Client account to access the Client Portal.",
+      );
     }
 
     if (resolved.shouldClaimIntake && resolved.claimSessionId && resolved.claimSessionToken) {

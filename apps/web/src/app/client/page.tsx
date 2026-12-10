@@ -322,10 +322,18 @@ export default function ClientHomePage() {
       router.push("/client/interview");
     } catch (err) {
       if (err instanceof ClarivoApiError) {
-        if (["AI_UNAVAILABLE", "AI_TIMEOUT", "AI_QUOTA_EXCEEDED"].includes(err.code)) {
+        if (err.code === "AI_NOT_CONFIGURED") {
           setHasPendingStart(true);
           setError(
-            "The AI provider was temporarily unavailable. Your request is saved; click Retry Conversation to continue without creating another project.",
+            "AI Discovery is not configured on this local server yet. Ask the workspace owner to add the Gemini API key. Your request is saved.",
+          );
+        } else if (err.code === "AI_QUOTA_EXCEEDED") {
+          setHasPendingStart(true);
+          setError("AI Discovery has reached its current usage limit. Your request is saved; please try again later.");
+        } else if (["AI_UNAVAILABLE", "AI_TIMEOUT"].includes(err.code)) {
+          setHasPendingStart(true);
+          setError(
+            "CLARIVO AI could not complete the request right now. Your request is saved; click Retry Conversation to continue without creating another project.",
           );
         } else {
           setError(err.message);

@@ -60,10 +60,7 @@ function sanitizeAscii(input: string): string {
 }
 
 function escapePdfText(text: string): string {
-  return sanitizeAscii(text)
-    .replace(/\\/g, "\\\\")
-    .replace(/\(/g, "\\(")
-    .replace(/\)/g, "\\)");
+  return sanitizeAscii(text).replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
 }
 
 function wrapText(text: string, maxChars: number): string[] {
@@ -145,7 +142,9 @@ export function buildProjectBriefPdf(input: BriefPdfInput): Uint8Array {
   // Snapshot & Agreement Verification Block
   pushHeading("Agreement & Verification Status");
   pushBody(`Document Classification: ${stageLabel(input.documentStage)}`);
-  pushBody(`Snapshot Version: ${input.snapshotVersion != null ? `v${input.snapshotVersion}` : "Not shared yet (Draft)"}`);
+  pushBody(
+    `Snapshot Version: ${input.snapshotVersion != null ? `v${input.snapshotVersion}` : "Not shared yet (Draft)"}`,
+  );
   pushBody(`Verification Hash (SHA-256): ${input.verificationHash || "Not generated yet"}`);
   pushBody(`Agreement Status: ${input.agreementStatus || "DRAFT"}`);
   pushBody(`Developer Approval: ${input.developerApprovalStatus || "PENDING"}`);

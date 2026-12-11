@@ -17,7 +17,6 @@ import { ProjectStatsGrid } from "@/components/client/overview/ProjectStatsGrid"
 import { ProjectSummaryHero } from "@/components/client/overview/ProjectSummaryHero";
 import { useClientPortalData } from "@/hooks/use-client-portal";
 import { extractRecordedProjectFacts } from "@/lib/client/extract-project-facts";
-import { ClientDeveloperConnectionPanel } from "@/components/client/ClientDeveloperConnectionPanel";
 
 export default function ClientDashboardPage() {
   const prefersReducedMotion = useReducedMotion();
@@ -349,8 +348,6 @@ export default function ClientDashboardPage() {
           createdAt={createdAt}
           updatedAt={updatedAt}
         />
-
-        {selectedProject ? <ClientDeveloperConnectionPanel project={selectedProject} /> : null}
 
         {/* Structured Recorded Facts (Budget, Timeline, Platform, Target Users) */}
         <div data-tour-target="client-overview-facts" className="grid grid-cols-2 gap-3 lg:grid-cols-4">

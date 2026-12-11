@@ -18,16 +18,23 @@ type Tx = Prisma.TransactionClient;
 
 export async function reviseRequirement(
   prisma: PrismaClient,
-  input: { projectId: string; requirementId: string; userId: string; revision: RequirementRevision },
+  input: {
+    projectId: string;
+    requirementId: string;
+    userId: string;
+    revision: RequirementRevision;
+    transaction?: Tx;
+  },
 ) {
-  const current = await prisma.requirement.findFirst({
+  const reader = input.transaction ?? prisma;
+  const current = await reader.requirement.findFirst({
     where: { id: input.requirementId, projectId: input.projectId },
     include: { evidence: { where: { version: { equals: input.revision.expectedVersion } } } },
   });
   if (!current) throw new AppError("REQUIREMENT_NOT_FOUND", "The requested requirement could not be found.", 404);
   if (current.version !== input.revision.expectedVersion)
     throw new AppError("REQUIREMENT_VERSION_CONFLICT", "The requirement changed before your revision was saved.", 409);
-  const messages = await prisma.sourceMessage.findMany({ where: { projectId: input.projectId } });
+  const messages = await reader.sourceMessage.findMany({ where: { projectId: input.projectId } });
   const validations = input.revision.evidence.map((evidence) =>
     validateEvidence(
       evidence,
@@ -43,7 +50,7 @@ export async function reviseRequirement(
     validations.length === 0 ? "UNVALIDATED" : validCount === validations.length ? "VALID" : "INVALID";
   const isMaterialChange =
     current.description !== input.revision.description || current.classification !== input.revision.classification;
-  const result = await prisma.$transaction(async (transaction) => {
+  const revise = async (transaction: Tx) => {
     const updated = await transaction.requirement.updateMany({
       where: { id: input.requirementId, projectId: input.projectId, version: input.revision.expectedVersion },
       data: {
@@ -95,9 +102,23 @@ export async function reviseRequirement(
       },
     });
     return { requirement, evidence };
-  });
-  await recomputeBlockers(prisma, { projectId: input.projectId, userId: input.userId });
+  };
+  let result: Awaited<ReturnType<typeof revise>>;
+  try {
+    result = input.transaction
+      ? await revise(input.transaction)
+      : await prisma.$transaction(revise, { isolationLevel: "Serializable" });
+  } catch (error) {
+    if (isSerializationConflict(error))
+      throw new AppError("PROJECT_UPDATE_CONFLICT", "The project changed at the same time. Refresh and retry.", 409);
+    throw error;
+  }
+  if (!input.transaction) await recomputeBlockers(prisma, { projectId: input.projectId, userId: input.userId });
   return result;
+}
+
+function isSerializationConflict(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "code" in error && error.code === "P2034";
 }
 
 export async function reviewRequirement(
@@ -188,11 +209,7 @@ export async function updateClarification(
       throw new AppError("CLARIFICATION_ALREADY_CLOSED", "This clarification is already closed.", 409);
     const trimmedAnswer = input.answer?.trim();
     if (input.status === "RESOLVED" && !trimmedAnswer)
-      throw new AppError(
-        "CLARIFICATION_EVIDENCE_REQUIRED",
-        "A resolved clarification needs an answer.",
-        422,
-      );
+      throw new AppError("CLARIFICATION_EVIDENCE_REQUIRED", "A resolved clarification needs an answer.", 422);
     let sourceMessageId = input.sourceMessageId;
     let newlyCreatedMessageId: string | undefined;
     if (sourceMessageId) {

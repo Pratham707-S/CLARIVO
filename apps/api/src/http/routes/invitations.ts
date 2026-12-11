@@ -8,7 +8,7 @@ import {
   getProjectInvitation,
 } from "../../application/invitations.js";
 import { projectMembership, requireRole } from "../../application/projects.js";
-import { requireAuth, requireCsrf } from "../auth.js";
+import { optionalAuth, requireAuth, requireCsrf } from "../auth.js";
 import { AppError } from "../errors.js";
 import { parseBody } from "../validation.js";
 import { setAuthCookies } from "../cookies.js";
@@ -22,6 +22,8 @@ export function invitationsRouter(dependencies: { prisma: PrismaClient; secureCo
     async (request, response, next) => {
       try {
         const projectId = String(request.params.projectId);
+        if (request.user!.role !== "DEVELOPER")
+          throw new AppError("DEVELOPER_ROLE_REQUIRED", "Only Developer accounts can invite clients.", 403);
         const membership = await projectMembership(dependencies.prisma, projectId, request.user!.id);
         requireRole(membership.role, ["OWNER"]);
         const body = parseBody(CreateProjectInvitationSchema, request.body);
@@ -29,6 +31,8 @@ export function invitationsRouter(dependencies: { prisma: PrismaClient; secureCo
           where: { email: body.email.trim().toLowerCase() },
         });
         if (existing) {
+          if (existing.role !== "CLIENT")
+            throw new AppError("MEMBER_ROLE_PROTECTED", "This email belongs to a non-Client account.", 409);
           const currentMembership = await dependencies.prisma.projectMember.findUnique({
             where: { projectId_userId: { projectId, userId: existing.id } },
           });
@@ -39,15 +43,8 @@ export function invitationsRouter(dependencies: { prisma: PrismaClient; secureCo
               409,
             );
           }
-          const added =
-            currentMembership ??
-            (await dependencies.prisma.projectMember.create({
-              data: { projectId, userId: existing.id, role: "CLIENT" },
-            }));
-          response
-            .status(201)
-            .json({ member: { user: { id: existing.id, email: existing.email }, role: added.role }, invitation: null });
-          return;
+          if (currentMembership)
+            throw new AppError("ALREADY_PROJECT_MEMBER", "This Client already has access to the project.", 409);
         }
         const invitation = await createProjectInvitation(dependencies.prisma, {
           projectId,
@@ -71,15 +68,29 @@ export function invitationsRouter(dependencies: { prisma: PrismaClient; secureCo
       next(error);
     }
   });
-  router.post("/api/v1/invitations/:token/accept", async (request, response, next) => {
-    try {
-      const body = parseBody(AcceptProjectInvitationSchema, request.body);
-      const result = await acceptProjectInvitation(dependencies.prisma, String(request.params.token), body.password);
-      setAuthCookies(response, result.sessionToken, randomBytes(32).toString("base64url"), dependencies.secureCookies);
-      response.status(201).json({ user: result.user, project: result.project });
-    } catch (error) {
-      next(error);
-    }
-  });
+  router.post(
+    "/api/v1/invitations/:token/accept",
+    optionalAuth(),
+    (request, response, next) => (request.user ? requireCsrf(request, response, next) : next()),
+    async (request, response, next) => {
+      try {
+        const body = parseBody(AcceptProjectInvitationSchema, request.body);
+        const result = await acceptProjectInvitation(dependencies.prisma, String(request.params.token), {
+          ...(body.password ? { password: body.password } : {}),
+          ...(request.user ? { authenticatedUserId: request.user.id } : {}),
+        });
+        if (result.sessionToken)
+          setAuthCookies(
+            response,
+            result.sessionToken,
+            randomBytes(32).toString("base64url"),
+            dependencies.secureCookies,
+          );
+        response.status(201).json({ user: result.user, project: result.project });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
   return router;
 }

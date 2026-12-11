@@ -1,10 +1,10 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import type { ReadinessCheck } from "@clarivo/contracts";
 import { AppError } from "../http/errors.js";
 
 type ReadinessInput = { projectId: string; actorId: string };
 
-export async function evaluateReadiness(prisma: PrismaClient, input: ReadinessInput) {
+export async function evaluateReadiness(prisma: PrismaClient | Prisma.TransactionClient, input: ReadinessInput) {
   const project = await prisma.project.findUnique({
     where: { id: input.projectId },
     include: {
@@ -72,9 +72,7 @@ export async function evaluateReadiness(prisma: PrismaClient, input: ReadinessIn
     const suggested = requirement.classification === "SUGGESTED";
     const approved = requirement.approvalStatus === "APPROVED";
     const shortDesc =
-      requirement.description.length > 72
-        ? `${requirement.description.slice(0, 69)}...`
-        : requirement.description;
+      requirement.description.length > 72 ? `${requirement.description.slice(0, 69)}...` : requirement.description;
     const specificDetails = suggested
       ? "This is an optional AI suggestion and is not treated as a confirmed requirement."
       : requirement.classification === "UNCLEAR"
@@ -228,7 +226,10 @@ export async function evaluateReadiness(prisma: PrismaClient, input: ReadinessIn
     if (blocker.requirementId) blockingRequirementIds.add(blocker.requirementId);
     const details =
       linkedRequirement && blocker.description.includes(linkedRequirement.id)
-        ? blocker.description.replace(`Requirement ${linkedRequirement.id}`, `"${linkedRequirement.description.slice(0, 72)}"`)
+        ? blocker.description.replace(
+            `Requirement ${linkedRequirement.id}`,
+            `"${linkedRequirement.description.slice(0, 72)}"`,
+          )
         : blocker.description;
     addCheck({
       code: `PROJECT_BLOCKER_${blocker.id}`,

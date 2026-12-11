@@ -31,6 +31,10 @@ describe("persistent developer-client connections", () => {
     await prisma.developerConnectionInvite.deleteMany();
     await prisma.developerClientConnection.deleteMany();
     await prisma.idempotencyRecord.deleteMany();
+    await prisma.requirementConflict.deleteMany();
+    await prisma.requirementEvidence.deleteMany();
+    await prisma.interviewResponse.deleteMany();
+    await prisma.interviewTurn.deleteMany();
     await prisma.projectMember.deleteMany();
     await prisma.project.deleteMany();
     await prisma.session.deleteMany();
@@ -58,7 +62,7 @@ describe("persistent developer-client connections", () => {
     const token = new URL(`http://localhost${linkResponse.body.url}`).searchParams.get("token");
     expect(token).toBeTruthy();
 
-    const client = await register("client@connection.test", "CLIENT");
+    await register("client@connection.test", "CLIENT");
     const clientProject = await prisma.project.create({
       data: {
         name: "Restaurant project",
@@ -76,7 +80,12 @@ describe("persistent developer-client connections", () => {
 
     const accepted = await request(app)
       .post(`/api/v1/developer/connections/${encodeURIComponent(token!)}/accept`)
-      .send({ email: "client@connection.test", password: "connection-test-password", projectId: existingProjectId });
+      .send({
+        email: "client@connection.test",
+        password: "connection-test-password",
+        projectId: existingProjectId,
+        consentToShareProject: true,
+      });
     expect(accepted.status).toBe(201);
 
     const existingMemberships = await prisma.projectMember.findMany({ where: { projectId: existingProjectId } });
@@ -131,6 +140,41 @@ describe("persistent developer-client connections", () => {
     expect(revoked.status).toBe(204);
     const inspectRevoked = await request(app).get(`/api/v1/developer/connections/${encodeURIComponent(token!)}`);
     expect(inspectRevoked.status).toBe(410);
+  });
+
+  it("creates a Client account and durable relationship when a new client accepts a reusable link", async () => {
+    const developer = await register("new-client-link-developer@connection.test");
+    const project = await request(app)
+      .post("/api/v1/projects")
+      .set("Cookie", developer.cookies)
+      .set("X-CSRF-Token", developer.csrf)
+      .set("Idempotency-Key", "new-link-project")
+      .send({ name: "Workspace for client onboarding" });
+    expect(project.status).toBe(201);
+    const link = await request(app)
+      .post("/api/v1/developer/connections/link")
+      .set("Cookie", developer.cookies)
+      .set("X-CSRF-Token", developer.csrf)
+      .send();
+    expect(link.status).toBe(201);
+    const token = new URL(`http://localhost${link.body.url}`).searchParams.get("token");
+    const accepted = await request(app)
+      .post(`/api/v1/developer/connections/${encodeURIComponent(token!)}/accept`)
+      .send({ email: "brand-new-client@connection.test", password: "connection-test-password" });
+    expect(accepted.status).toBe(201);
+    expect((await prisma.user.findUniqueOrThrow({ where: { email: "brand-new-client@connection.test" } })).role).toBe(
+      "CLIENT",
+    );
+    expect(
+      await prisma.developerClientConnection.count({
+        where: { developerId: accepted.body.developer.id, clientId: accepted.body.user.id, status: "ACTIVE" },
+      }),
+    ).toBe(1);
+    expect(
+      (await prisma.projectMember.findMany({ where: { projectId: project.body.project.id } })).map(
+        (member) => member.role,
+      ),
+    ).toEqual(["OWNER"]);
   });
 
   it("does not expose a connected project to an unrelated developer", async () => {

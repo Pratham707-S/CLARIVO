@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, Send } from "lucide-react";
 import { clarivoApi } from "@/lib/api/endpoints";
+import { createIdempotencyKey } from "@/lib/client/intake-session-store";
 
 export function DeveloperProjectDiscussionPanel({ projectId }: { projectId: string }) {
   const [messages, setMessages] = useState<Awaited<ReturnType<typeof clarivoApi.discussion.list>>["messages"]>([]);
@@ -10,6 +11,8 @@ export function DeveloperProjectDiscussionPanel({ projectId }: { projectId: stri
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const messageKey = useRef<string | null>(null);
+  const pendingContent = useRef<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -35,9 +38,16 @@ export function DeveloperProjectDiscussionPanel({ projectId }: { projectId: stri
     setSending(true);
     setError(null);
     try {
-      const result = await clarivoApi.discussion.send(projectId, content, `developer-message-${crypto.randomUUID()}`);
-      setMessages((current) => [...current, result.message]);
+      if (pendingContent.current !== content) messageKey.current = null;
+      messageKey.current ??= createIdempotencyKey("developer-project-message");
+      pendingContent.current = content;
+      const result = await clarivoApi.discussion.send(projectId, content, messageKey.current);
+      setMessages((current) =>
+        current.some((message) => message.id === result.message.id) ? current : [...current, result.message],
+      );
       setDraft("");
+      messageKey.current = null;
+      pendingContent.current = null;
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Unable to send your message.");
     } finally {

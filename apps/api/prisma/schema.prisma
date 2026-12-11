@@ -325,11 +325,15 @@ model ScopeChangeRequest {
   requestedChange String
   explanation String?
   status String @default("PENDING")
+  affectedRequirementId String?
+  sourceMessageId String? @unique
   reviewedById String?
   reviewedAt DateTime?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  affectedRequirement Requirement? @relation(fields: [affectedRequirementId], references: [id], onDelete: SetNull)
+  sourceMessage SourceMessage? @relation(fields: [sourceMessageId], references: [id], onDelete: SetNull)
   @@index([projectId, status, createdAt])
 }
 
@@ -370,6 +374,7 @@ model SourceMessage {
   conflictsAsSecond RequirementConflict[] @relation("ConflictSecond")
   interviewTurns InterviewTurn[]
   interviewResponse InterviewResponse?
+  scopeChangeRequest ScopeChangeRequest?
   @@index([projectId, createdAt])
 }
 
@@ -440,6 +445,7 @@ model Requirement {
   clarifications        Clarification[]
   interviewQuestions    InterviewQuestion[]
   technicalPlanReferences TechnicalPlanRequirement[]
+  scopeChanges ScopeChangeRequest[]
   @@index([projectId, createdAt])
   @@index([analysisRunId])
 }

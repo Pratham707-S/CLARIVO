@@ -20,6 +20,7 @@ import { technicalPlanningRouter } from "./http/routes/technical-planning.js";
 import { analystRouter } from "./http/routes/analyst.js";
 import { invitationsRouter } from "./http/routes/invitations.js";
 import { connectionsRouter } from "./http/routes/connections.js";
+import { scopeChangesRouter } from "./http/routes/scope-changes.js";
 
 export function createApp(
   options: { prisma?: ReturnType<typeof createPrismaClient>; aiProvider?: AIProvider } = {},
@@ -54,6 +55,7 @@ export function createApp(
   app.use(authRouter({ prisma, secureCookies: env.NODE_ENV === "production" }));
   app.use(invitationsRouter({ prisma, secureCookies: env.NODE_ENV === "production" }));
   app.use(connectionsRouter({ prisma, secureCookies: env.NODE_ENV === "production" }));
+  app.use(scopeChangesRouter({ prisma }));
   app.use(projectsRouter({ prisma }));
   app.use(analysisRouter({ prisma, provider, model: env.GEMINI_MODEL }));
   app.use(technicalPlanningRouter({ prisma, provider, model: env.GEMINI_MODEL }));

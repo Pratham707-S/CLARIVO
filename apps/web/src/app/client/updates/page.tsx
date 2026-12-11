@@ -16,6 +16,7 @@ import { ClientStepGuide } from "@/components/client/ClientStepGuide";
 import { GlassCard } from "@/components/dashboard/glass-primitives";
 import { useClientPortalData } from "@/hooks/use-client-portal";
 import { cn } from "@/lib/utils/cn";
+import { ScopeChangePanel } from "@/components/client/ScopeChangePanel";
 
 type UpdatesTab = "changes" | "audit";
 type AuditFilter = "ALL" | "DISCOVERY" | "REQUIREMENTS" | "APPROVALS";
@@ -66,10 +67,7 @@ export default function ClientUpdatesPage() {
   const snapshot = clientView?.latestSharedSnapshot ?? null;
   const agreement = clientView?.agreement ?? null;
   const activity = useMemo(() => clientView?.activity ?? [], [clientView?.activity]);
-  const requirementChanges = useMemo(
-    () => clientView?.requirementChanges ?? [],
-    [clientView?.requirementChanges],
-  );
+  const requirementChanges = useMemo(() => clientView?.requirementChanges ?? [], [clientView?.requirementChanges]);
 
   // Lifecycle stages — NEVER labeled as a % of development readiness
   const stages = useMemo(() => {
@@ -101,10 +99,7 @@ export default function ClientUpdatesPage() {
 
   // Business / Requirement changes
   const businessChanges = useMemo(
-    () =>
-      [...requirementChanges].sort(
-        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
-      ),
+    () => [...requirementChanges].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()),
     [requirementChanges],
   );
 
@@ -159,10 +154,22 @@ export default function ClientUpdatesPage() {
               ? "Your agreement is approved. Any material scope change will invalidate the old approval and require a fresh snapshot."
               : "Continue reviewing updates or visit the Agreement page when your developer shares a snapshot."
           }
-          nextActor={agreement?.status === "APPROVED" ? "Complete" : actions.length > 0 ? "You (Client)" : "Your Developer"}
+          nextActor={
+            agreement?.status === "APPROVED" ? "Complete" : actions.length > 0 ? "You (Client)" : "Your Developer"
+          }
           primaryActionHref={`/client/agreement${selectedProjectId ? `?projectId=${encodeURIComponent(selectedProjectId)}` : ""}`}
           primaryActionLabel="Open Agreement"
         />
+        {selectedProjectId ? (
+          <ScopeChangePanel
+            projectId={selectedProjectId}
+            role="CLIENT"
+            requirements={(clientView?.requirements ?? []).map((requirement) => ({
+              id: requirement.id,
+              description: requirement.description,
+            }))}
+          />
+        ) : null}
         {/* Compact Lifecycle Journey Card */}
         <GlassCard strong className="p-4 sm:p-5">
           <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
@@ -294,7 +301,10 @@ export default function ClientUpdatesPage() {
                         ) : null}
                       </div>
                       <ChevronDown
-                        className={cn("mt-1 h-4 w-4 shrink-0 text-[#64748B] transition", isExpanded ? "rotate-180" : "")}
+                        className={cn(
+                          "mt-1 h-4 w-4 shrink-0 text-[#64748B] transition",
+                          isExpanded ? "rotate-180" : "",
+                        )}
                       />
                     </button>
 

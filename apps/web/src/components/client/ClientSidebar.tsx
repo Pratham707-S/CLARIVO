@@ -36,6 +36,7 @@ export interface ClientSidebarProps {
 }
 
 const navItems = [
+  { href: "/client/home", label: "My Workspace", icon: FolderKanban },
   { href: "/client/interview", label: "AI Discovery", icon: Sparkles },
   { href: "/client/dashboard", label: "Project Overview", icon: LayoutDashboard },
   { href: "/client/actions", label: "Your Next Steps", icon: BellDot, showBadge: true },
@@ -97,7 +98,7 @@ export function ClientSidebar({
         <div className={cn("flex items-center", collapsed ? "justify-center" : "justify-between px-1")}>
           {!collapsed ? (
             <div className="flex min-w-0 flex-col gap-0.5">
-              <ClarivoLogo href="/client/dashboard" />
+              <ClarivoLogo href="/client/home" />
               <span className="pl-[34px] text-[10.5px] font-semibold tracking-wide text-[#64748b] uppercase">
                 Client Portal
               </span>
@@ -126,7 +127,7 @@ export function ClientSidebar({
                 </div>
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-[12.5px] font-semibold text-[#0f172a]">
-                    {projectName || "Active Project"}
+                    {projectName || "No project selected"}
                   </p>
                   <div className="mt-0.5 flex items-center gap-1.5">
                     <span className={cn("h-2 w-2 shrink-0 rounded-full", status.dot)} />

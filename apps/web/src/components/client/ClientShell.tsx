@@ -40,8 +40,9 @@ export function ClientShell({
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   const qs = selectedProjectId ? `?projectId=${encodeURIComponent(selectedProjectId)}` : "";
-  const nextStep =
-    actionCount > 0
+  const nextStep = !selectedProjectId
+    ? { href: "/client", label: "Start a project" }
+    : actionCount > 0
       ? { href: `/client/actions${qs}`, label: "Review next steps" }
       : interviewStatus === "COMPLETED"
         ? { href: `/client/brief${qs}`, label: "Review project plan" }
@@ -107,7 +108,7 @@ export function ClientShell({
                   <Menu className="h-4 w-4" />
                 </button>
                 <div className="lg:hidden">
-                  <ClarivoLogo href={`/client/dashboard${qs}`} />
+                  <ClarivoLogo href={`/client/home${qs}`} />
                 </div>
                 <div className="hidden min-w-0 sm:block">
                   <h1 className="truncate text-[16px] font-bold tracking-tight text-[#0f172a]">{title}</h1>

@@ -212,6 +212,32 @@ describe("Round 3 Sprint 01 — independent Developer & Client authentication", 
     expect(invitedMe.status).toBe(200);
     expect(invitedMe.body.user.role).toBe("CLIENT");
 
+    const existingClientInvite = await request(app)
+      .post(`/api/v1/projects/${projectId}/invitations`)
+      .set("Cookie", devCookie)
+      .set("x-csrf-token", devCsrf)
+      .send({ email: clientEmail });
+    expect(existingClientInvite.status).toBe(201);
+    expect(existingClientInvite.body.member).toBeNull();
+    expect(existingClientInvite.body.invitation).toBeTruthy();
+    const existingClientAccept = await request(app)
+      .post(`/api/v1/invitations/${existingClientInvite.body.invitation.token}/accept`)
+      .set("Cookie", clientCookie)
+      .set("x-csrf-token", clientCsrf)
+      .send({});
+    expect(existingClientAccept.status).toBe(201);
+    expect(existingClientAccept.body.user).toMatchObject({ id: clientReg.body.user.id, role: "CLIENT" });
+    expect(
+      await prisma.projectMember.findUnique({
+        where: { projectId_userId: { projectId, userId: clientReg.body.user.id } },
+      }),
+    ).toMatchObject({ role: "CLIENT" });
+    expect(
+      await prisma.developerClientConnection.count({
+        where: { developerId: devReg.body.user.id, clientId: clientReg.body.user.id, status: "ACTIVE" },
+      }),
+    ).toBe(1);
+
     // 10. Logout revokes session
     const logoutRes = await request(app)
       .post("/api/v1/auth/logout")

@@ -51,19 +51,12 @@ export function RoleSelection() {
     setClientNotice(null);
     try {
       const me = await clarivoApi.auth.me();
-      const { projects } = await clarivoApi.projects.list(undefined, "client");
-      if (projects.length > 0) {
-        router.push("/client/entry");
-        return;
-      }
       if (me.user.role === "CLIENT") {
-        router.push("/client/dashboard");
+        router.push("/client/home");
         return;
       }
       setShowClientAccessPanel(true);
-      setClientNotice(
-        "Create a Client account or paste a project invitation link from your developer below.",
-      );
+      setClientNotice("Create a Client account or paste a project invitation link from your developer below.");
     } catch {
       setShowClientAccessPanel(true);
     } finally {
@@ -152,13 +145,13 @@ export function RoleSelection() {
                     </div>
                     <div className="flex items-center gap-2">
                       <Link
-                        href="/signup?role=client&next=/client/dashboard"
+                        href="/signup?role=client&next=/client"
                         className="rounded-lg bg-[#7047EB] px-3 py-1.5 text-[12px] font-semibold text-white hover:brightness-105"
                       >
                         Create Client Account
                       </Link>
                       <Link
-                        href="/login?role=client&next=/client/dashboard"
+                        href="/login?role=client&next=/client/home"
                         className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[12px] font-semibold text-[#10152E] hover:bg-slate-50"
                       >
                         Sign In

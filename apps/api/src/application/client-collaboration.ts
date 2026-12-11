@@ -1,6 +1,7 @@
 import type { PrismaClient } from "@prisma/client";
 import { AppError } from "../http/errors.js";
 import { projectMembership } from "./projects.js";
+import { createHash } from "node:crypto";
 
 function publicName(user: { name: string | null; email: string }) {
   return user.name?.trim() || user.email.split("@")[0] || "Developer";
@@ -27,6 +28,58 @@ export async function createClientProject(prisma: PrismaClient, clientId: string
     },
   });
   return { project: { id: project.id, name: project.name, role: "CLIENT" as const } };
+}
+
+export async function listClientDeveloperConnections(prisma: PrismaClient, clientId: string) {
+  const [relationships, acceptedProjects] = await Promise.all([
+    prisma.developerClientConnection.findMany({
+      where: { clientId },
+      orderBy: { updatedAt: "desc" },
+      select: {
+        id: true,
+        createdAt: true,
+        status: true,
+        developer: { select: { id: true, name: true, workspaceName: true, workspaceHandle: true } },
+      },
+    }),
+    prisma.projectConnectionRequest.findMany({
+      where: { clientId, status: "ACCEPTED" },
+      orderBy: { updatedAt: "desc" },
+      select: {
+        id: true,
+        createdAt: true,
+        developer: { select: { id: true, name: true, workspaceName: true, workspaceHandle: true } },
+      },
+    }),
+  ]);
+  const relationshipByDeveloper = new Map(relationships.map((connection) => [connection.developer.id, connection]));
+  const connected = relationships.filter((connection) => connection.status === "ACTIVE");
+  for (const connection of acceptedProjects) {
+    if (!relationshipByDeveloper.has(connection.developer.id))
+      connected.push(connection as (typeof relationships)[number]);
+  }
+  return connected;
+}
+
+export async function listDeveloperClientConnections(prisma: PrismaClient, developerId: string) {
+  const [relationships, acceptedProjects] = await Promise.all([
+    prisma.developerClientConnection.findMany({
+      where: { developerId },
+      orderBy: { updatedAt: "desc" },
+      select: { id: true, createdAt: true, status: true, client: { select: { id: true, name: true } } },
+    }),
+    prisma.projectConnectionRequest.findMany({
+      where: { developerId, status: "ACCEPTED" },
+      orderBy: { updatedAt: "desc" },
+      select: { id: true, createdAt: true, client: { select: { id: true, name: true } } },
+    }),
+  ]);
+  const relationshipByClient = new Map(relationships.map((connection) => [connection.client.id, connection]));
+  const connected = relationships.filter((connection) => connection.status === "ACTIVE");
+  for (const connection of acceptedProjects) {
+    if (!relationshipByClient.has(connection.client.id)) connected.push(connection as (typeof relationships)[number]);
+  }
+  return connected;
 }
 
 export async function searchDevelopers(prisma: PrismaClient, query: string) {
@@ -74,7 +127,15 @@ export async function createProjectConnectionRequest(
     where: { id: input.developerId },
     select: { id: true, role: true, workspaceDiscoverable: true },
   });
-  if (!developer || developer.role !== "DEVELOPER" || !developer.workspaceDiscoverable)
+  const existingRelationship = await prisma.developerClientConnection.findUnique({
+    where: { developerId_clientId: { developerId: input.developerId, clientId: input.clientId } },
+    select: { status: true },
+  });
+  if (
+    !developer ||
+    developer.role !== "DEVELOPER" ||
+    (!developer.workspaceDiscoverable && existingRelationship?.status !== "ACTIVE")
+  )
     throw new AppError("DEVELOPER_NOT_AVAILABLE", "That developer workspace is not available.", 404);
   const existing = await prisma.projectConnectionRequest.findUnique({
     where: { projectId_developerId: { projectId: input.projectId, developerId: input.developerId } },
@@ -120,6 +181,19 @@ export async function listDeveloperConnectionRequests(prisma: PrismaClient, deve
   });
 }
 
+export async function cancelProjectConnectionRequest(prisma: PrismaClient, requestId: string, clientId: string) {
+  const changed = await prisma.projectConnectionRequest.updateMany({
+    where: { id: requestId, clientId, status: "PENDING" },
+    data: { status: "CANCELED", resolvedAt: new Date() },
+  });
+  if (changed.count !== 1)
+    throw new AppError("CONNECTION_REQUEST_NOT_CANCELABLE", "This request is no longer pending or is not yours.", 409);
+  return prisma.projectConnectionRequest.findUniqueOrThrow({
+    where: { id: requestId },
+    select: { id: true, projectId: true, developerId: true, clientId: true, status: true, resolvedAt: true },
+  });
+}
+
 export async function decideProjectConnectionRequest(
   prisma: PrismaClient,
   requestId: string,
@@ -133,6 +207,13 @@ export async function decideProjectConnectionRequest(
     });
     if (!request || request.developerId !== developerId)
       throw new AppError("CONNECTION_REQUEST_NOT_FOUND", "The project request was not found.", 404);
+    if (
+      request.project.origin !== "CLIENT" ||
+      request.project.clientOwnerId !== request.clientId ||
+      !(await tx.user.findFirst({ where: { id: request.clientId, role: "CLIENT" }, select: { id: true } })) ||
+      !(await tx.user.findFirst({ where: { id: developerId, role: "DEVELOPER" }, select: { id: true } }))
+    )
+      throw new AppError("CONNECTION_INVALID", "The project connection is no longer valid.", 409);
     const claimed = await tx.projectConnectionRequest.updateMany({
       where: { id: requestId, developerId, status: "PENDING" },
       data: { status: decision, resolvedAt: new Date() },
@@ -151,13 +232,27 @@ export async function decideProjectConnectionRequest(
       await tx.projectMember.create({
         data: { projectId: request.projectId, userId: developerId, role: "COLLABORATOR" },
       });
+    const relationshipTokenHash = createHash("sha256")
+      .update(`relationship:${developerId}:${request.clientId}`)
+      .digest("hex");
+    await tx.developerClientConnection.upsert({
+      where: { developerId_clientId: { developerId, clientId: request.clientId } },
+      update: { status: "ACTIVE", lastUsedAt: new Date() },
+      create: {
+        developerId,
+        clientId: request.clientId,
+        tokenHash: relationshipTokenHash,
+        status: "ACTIVE",
+        lastUsedAt: new Date(),
+      },
+    });
     const resolved = await tx.projectConnectionRequest.findUniqueOrThrow({ where: { id: requestId } });
     await tx.auditEvent.create({
       data: {
         projectId: request.projectId,
         actorId: developerId,
         action: "PROJECT_CONNECTION_ACCEPTED",
-        metadata: { requestId },
+        metadata: { requestId, clientId: request.clientId, developerId },
       },
     });
     return resolved;

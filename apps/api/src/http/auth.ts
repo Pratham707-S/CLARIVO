@@ -28,6 +28,21 @@ export function requireAuth(): RequestHandler {
   };
 }
 
+export function optionalAuth(): RequestHandler {
+  return async (request, _response, next) => {
+    try {
+      const user = await getUserBySession(
+        request.app.locals.prisma,
+        readCookie(request.header("cookie"), sessionCookieName),
+      );
+      if (user) request.user = user;
+      next();
+    } catch (error) {
+      next(error);
+    }
+  };
+}
+
 export const requireCsrf: RequestHandler = (request, _response, next) => {
   const cookieToken = readCookie(request.header("cookie"), csrfCookieName);
   const headerToken = request.header("x-csrf-token");

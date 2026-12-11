@@ -8,7 +8,7 @@ function isWithin(path: string, root: string): boolean {
 }
 
 export function defaultPortalPath(role: PortalAccountRole): string {
-  return role === "CLIENT" ? "/client/dashboard" : "/dashboard";
+  return role === "CLIENT" ? "/client/home" : "/dashboard";
 }
 
 export function roleAwareRedirect(

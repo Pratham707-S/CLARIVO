@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, Loader2, Search, Send, Share2, X } from "lucide-react";
 import { clarivoApi } from "@/lib/api/endpoints";
 import { ClarivoApiError } from "@/lib/api/errors";
@@ -23,6 +23,9 @@ export function ClientDeveloperConnectionPanel({
   const [developers, setDevelopers] = useState<
     Awaited<ReturnType<typeof clarivoApi.connections.searchDevelopers>>["developers"]
   >([]);
+  const [connectedDevelopers, setConnectedDevelopers] = useState<
+    Awaited<ReturnType<typeof clarivoApi.connections.clientDeveloperConnections>>["connections"]
+  >([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [consent, setConsent] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -31,38 +34,43 @@ export function ClientDeveloperConnectionPanel({
   const [open, setOpen] = useState(false);
   const [contactOpen, setContactOpen] = useState(false);
   const [messages, setMessages] = useState<Awaited<ReturnType<typeof clarivoApi.discussion.list>>["messages"]>([]);
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
+  const activeProjectId = useRef(project.id);
+  activeProjectId.current = project.id;
   const [draft, setDraft] = useState("");
   const [messageKey, setMessageKey] = useState<string | null>(null);
+  const messageContentRef = useRef<string | null>(null);
   const [loadingMessages, setLoadingMessages] = useState(false);
 
   const loadRequests = useCallback(async () => {
-    const result = await clarivoApi.connections.clientRequests();
+    const [result, connections] = await Promise.all([
+      clarivoApi.connections.clientRequests(),
+      clarivoApi.connections.clientDeveloperConnections(),
+    ]);
+    if (activeProjectId.current !== project.id) return;
     setRequests(result.requests.filter((request) => request.project.id === project.id));
+    setConnectedDevelopers(connections.connections);
+    setError(null);
   }, [project.id]);
 
   useEffect(() => {
     let alive = true;
-    void clarivoApi.connections
-      .clientRequests()
-      .then((result) => {
-        if (alive) setRequests(result.requests.filter((request) => request.project.id === project.id));
-      })
+    void loadRequests()
+      .then(() => undefined)
       .catch(() => {
         if (alive) setError("We couldn’t load your developer connection status. Try again.");
       });
     const timer = window.setInterval(() => {
-      void clarivoApi.connections
-        .clientRequests()
-        .then((result) => {
-          if (alive) setRequests(result.requests.filter((request) => request.project.id === project.id));
-        })
+      void loadRequests()
+        .then(() => undefined)
         .catch(() => undefined);
     }, 15000);
     return () => {
       alive = false;
       window.clearInterval(timer);
     };
-  }, [project.id]);
+  }, [loadRequests, project.id]);
 
   useEffect(() => {
     const term = query.trim();
@@ -106,20 +114,34 @@ export function ClientDeveloperConnectionPanel({
   useEffect(() => {
     if (!contactOpen || !accepted) return;
     let alive = true;
-    setLoadingMessages(true);
-    void clarivoApi.discussion
-      .list(project.id)
-      .then((result) => {
-        if (alive) setMessages(result.messages);
-      })
-      .catch((err: unknown) => {
+    let inFlight = false;
+    const refreshMessages = async (initial = false) => {
+      if (inFlight) return;
+      inFlight = true;
+      if (initial && messagesRef.current.length === 0) setLoadingMessages(true);
+      try {
+        const result = await clarivoApi.discussion.list(project.id);
+        if (alive && activeProjectId.current === project.id) {
+          setMessages((previous) =>
+            previous.length === result.messages.length &&
+            previous.every((message, index) => message.id === result.messages[index]?.id)
+              ? previous
+              : result.messages,
+          );
+          setError(null);
+        }
+      } catch (err) {
         if (alive) setError(err instanceof Error ? err.message : "Unable to load this discussion.");
-      })
-      .finally(() => {
-        if (alive) setLoadingMessages(false);
-      });
+      } finally {
+        inFlight = false;
+        if (alive && initial) setLoadingMessages(false);
+      }
+    };
+    void refreshMessages(true);
+    const interval = window.setInterval(() => void refreshMessages(), 15_000);
     return () => {
       alive = false;
+      window.clearInterval(interval);
     };
   }, [accepted, contactOpen, project.id]);
 
@@ -129,12 +151,19 @@ export function ClientDeveloperConnectionPanel({
     setLoading(true);
     setError(null);
     try {
-      const key = messageKey ?? createIdempotencyKey("client-developer-message");
+      const key =
+        messageContentRef.current === content && messageKey
+          ? messageKey
+          : createIdempotencyKey("client-developer-message");
       setMessageKey(key);
+      messageContentRef.current = content;
       const result = await clarivoApi.discussion.send(project.id, content, key);
-      setMessages((existing) => [...existing, result.message]);
+      setMessages((existing) =>
+        existing.some((message) => message.id === result.message.id) ? existing : [...existing, result.message],
+      );
       setDraft("");
       setMessageKey(null);
+      messageContentRef.current = null;
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to send your message. Try again.");
     } finally {
@@ -171,6 +200,20 @@ export function ClientDeveloperConnectionPanel({
     }
   }
 
+  async function cancelRequest() {
+    if (!current || !pending || loading) return;
+    setLoading(true);
+    setError(null);
+    try {
+      await clarivoApi.connections.cancelClientRequest(current.id);
+      await loadRequests();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "We couldn’t cancel this request. Refresh and try again.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
   const action = accepted ? (
     <div className="flex flex-wrap items-center gap-2">
       <span className="rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700">
@@ -188,11 +231,19 @@ export function ClientDeveloperConnectionPanel({
       </button>
     </div>
   ) : pending ? (
-    <div className="text-sm">
+    <div className="flex flex-wrap items-center gap-2 text-sm">
       <span className="font-semibold text-indigo-800">Request sent · Awaiting acceptance</span>
-      <span className="ml-2 text-slate-600">
+      <span className="text-slate-600">
         {current.developer.workspaceName ?? current.developer.name ?? "Selected developer"}
       </span>
+      <button
+        type="button"
+        onClick={() => void cancelRequest()}
+        disabled={loading}
+        className="font-semibold text-slate-600 underline disabled:opacity-50"
+      >
+        Cancel request
+      </button>
     </div>
   ) : (
     <button
@@ -327,6 +378,27 @@ export function ClientDeveloperConnectionPanel({
               <p className="py-4 text-sm text-slate-500">
                 No discoverable workspaces matched. Check the spelling or try a handle.
               </p>
+            ) : null}
+            {query.trim().length < 2 && connectedDevelopers.length > 0 ? (
+              <div className="mt-4 space-y-2">
+                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Already connected</p>
+                {connectedDevelopers.map(({ developer }) => (
+                  <button
+                    key={developer.id}
+                    type="button"
+                    onClick={() => setSelected(developer.id)}
+                    className={`w-full rounded-xl border p-3 text-left ${selected === developer.id ? "border-indigo-400 bg-indigo-50" : "border-slate-200 bg-white"}`}
+                  >
+                    <span className="block font-semibold text-slate-900">
+                      {developer.workspaceName ?? developer.name ?? "Developer workspace"}
+                    </span>
+                    <span className="text-xs text-slate-600">
+                      {developer.name ?? "Developer"}
+                      {developer.workspaceHandle ? ` · @${developer.workspaceHandle}` : ""}
+                    </span>
+                  </button>
+                ))}
+              </div>
             ) : null}
             <div className="mt-3 max-h-52 space-y-2 overflow-y-auto">
               {developers.map((developer) => (

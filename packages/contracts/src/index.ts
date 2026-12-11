@@ -34,6 +34,12 @@ export const CreateProjectConnectionRequestSchema = z.object({
 });
 export const ProjectConnectionDecisionSchema = z.object({ decision: z.enum(["ACCEPTED", "DECLINED"]) });
 export const DirectProjectMessageSchema = z.object({ content: z.string().trim().min(1).max(5000) });
+export const CreateScopeChangeRequestSchema = z.object({
+  requestedChange: z.string().trim().min(10).max(2000),
+  explanation: z.string().trim().max(1000).optional(),
+  affectedRequirementId: z.string().min(1).optional(),
+});
+export const ReviewScopeChangeRequestSchema = z.object({ decision: z.enum(["ACCEPTED", "REJECTED"]) });
 export const DemoDeveloperSessionResponseSchema = z.object({
   demo: z.literal(true),
   user: z.object({ id: z.string(), email: z.string().email() }),
@@ -92,11 +98,12 @@ export const CreateProjectInvitationSchema = z.object({
   email: z.string().email().max(320),
   expiresInHours: z.number().int().min(1).max(168).default(72),
 });
-export const AcceptProjectInvitationSchema = z.object({ password: z.string().min(12).max(128) });
+export const AcceptProjectInvitationSchema = z.object({ password: z.string().min(12).max(128).optional() });
 export const AcceptDeveloperConnectionSchema = z.object({
   email: z.string().email().max(320),
   password: z.string().min(12).max(128),
   projectId: z.string().min(1).optional(),
+  consentToShareProject: z.boolean().optional(),
 });
 export const CreateIntakeLinkSchema = z.object({
   projectId: z.string().min(1).optional(),

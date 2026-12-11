@@ -79,7 +79,7 @@ describe("Client Agreement auth redirect and claim resolution", () => {
 
   it("keeps nested destinations within the authenticated account portal", () => {
     expect(roleAwareRedirect("/dashboard/requirements?projectId=p1", "CLIENT")).toEqual({
-      path: "/client/dashboard",
+      path: "/client/home",
       mismatched: true,
     });
     expect(roleAwareRedirect("/client/brief?projectId=p1", "DEVELOPER")).toEqual({
@@ -95,7 +95,7 @@ describe("Client Agreement auth redirect and claim resolution", () => {
       mismatched: false,
     });
     expect(roleAwareRedirect("https://evil.example/path", "CLIENT")).toEqual({
-      path: "/client/dashboard",
+      path: "/client/home",
       mismatched: true,
     });
   });

@@ -23,6 +23,8 @@ import {
 } from "@/components/developer/DeveloperProjectPage";
 import { GlassCard } from "@/components/dashboard/glass-primitives";
 import { clarivoApi, type ProjectAuditEvent } from "@/lib/api/endpoints";
+import { ScopeChangePanel } from "@/components/client/ScopeChangePanel";
+import { DeveloperProjectDiscussionPanel } from "@/components/dashboard/DeveloperProjectDiscussionPanel";
 
 type HistoryRow = {
   id: string;
@@ -46,15 +48,7 @@ function pretty(value: string): string {
     .replace(/(^|\s)\S/g, (letter) => letter.toUpperCase());
 }
 
-function WordDiff({
-  text,
-  otherText,
-  mode,
-}: {
-  text: string;
-  otherText: string;
-  mode: "removed" | "added";
-}) {
+function WordDiff({ text, otherText, mode }: { text: string; otherText: string; mode: "removed" | "added" }) {
   const otherWords = new Set(otherText.toLowerCase().split(/\s+/).filter(Boolean));
   const tokens = text.split(/(\s+)/);
   return (
@@ -128,7 +122,9 @@ export function VersionHistoryWorkspaceClient() {
       const sorted = nextRows.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
       setRows(sorted);
       setActivity(activityResult.activity);
-      setSelected((current) => (current && sorted.some((row) => row.id === current.id) ? current : (sorted[0] ?? null)));
+      setSelected((current) =>
+        current && sorted.some((row) => row.id === current.id) ? current : (sorted[0] ?? null),
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to load version history.");
     } finally {
@@ -216,6 +212,12 @@ export function VersionHistoryWorkspaceClient() {
           />
         ) : (
           <>
+            {data.selectedProjectId ? (
+              <>
+                <ScopeChangePanel projectId={data.selectedProjectId} role="DEVELOPER" />
+                <DeveloperProjectDiscussionPanel projectId={data.selectedProjectId} />
+              </>
+            ) : null}
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <Summary label="Recorded versions" value={rows.length} />
               <Summary label="Revisions (v2+)" value={revisionsCount} />

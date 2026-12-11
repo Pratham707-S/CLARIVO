@@ -6,23 +6,27 @@ import { AppError } from "../http/errors.js";
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 
 export async function createDeveloperOnboardingLink(prisma: PrismaClient, developerId: string) {
-  const developerMembership = await prisma.projectMember.findFirst({
-    where: { userId: developerId, role: { in: ["OWNER", "COLLABORATOR"] } },
-    select: { userId: true },
-  });
-  if (!developerMembership)
-    throw new AppError("DEVELOPER_ROLE_REQUIRED", "Only a developer with an authorized project can create a client link.", 403);
+  const developer = await prisma.user.findUnique({ where: { id: developerId }, select: { role: true } });
+  if (!developer || developer.role !== "DEVELOPER")
+    throw new AppError("DEVELOPER_ROLE_REQUIRED", "Only Developer accounts can create a client link.", 403);
   const token = `${developerId}.${randomBytes(32).toString("base64url")}`;
   await prisma.$transaction(async (tx) => {
-    await tx.developerConnectionInvite.updateMany({ where: { developerId, revokedAt: null }, data: { revokedAt: new Date() } });
+    await tx.developerConnectionInvite.updateMany({
+      where: { developerId, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
     await tx.developerConnectionInvite.create({ data: { developerId, tokenHash: hash(token) } });
   });
   return { token, developerId };
 }
 
 async function getInvite(prisma: PrismaClient, token: string) {
-  const invite = await prisma.developerConnectionInvite.findUnique({ where: { tokenHash: hash(token) }, include: { developer: true } });
-  if (!invite || invite.revokedAt) throw new AppError("CONNECTION_INVALID", "This developer connection link is invalid or revoked.", 410);
+  const invite = await prisma.developerConnectionInvite.findUnique({
+    where: { tokenHash: hash(token) },
+    include: { developer: true },
+  });
+  if (!invite || invite.revokedAt || invite.developer.role !== "DEVELOPER")
+    throw new AppError("CONNECTION_INVALID", "This developer connection link is invalid or revoked.", 410);
   return invite;
 }
 
@@ -32,6 +36,7 @@ export async function acceptDeveloperOnboardingLink(
   email: string,
   password: string,
   projectId?: string,
+  consentToShareProject = false,
 ) {
   const invite = await getInvite(prisma, token);
   const developerId = invite.developerId;
@@ -43,25 +48,58 @@ export async function acceptDeveloperOnboardingLink(
     const existing = await tx.user.findUnique({ where: { email: normalizedEmail } });
     if (existing && !(await argon2.verify(existing.passwordHash, password)))
       throw new AppError("INVALID_CREDENTIALS", "Email or password is incorrect.", 401);
-    const client = existing ?? (await tx.user.create({ data: { email: normalizedEmail, passwordHash } }));
+    if (existing && existing.role !== "CLIENT")
+      throw new AppError("ACCOUNT_ROLE_MISMATCH", "Sign in with a Client account to connect this workspace.", 409);
+    const client =
+      existing ?? (await tx.user.create({ data: { email: normalizedEmail, passwordHash, role: "CLIENT" } }));
+    const relationshipTokenHash = hash(`relationship:${developerId}:${client.id}`);
     await tx.developerClientConnection.upsert({
       where: { developerId_clientId: { developerId, clientId: client.id } },
       update: { status: "ACTIVE", lastUsedAt: new Date() },
-      create: { developerId, clientId: client.id, tokenHash: hash(`${developerId}:${client.id}`), status: "ACTIVE", lastUsedAt: new Date() },
+      create: {
+        developerId,
+        clientId: client.id,
+        tokenHash: relationshipTokenHash,
+        status: "ACTIVE",
+        lastUsedAt: new Date(),
+      },
     });
     if (projectId) {
-      const clientMembership = await tx.projectMember.findUnique({ where: { projectId_userId: { projectId, userId: client.id } } });
+      if (!consentToShareProject)
+        throw new AppError("PROJECT_SHARING_CONSENT_REQUIRED", "Confirm project sharing before connecting it.", 400);
+      const clientMembership = await tx.projectMember.findUnique({
+        where: { projectId_userId: { projectId, userId: client.id } },
+      });
       if (!clientMembership || clientMembership.role !== "OWNER")
-        throw new AppError("PROJECT_ACCESS_REQUIRED", "Choose a project you own before connecting it to a developer.", 403);
-      const existingDeveloperMembership = await tx.projectMember.findUnique({ where: { projectId_userId: { projectId, userId: developer.id } } });
+        throw new AppError(
+          "PROJECT_ACCESS_REQUIRED",
+          "Choose a project you own before connecting it to a developer.",
+          403,
+        );
+      const existingDeveloperMembership = await tx.projectMember.findUnique({
+        where: { projectId_userId: { projectId, userId: developer.id } },
+      });
       if (!existingDeveloperMembership) {
         await tx.projectMember.create({ data: { projectId, userId: developer.id, role: "COLLABORATOR" } });
-        await tx.auditEvent.create({ data: { projectId, actorId: client.id, action: "DEVELOPER_CONNECTED", metadata: { developerId: developer.id } } });
+        await tx.auditEvent.create({
+          data: {
+            projectId,
+            actorId: client.id,
+            action: "DEVELOPER_CONNECTED",
+            metadata: { developerId: developer.id },
+          },
+        });
       }
     }
     await tx.developerConnectionInvite.update({ where: { id: invite.id }, data: { revokedAt: null } });
-    await tx.session.create({ data: { id: hash(sessionToken), userId: client.id, expiresAt: new Date(Date.now() + 7 * 24 * 3600000) } });
-    return { user: { id: client.id, email: client.email }, developer: { id: developer.id, email: developer.email }, sessionToken };
+    await tx.session.create({
+      data: { id: hash(sessionToken), userId: client.id, expiresAt: new Date(Date.now() + 7 * 24 * 3600000) },
+    });
+    return {
+      user: { id: client.id, email: client.email },
+      developer: { id: developer.id, email: developer.email },
+      sessionToken,
+    };
   });
   return result;
 }
@@ -72,5 +110,8 @@ export async function inspectDeveloperOnboardingLink(prisma: PrismaClient, token
 }
 
 export async function revokeDeveloperOnboardingLinks(prisma: PrismaClient, developerId: string) {
-  await prisma.developerConnectionInvite.updateMany({ where: { developerId, revokedAt: null }, data: { revokedAt: new Date() } });
+  await prisma.developerConnectionInvite.updateMany({
+    where: { developerId, revokedAt: null },
+    data: { revokedAt: new Date() },
+  });
 }

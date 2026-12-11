@@ -19,7 +19,7 @@ import {
   type PendingClientAuthContext,
   type StoredIntakeSession,
 } from "@/lib/client/intake-session-store";
-import { defaultPortalPath, roleAwareRedirect } from "@/lib/client/auth-redirect";
+import { roleAwareRedirect } from "@/lib/client/auth-redirect";
 
 interface AuthFormCardProps {
   mode: "login" | "signup";
@@ -57,10 +57,6 @@ export function resolveAuthRedirectContext(params: {
   if (redirectTarget === "/dashboard" && fallbackClientTarget) {
     redirectTarget = getSafeRedirectTarget(fallbackClientTarget);
   }
-  if (redirectTarget === "/client") {
-    redirectTarget = "/client/dashboard";
-  }
-
   const claimSessionId = storedIntake?.sessionId ?? pendingContext?.sessionId ?? null;
   const claimSessionToken = storedIntake?.sessionToken ?? pendingContext?.sessionToken ?? null;
   const shouldClaimIntake = Boolean(
@@ -110,7 +106,7 @@ export function AuthFormCard({ mode }: AuthFormCardProps) {
   const initialRole: "DEVELOPER" | "CLIENT" =
     urlRole === "client" || safeNext.startsWith("/client") || claimIntake ? "CLIENT" : "DEVELOPER";
 
-  const [accountRole, setAccountRole] = useState<"DEVELOPER" | "CLIENT">(initialRole);
+  const [accountRole] = useState<"DEVELOPER" | "CLIENT">(initialRole);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");

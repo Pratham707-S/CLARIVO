@@ -23,6 +23,7 @@ const pairs = [
     "20261211120000_private_default_workspace_discoverability",
     "20261211120000_private_default_workspace_discoverability",
   ],
+  ["20261211130000_formal_scope_change", "20261211130000_formal_scope_change"],
 ];
 
 for (const [legacyName, recoveredName] of pairs) {

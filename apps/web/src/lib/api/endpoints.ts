@@ -340,15 +340,15 @@ export const clarivoApi = {
         `/api/v1/invitations/${encodeURIComponent(token)}`,
         signal ? { signal } : {},
       ),
-    accept: async (token: string, password: string) => {
+    accept: async (token: string, password?: string, authenticated = false) => {
       clearStoredIntakeSession();
       return apiRequest<{
         user: AuthUser;
         project: { id: string; name: string };
       }>(`/api/v1/invitations/${encodeURIComponent(token)}/accept`, {
         method: "POST",
-        body: { password },
-        includeCsrf: false,
+        body: password ? { password } : {},
+        includeCsrf: authenticated,
       });
     },
     create: (projectId: string, email: string, expiresInHours = 72) =>
@@ -376,11 +376,38 @@ export const clarivoApi = {
         `/api/v1/developer/connections/${encodeURIComponent(token)}`,
         { includeCsrf: false },
       ),
-    acceptDeveloperLink: (token: string, email: string, password: string, projectId?: string) =>
+    acceptDeveloperLink: (
+      token: string,
+      email: string,
+      password: string,
+      projectId?: string,
+      consentToShareProject?: boolean,
+    ) =>
       apiRequest<{ user: AuthUser; developer: AuthUser }>(
         `/api/v1/developer/connections/${encodeURIComponent(token)}/accept`,
-        { method: "POST", body: { email, password, ...(projectId ? { projectId } : {}) }, includeCsrf: false },
+        {
+          method: "POST",
+          body: {
+            email,
+            password,
+            ...(projectId ? { projectId } : {}),
+            ...(consentToShareProject ? { consentToShareProject } : {}),
+          },
+          includeCsrf: false,
+        },
       ),
+    clientDeveloperConnections: () =>
+      apiRequest<{
+        connections: Array<{
+          id: string;
+          createdAt: string;
+          developer: { id: string; name: string | null; workspaceName: string | null; workspaceHandle: string | null };
+        }>;
+      }>("/api/v1/client/developer-connections"),
+    developerClientConnections: () =>
+      apiRequest<{
+        connections: Array<{ id: string; createdAt: string; client: { id: string; name: string | null } }>;
+      }>("/api/v1/developer/client-connections"),
     searchDevelopers: (query: string) =>
       apiRequest<{
         developers: Array<{ id: string; displayName: string; workspaceName: string; handle: string | null }>;
@@ -400,6 +427,11 @@ export const clarivoApi = {
           developer: { id: string; name: string | null; workspaceName: string | null; workspaceHandle: string | null };
         }>;
       }>("/api/v1/client/connection-requests"),
+    cancelClientRequest: (requestId: string) =>
+      apiRequest<{ request: { id: string; status: string } }>(
+        `/api/v1/client/connection-requests/${encodeURIComponent(requestId)}`,
+        { method: "DELETE" },
+      ),
     developerRequests: () =>
       apiRequest<{
         requests: Array<{
@@ -439,6 +471,36 @@ export const clarivoApi = {
         body: { content },
         idempotencyKey,
       }),
+  },
+  scopeChanges: {
+    list: (projectId: string) =>
+      apiRequest<{
+        requests: Array<{
+          id: string;
+          requestedChange: string;
+          explanation: string | null;
+          status: string;
+          createdAt: string;
+          reviewedAt: string | null;
+          affectedRequirement: { id: string; description: string; version: number } | null;
+          sourceMessage: { id: string; content: string; createdAt: string; channel: string } | null;
+        }>;
+      }>(`/api/v1/projects/${encodeURIComponent(projectId)}/scope-changes`),
+    create: (
+      projectId: string,
+      body: { requestedChange: string; explanation?: string; affectedRequirementId?: string },
+      idempotencyKey: string,
+    ) =>
+      apiRequest<{ request: unknown }>(`/api/v1/projects/${encodeURIComponent(projectId)}/scope-changes`, {
+        method: "POST",
+        body,
+        idempotencyKey,
+      }),
+    review: (projectId: string, requestId: string, decision: "ACCEPTED" | "REJECTED") =>
+      apiRequest<{ requestId: string; status: string; revisedRequirement: unknown }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/scope-changes/${encodeURIComponent(requestId)}/review`,
+        { method: "POST", body: { decision } },
+      ),
   },
   projects: {
     list: (signal?: AbortSignal, portal: ProjectPortal = "developer") =>

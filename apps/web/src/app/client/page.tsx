@@ -29,7 +29,6 @@ import { ClarivoLogo } from "@/components/shared/ClarivoLogo";
 import { clarivoApi, type AuthUser, type ProjectSummary } from "@/lib/api/endpoints";
 import { ClarivoApiError } from "@/lib/api/errors";
 import { clientAuthenticatedApi } from "@/lib/api/client-portal";
-import { ClientDeveloperConnectionPanel } from "@/components/client/ClientDeveloperConnectionPanel";
 import {
   createIdempotencyKey,
   loadStoredIntakeSession,
@@ -655,8 +654,6 @@ export default function ClientHomePage() {
             </div>
           </motion.form>
         </div>
-
-        {existingProjects[0] ? <ClientDeveloperConnectionPanel project={existingProjects[0]} /> : null}
 
         {/* Bottom Discovery Process Strip */}
         <motion.div

@@ -195,7 +195,6 @@ export function buildProjectBriefPdf(input: BriefPdfInput): Uint8Array {
   pushListSection("Acceptance Criteria", input.acceptanceCriteria);
 
   // Paginate lines onto Letter pages (612 x 792)
-  const pageHeight = 792;
   const topY = 748;
   const bottomY = 52;
   const leftX = 48;

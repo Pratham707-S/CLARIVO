@@ -9,7 +9,6 @@ import {
   CheckSquare,
   FileText,
   FolderKanban,
-  HelpCircle,
   Layers,
   LayoutDashboard,
   LogOut,
@@ -22,13 +21,14 @@ import { ClarivoLogo } from "@/components/shared/ClarivoLogo";
 import { clarivoApi } from "@/lib/api/endpoints";
 import { cn } from "@/lib/utils/cn";
 import type { InterviewStatus } from "@/lib/api/client-portal";
+import { ClientDeveloperConnectionPanel } from "@/components/client/ClientDeveloperConnectionPanel";
+import { shouldShowDeveloperConnection } from "@/lib/client/developer-connection";
 
 export interface ClientSidebarProps {
   projectName?: string | null | undefined;
   interviewStatus?: InterviewStatus | null | undefined;
   actionCount?: number | undefined;
   selectedProjectId?: string | null | undefined;
-  onContactSupport?: (() => void) | undefined;
   compact?: boolean | undefined;
   collapsed?: boolean | undefined;
   onToggleCollapse?: (() => void) | undefined;
@@ -66,7 +66,6 @@ export function ClientSidebar({
   interviewStatus,
   actionCount = 0,
   selectedProjectId,
-  onContactSupport,
   compact = false,
   collapsed = false,
   onToggleCollapse,
@@ -126,7 +125,9 @@ export function ClientSidebar({
                   <FolderKanban className="h-3.5 w-3.5" />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-[12.5px] font-semibold text-[#0f172a]">{projectName || "Active Project"}</p>
+                  <p className="truncate text-[12.5px] font-semibold text-[#0f172a]">
+                    {projectName || "Active Project"}
+                  </p>
                   <div className="mt-0.5 flex items-center gap-1.5">
                     <span className={cn("h-2 w-2 shrink-0 rounded-full", status.dot)} />
                     <span className="truncate text-[11px] font-medium text-[#475569]">{status.text}</span>
@@ -182,6 +183,13 @@ export function ClientSidebar({
       </div>
 
       <div className="mt-4 space-y-2">
+        {selectedProjectId && shouldShowDeveloperConnection({ projectId: selectedProjectId, interviewStatus }) ? (
+          <ClientDeveloperConnectionPanel
+            compact
+            collapsed={collapsed}
+            project={{ id: selectedProjectId, name: projectName ?? "your project" }}
+          />
+        ) : null}
         {!collapsed ? (
           <div className="rounded-[12px] border border-white/90 bg-white/75 p-3 shadow-2xs">
             <div className="flex items-center gap-1.5 text-[#4F46E5]">
@@ -191,14 +199,7 @@ export function ClientSidebar({
             <p className="mt-1 text-[11px] leading-snug text-[#475569]">
               Your developer reviews confirmed requirements and shares the final agreement here.
             </p>
-            <button
-              type="button"
-              onClick={onContactSupport}
-              className="mt-2.5 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-[9px] border border-[#cbd5e1]/80 bg-white px-2.5 py-1.5 text-[11.5px] font-semibold text-[#1e293b] transition hover:border-[#4F46E5]/40 hover:text-[#4F46E5]"
-            >
-              <HelpCircle className="h-3.5 w-3.5" />
-              <span>Contact Developer</span>
-            </button>
+            <p className="mt-2 text-[11px] text-[#64748B]">Once connected, your developer will appear here.</p>
           </div>
         ) : null}
 

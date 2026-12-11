@@ -2,9 +2,8 @@
 
 import { useState, type ReactNode } from "react";
 import Link from "next/link";
-import { Menu, MessageSquare, Sparkles, X } from "lucide-react";
+import { Menu, Sparkles, X } from "lucide-react";
 import { DashboardBackground } from "@/components/dashboard/DashboardBackground";
-import { GlassCard } from "@/components/dashboard/glass-primitives";
 import { ClientSidebar } from "./ClientSidebar";
 import type { InterviewStatus } from "@/lib/api/client-portal";
 import { ClarivoLogo } from "@/components/shared/ClarivoLogo";
@@ -39,7 +38,6 @@ export function ClientShell({
 }: ClientShellProps) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const [contactOpen, setContactOpen] = useState(false);
 
   const qs = selectedProjectId ? `?projectId=${encodeURIComponent(selectedProjectId)}` : "";
   const nextStep =
@@ -63,7 +61,6 @@ export function ClientShell({
             selectedProjectId={selectedProjectId}
             collapsed={sidebarCollapsed}
             onToggleCollapse={() => setSidebarCollapsed((prev) => !prev)}
-            onContactSupport={() => setContactOpen(true)}
           />
         </div>
 
@@ -83,10 +80,6 @@ export function ClientShell({
                 actionCount={actionCount}
                 selectedProjectId={selectedProjectId}
                 onNavigate={() => setMobileNavOpen(false)}
-                onContactSupport={() => {
-                  setMobileNavOpen(false);
-                  setContactOpen(true);
-                }}
               />
               <button
                 type="button"
@@ -158,58 +151,6 @@ export function ClientShell({
           </main>
         </div>
       </div>
-
-      {/* Contact Developer Modal */}
-      {contactOpen ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 p-4 backdrop-blur-xs">
-          <GlassCard strong className="w-full max-w-md p-6">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-[#2563EB] to-[#7047EB] text-white">
-                  <MessageSquare className="h-4 w-4" />
-                </div>
-                <div>
-                  <h2 className="text-[16px] font-bold text-[#0f172a]">Developer Handover &amp; Support</h2>
-                  <p className="text-[12px] text-[#475569]">How CLARIVO connects you with your developer</p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setContactOpen(false)}
-                className="rounded-lg p-1 text-slate-500 hover:bg-white/70"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="mt-4 space-y-3 text-[13px] leading-relaxed text-[#334155]">
-              <p>
-                CLARIVO automatically syncs your confirmed requirements, unresolved questions, and draft project report
-                directly to your developer&apos;s workspace.
-              </p>
-              <p>
-                For pricing, timeline commitments, or scope sign-off, your developer reviews the shared snapshot and
-                posts it to your <strong>Agreement</strong> tab.
-              </p>
-            </div>
-            <div className="mt-5 flex justify-end gap-2">
-              <Link
-                href={`/client/agreement${qs}`}
-                onClick={() => setContactOpen(false)}
-                className="rounded-[10px] border border-slate-200 bg-white px-3.5 py-2 text-[12.5px] font-semibold text-slate-700 hover:bg-slate-50"
-              >
-                View Agreement
-              </Link>
-              <button
-                type="button"
-                onClick={() => setContactOpen(false)}
-                className="cursor-pointer rounded-[10px] bg-gradient-to-r from-[#2563EB] to-[#7047EB] px-4 py-2 text-[12.5px] font-semibold text-white"
-              >
-                Got it
-              </button>
-            </div>
-          </GlassCard>
-        </div>
-      ) : null}
     </div>
   );
 }

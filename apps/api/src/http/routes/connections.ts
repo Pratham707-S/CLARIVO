@@ -5,6 +5,7 @@ import {
   CreateProjectConnectionRequestSchema,
   DeveloperSearchSchema,
   ProjectConnectionDecisionSchema,
+  WorkspaceDiscoverabilitySchema,
 } from "@clarivo/contracts";
 import {
   acceptDeveloperOnboardingLink,
@@ -27,6 +28,41 @@ import { AppError } from "../errors.js";
 
 export function connectionsRouter(dependencies: { prisma: PrismaClient; secureCookies: boolean }): Router {
   const router = Router();
+
+  router.get("/api/v1/developer/workspace/discoverability", requireAuth(), async (request, response, next) => {
+    try {
+      if (request.user!.role !== "DEVELOPER")
+        throw new AppError("DEVELOPER_ROLE_REQUIRED", "Only Developers can manage workspace discoverability.", 403);
+      const user = await dependencies.prisma.user.findUniqueOrThrow({
+        where: { id: request.user!.id },
+        select: { workspaceName: true, workspaceHandle: true, workspaceDiscoverable: true },
+      });
+      response.json({ workspace: user });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.patch(
+    "/api/v1/developer/workspace/discoverability",
+    requireAuth(),
+    requireCsrf,
+    async (request, response, next) => {
+      try {
+        if (request.user!.role !== "DEVELOPER")
+          throw new AppError("DEVELOPER_ROLE_REQUIRED", "Only Developers can manage workspace discoverability.", 403);
+        const body = parseBody(WorkspaceDiscoverabilitySchema, request.body);
+        const workspace = await dependencies.prisma.user.update({
+          where: { id: request.user!.id },
+          data: { workspaceDiscoverable: body.discoverable },
+          select: { workspaceName: true, workspaceHandle: true, workspaceDiscoverable: true },
+        });
+        response.json({ workspace });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
 
   router.get("/api/v1/client/developers/search", requireAuth(), async (request, response, next) => {
     try {

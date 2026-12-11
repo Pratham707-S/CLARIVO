@@ -42,7 +42,6 @@ export async function searchDevelopers(prisma: PrismaClient, query: string) {
         { workspaceName: { contains: normalized, mode: "insensitive" } },
         { workspaceHandle: { contains: normalized.toLowerCase(), mode: "insensitive" } },
       ],
-      memberships: { some: { role: { in: ["OWNER", "COLLABORATOR"] } } },
     },
     select: { id: true, name: true, email: true, workspaceName: true, workspaceHandle: true },
     take: 20,
@@ -134,13 +133,14 @@ export async function decideProjectConnectionRequest(
     });
     if (!request || request.developerId !== developerId)
       throw new AppError("CONNECTION_REQUEST_NOT_FOUND", "The project request was not found.", 404);
-    if (request.status !== "PENDING")
+    const claimed = await tx.projectConnectionRequest.updateMany({
+      where: { id: requestId, developerId, status: "PENDING" },
+      data: { status: decision, resolvedAt: new Date() },
+    });
+    if (claimed.count !== 1)
       throw new AppError("CONNECTION_REQUEST_RESOLVED", "This project request has already been resolved.", 409);
     if (decision === "DECLINED") {
-      return tx.projectConnectionRequest.update({
-        where: { id: requestId },
-        data: { status: "DECLINED", resolvedAt: new Date() },
-      });
+      return tx.projectConnectionRequest.findUniqueOrThrow({ where: { id: requestId } });
     }
     const membership = await tx.projectMember.findUnique({
       where: { projectId_userId: { projectId: request.projectId, userId: developerId } },
@@ -151,10 +151,7 @@ export async function decideProjectConnectionRequest(
       await tx.projectMember.create({
         data: { projectId: request.projectId, userId: developerId, role: "COLLABORATOR" },
       });
-    const resolved = await tx.projectConnectionRequest.update({
-      where: { id: requestId },
-      data: { status: "ACCEPTED", resolvedAt: new Date() },
-    });
+    const resolved = await tx.projectConnectionRequest.findUniqueOrThrow({ where: { id: requestId } });
     await tx.auditEvent.create({
       data: {
         projectId: request.projectId,

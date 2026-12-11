@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Check, Loader2, X } from "lucide-react";
 import { clarivoApi } from "@/lib/api/endpoints";
 import { createIdempotencyKey } from "@/lib/client/intake-session-store";
@@ -10,37 +10,46 @@ export function DeveloperConnectionRequestsPanel() {
     Array<{
       id: string;
       status: string;
+      createdAt: string;
       project: { id: string; name: string };
       client: { id: string; name: string | null };
     }>
   >([]);
   const [working, setWorking] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
 
-  async function load() {
+  const load = useCallback(async () => {
     try {
       setRequests((await clarivoApi.connections.developerRequests()).requests);
-    } catch {
-      /* the dashboard handles access errors */
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to load client requests.");
+    } finally {
+      setLoaded(true);
     }
-  }
+  }, []);
   useEffect(() => {
     void load();
     const interval = window.setInterval(() => void load(), 15_000);
     return () => window.clearInterval(interval);
-  }, []);
+  }, [load]);
 
   async function decide(id: string, decision: "ACCEPTED" | "DECLINED") {
     setWorking(id);
+    setError(null);
     try {
       await clarivoApi.connections.decideProjectRequest(id, decision, createIdempotencyKey("connection-decision"));
       await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to update this request.");
     } finally {
       setWorking(null);
     }
   }
 
   const pending = requests.filter((request) => request.status === "PENDING");
-  if (pending.length === 0) return null;
+  if (pending.length === 0 && !error) return null;
   return (
     <section className="mb-4 rounded-2xl border border-indigo-200/80 bg-indigo-50/70 p-4">
       <div className="flex items-center justify-between">
@@ -50,6 +59,18 @@ export function DeveloperConnectionRequestsPanel() {
         </div>
         <span className="rounded-full bg-white px-2 py-1 text-xs font-bold text-indigo-700">{pending.length}</span>
       </div>
+      {error ? (
+        <div
+          role="alert"
+          className="mt-3 flex items-center justify-between rounded-xl bg-rose-50 p-3 text-sm text-rose-700"
+        >
+          <span>{error}</span>
+          <button type="button" onClick={() => void load()} className="font-semibold underline">
+            Retry
+          </button>
+        </div>
+      ) : null}
+      {!loaded && pending.length === 0 ? <p className="mt-3 text-sm text-slate-500">Loading client requests…</p> : null}
       <div className="mt-3 space-y-2">
         {pending.map((request) => (
           <div
@@ -59,6 +80,9 @@ export function DeveloperConnectionRequestsPanel() {
             <div>
               <p className="text-sm font-semibold text-[#10152E]">{request.project.name}</p>
               <p className="text-xs text-[#526080]">From {request.client.name ?? "Client"}</p>
+              <p className="mt-1 text-[11px] text-slate-500">
+                Requested {new Date(request.createdAt).toLocaleString()} · Pending
+              </p>
             </div>
             <div className="flex gap-2">
               <button

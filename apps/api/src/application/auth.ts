@@ -44,6 +44,7 @@ export async function registerUser(
           ? {
               workspaceName: name || normalizedEmail.split("@")[0],
               workspaceHandle: workspaceHandle(normalizedEmail, name),
+              workspaceDiscoverable: false,
             }
           : {}),
       },

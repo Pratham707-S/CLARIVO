@@ -195,7 +195,7 @@ model User {
   name        String?
   workspaceName String?
   workspaceHandle String? @unique
-  workspaceDiscoverable Boolean @default(true)
+  workspaceDiscoverable Boolean @default(false)
   createdAt   DateTime        @default(now())
   memberships ProjectMember[]
   sessions  Session[]

@@ -13,6 +13,7 @@ import { useJudgeGuide } from "@/components/judge-guide/JudgeGuideProvider";
 import { DashboardBackground } from "./DashboardBackground";
 import { DashboardOverview } from "./DashboardOverview";
 import { DeveloperConnectionRequestsPanel } from "./DeveloperConnectionRequestsPanel";
+import { DeveloperProjectDiscussionPanel } from "./DeveloperProjectDiscussionPanel";
 import { DashboardShell } from "./DashboardShell";
 import { DASHBOARD_NAV_ITEMS, type DashboardNavId } from "./DashboardSidebar";
 import type { WorkspaceTab } from "./OverviewHeroWorkspace";
@@ -451,6 +452,7 @@ export function DashboardWorkspaceClient() {
         ) : null}
 
         <DeveloperConnectionRequestsPanel />
+        {selectedProjectId ? <DeveloperProjectDiscussionPanel projectId={selectedProjectId} /> : null}
         <DashboardOverview
           user={user}
           isDemoWorkspace={isDemoWorkspace}

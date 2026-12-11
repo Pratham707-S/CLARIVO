@@ -19,6 +19,10 @@ const pairs = [
   ["20261206103000_durable_report_jobs", "20261206103000_durable_report_jobs"],
   ["20261206120000_technical_planning", "20261206120000_technical_planning"],
   ["20261206130000_ai_analyst", "20261206130000_ai_analyst"],
+  [
+    "20261211120000_private_default_workspace_discoverability",
+    "20261211120000_private_default_workspace_discoverability",
+  ],
 ];
 
 for (const [legacyName, recoveredName] of pairs) {

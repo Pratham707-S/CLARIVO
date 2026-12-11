@@ -361,6 +361,14 @@ export const clarivoApi = {
       }),
   },
   connections: {
+    workspaceDiscoverability: () =>
+      apiRequest<{
+        workspace: { workspaceName: string | null; workspaceHandle: string | null; workspaceDiscoverable: boolean };
+      }>("/api/v1/developer/workspace/discoverability"),
+    updateWorkspaceDiscoverability: (discoverable: boolean) =>
+      apiRequest<{
+        workspace: { workspaceName: string | null; workspaceHandle: string | null; workspaceDiscoverable: boolean };
+      }>("/api/v1/developer/workspace/discoverability", { method: "PATCH", body: { discoverable } }),
     createDeveloperLink: () => apiRequest<{ url: string }>("/api/v1/developer/connections/link", { method: "POST" }),
     revokeDeveloperLink: () => apiRequest<void>("/api/v1/developer/connections/link/revoke", { method: "POST" }),
     inspectDeveloperLink: (token: string) =>
@@ -387,6 +395,7 @@ export const clarivoApi = {
         requests: Array<{
           id: string;
           status: string;
+          createdAt: string;
           project: { id: string; name: string };
           developer: { id: string; name: string | null; workspaceName: string | null; workspaceHandle: string | null };
         }>;
@@ -396,6 +405,7 @@ export const clarivoApi = {
         requests: Array<{
           id: string;
           status: string;
+          createdAt: string;
           project: { id: string; name: string };
           client: { id: string; name: string | null };
         }>;
@@ -405,6 +415,30 @@ export const clarivoApi = {
         `/api/v1/developer/connection-requests/${encodeURIComponent(requestId)}/decision`,
         { method: "POST", body: { decision }, idempotencyKey },
       ),
+  },
+  discussion: {
+    list: (projectId: string) =>
+      apiRequest<{
+        messages: Array<{
+          id: string;
+          content: string;
+          createdAt: string;
+          sender: { id: string; name: string | null; role: string };
+        }>;
+      }>(`/api/v1/projects/${encodeURIComponent(projectId)}/discussion`),
+    send: (projectId: string, content: string, idempotencyKey: string) =>
+      apiRequest<{
+        message: {
+          id: string;
+          content: string;
+          createdAt: string;
+          sender: { id: string; name: string | null; role: string };
+        };
+      }>(`/api/v1/projects/${encodeURIComponent(projectId)}/discussion`, {
+        method: "POST",
+        body: { content },
+        idempotencyKey,
+      }),
   },
   projects: {
     list: (signal?: AbortSignal, portal: ProjectPortal = "developer") =>

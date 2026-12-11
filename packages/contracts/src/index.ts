@@ -27,6 +27,7 @@ export const RegisterCredentialsSchema = CredentialsSchema.extend({
 export const CreateProjectSchema = z.object({ name: z.string().trim().min(1).max(200) });
 export const CreateClientProjectSchema = z.object({ name: z.string().trim().min(1).max(200) });
 export const DeveloperSearchSchema = z.object({ query: z.string().trim().min(2).max(80) });
+export const WorkspaceDiscoverabilitySchema = z.object({ discoverable: z.boolean() });
 export const CreateProjectConnectionRequestSchema = z.object({
   developerId: z.string().min(1),
   consent: z.literal(true),

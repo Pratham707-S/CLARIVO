@@ -48,6 +48,12 @@ export function SettingsWorkspaceClient() {
   const [developerLink, setDeveloperLink] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [discoverability, setDiscoverability] = useState<{
+    workspaceName: string | null;
+    workspaceHandle: string | null;
+    workspaceDiscoverable: boolean;
+  } | null>(null);
+  const [savingDiscoverability, setSavingDiscoverability] = useState(false);
 
   const load = useCallback(async (projectId: string, background = false) => {
     if (background) setRefreshing(true);
@@ -76,6 +82,26 @@ export function SettingsWorkspaceClient() {
   useEffect(() => {
     if (data.selectedProjectId) void load(data.selectedProjectId);
   }, [data.selectedProjectId, load]);
+
+  useEffect(() => {
+    void clarivoApi.connections
+      .workspaceDiscoverability()
+      .then(({ workspace }) => setDiscoverability(workspace))
+      .catch((err: unknown) => setError(err instanceof Error ? err.message : "Unable to load workspace visibility."));
+  }, []);
+
+  async function updateDiscoverability(value: boolean) {
+    setSavingDiscoverability(true);
+    setError(null);
+    try {
+      const result = await clarivoApi.connections.updateWorkspaceDiscoverability(value);
+      setDiscoverability(result.workspace);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to update workspace visibility.");
+    } finally {
+      setSavingDiscoverability(false);
+    }
+  }
 
   async function inviteClient() {
     if (!data.selectedProjectId || !inviteEmail.trim()) return;
@@ -165,7 +191,7 @@ export function SettingsWorkspaceClient() {
           }
         />
 
-        {!data.selectedProjectId ? (
+        {!data.selectedProjectId && activeSection !== "general" ? (
           <EmptyProjectState />
         ) : data.loading ? (
           <LoadingState text="Loading project settings..." />
@@ -212,13 +238,46 @@ export function SettingsWorkspaceClient() {
                     <ReadOnlyField label="Project name" value={data.project?.name ?? "Not recorded"} />
                     <ReadOnlyField
                       label="Created"
-                      value={data.project?.createdAt ? new Date(data.project.createdAt).toLocaleString() : "Not recorded"}
+                      value={
+                        data.project?.createdAt ? new Date(data.project.createdAt).toLocaleString() : "Not recorded"
+                      }
                     />
                     <ReadOnlyField
                       label="Profile sync"
                       value="Project metadata is automatically synchronized across Discovery, Brief, and Agreement."
                     />
-                    <ReadOnlyField label="Workspace mode" value={isDemoAccount ? "Judge Demo Workspace" : "Standard Workspace"} />
+                    <ReadOnlyField
+                      label="Workspace mode"
+                      value={isDemoAccount ? "Judge Demo Workspace" : "Standard Workspace"}
+                    />
+                  </div>
+                  <div className="mt-5 rounded-2xl border border-indigo-100 bg-white/75 p-4">
+                    <p className="text-sm font-bold text-[#0F172A]">Developer workspace discoverability</p>
+                    <p className="mt-1 text-xs leading-relaxed text-[#64748B]">
+                      Clients can find your workspace by name or handle only when you enable discovery. Your email is
+                      never shown in search.
+                    </p>
+                    {discoverability ? (
+                      <>
+                        <p className="mt-3 text-xs text-slate-600">
+                          Workspace: <strong>{discoverability.workspaceName ?? "Developer workspace"}</strong> · Handle:{" "}
+                          <strong>@{discoverability.workspaceHandle ?? "not set"}</strong>
+                        </p>
+                        <label className="mt-3 flex items-center gap-3 text-sm font-medium text-slate-800">
+                          <input
+                            type="checkbox"
+                            checked={discoverability.workspaceDiscoverable}
+                            disabled={savingDiscoverability}
+                            onChange={(event) => void updateDiscoverability(event.target.checked)}
+                            className="h-4 w-4 accent-indigo-600"
+                          />
+                          Allow clients to find this workspace
+                          {savingDiscoverability ? <span className="text-xs text-slate-500">Saving…</span> : null}
+                        </label>
+                      </>
+                    ) : (
+                      <p className="mt-3 text-xs text-slate-500">Loading visibility settings…</p>
+                    )}
                   </div>
                 </GlassCard>
               ) : null}

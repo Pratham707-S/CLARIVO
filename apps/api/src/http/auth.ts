@@ -1,4 +1,5 @@
 import type { RequestHandler } from "express";
+import type { AuthUser } from "../application/auth.js";
 import { getUserBySession } from "../application/auth.js";
 import { csrfCookieName, readCookie, sessionCookieName } from "./cookies.js";
 import { AppError } from "./errors.js";
@@ -6,7 +7,7 @@ import { AppError } from "./errors.js";
 declare global {
   namespace Express {
     interface Request {
-      user?: { id: string; email: string };
+      user?: AuthUser;
     }
   }
 }

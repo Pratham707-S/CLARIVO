@@ -4,7 +4,7 @@ import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { motion, useReducedMotion } from "framer-motion";
-import { AlertCircle, ArrowLeft, ArrowRight, Eye, EyeOff, Loader2, Lock, Mail } from "lucide-react";
+import { AlertCircle, ArrowLeft, ArrowRight, Code2, Eye, EyeOff, Loader2, Lock, Mail, User } from "lucide-react";
 import { CenterLightBeam } from "@/components/backgrounds/CenterLightBeam";
 import { ExperimentABackground } from "@/components/backgrounds/ExperimentABackground";
 import { ClarivoLogo } from "@/components/shared/ClarivoLogo";
@@ -56,8 +56,8 @@ export function resolveAuthRedirectContext(params: {
   if (redirectTarget === "/dashboard" && fallbackClientTarget) {
     redirectTarget = getSafeRedirectTarget(fallbackClientTarget);
   }
-  if (redirectTarget === "/client/dashboard" || redirectTarget === "/client") {
-    redirectTarget = "/client/entry";
+  if (redirectTarget === "/client") {
+    redirectTarget = "/client/dashboard";
   }
 
   const claimSessionId = storedIntake?.sessionId ?? pendingContext?.sessionId ?? null;
@@ -105,6 +105,12 @@ export function AuthFormCard({ mode }: AuthFormCardProps) {
     }
   }
 
+  const urlRole = searchParams.get("role")?.toLowerCase();
+  const initialRole: "DEVELOPER" | "CLIENT" =
+    urlRole === "client" || safeNext.startsWith("/client") || claimIntake ? "CLIENT" : "DEVELOPER";
+
+  const [accountRole, setAccountRole] = useState<"DEVELOPER" | "CLIENT">(initialRole);
+  const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -135,7 +141,12 @@ export function AuthFormCard({ mode }: AuthFormCardProps) {
       if (isLogin) {
         await clarivoApi.auth.login({ email: normalizedEmail, password });
       } else {
-        await clarivoApi.auth.register({ email: normalizedEmail, password });
+        await clarivoApi.auth.register({
+          email: normalizedEmail,
+          password,
+          role: accountRole,
+          ...(name.trim() ? { name: name.trim() } : {}),
+        });
       }
     } catch (err) {
       clearTimeout(coldStartTimer);
@@ -160,8 +171,10 @@ export function AuthFormCard({ mode }: AuthFormCardProps) {
       return;
     }
 
+    let verifiedRole: "DEVELOPER" | "CLIENT" = "DEVELOPER";
     try {
-      await clarivoApi.auth.me();
+      const me = await clarivoApi.auth.me();
+      verifiedRole = me.user.role === "CLIENT" ? "CLIENT" : "DEVELOPER";
     } catch {
       clearTimeout(coldStartTimer);
       setColdStartNotice(false);
@@ -184,6 +197,11 @@ export function AuthFormCard({ mode }: AuthFormCardProps) {
       pendingContext,
     });
     let redirectTarget = resolved.redirectTarget;
+    if (verifiedRole === "CLIENT" && redirectTarget === "/dashboard") {
+      redirectTarget = "/client/dashboard";
+    } else if (verifiedRole === "DEVELOPER" && redirectTarget === "/client/dashboard" && !resolved.shouldClaimIntake) {
+      redirectTarget = "/dashboard";
+    }
 
     if (resolved.shouldClaimIntake && resolved.claimSessionId && resolved.claimSessionToken) {
       try {
@@ -266,6 +284,56 @@ export function AuthFormCard({ mode }: AuthFormCardProps) {
           ) : null}
 
           <form onSubmit={handleSubmit} noValidate className="mt-6 space-y-4">
+            {!isLogin ? (
+              <div className="space-y-3">
+                <div>
+                  <span className="block text-[12.5px] font-semibold text-[#10152E]">Account Type</span>
+                  <div className="mt-1.5 grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setAccountRole("CLIENT")}
+                      className={`flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-[12.5px] font-semibold transition ${
+                        accountRole === "CLIENT"
+                          ? "border-[#7047EB] bg-indigo-50 text-[#5b3fd6]"
+                          : "border-white/95 bg-white/75 text-[#475569] hover:bg-white"
+                      }`}
+                    >
+                      <User className="h-3.5 w-3.5" />
+                      <span>I want to build something</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAccountRole("DEVELOPER")}
+                      className={`flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-[12.5px] font-semibold transition ${
+                        accountRole === "DEVELOPER"
+                          ? "border-[#2563EB] bg-blue-50 text-[#1d4ed8]"
+                          : "border-white/95 bg-white/75 text-[#475569] hover:bg-white"
+                      }`}
+                    >
+                      <Code2 className="h-3.5 w-3.5" />
+                      <span>I build things for clients</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="auth-name" className="block text-[12.5px] font-semibold text-[#10152E]">
+                    Display Name <span className="font-normal text-[#64748b]">(optional)</span>
+                  </label>
+                  <input
+                    id="auth-name"
+                    name="name"
+                    type="text"
+                    autoComplete="name"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder={accountRole === "CLIENT" ? "e.g. Ramesh" : "e.g. Pratham (MATRIX)"}
+                    className="mt-1.5 w-full rounded-xl border border-white/95 bg-white/85 px-3.5 py-2.5 text-[14px] text-[#10152E] shadow-2xs placeholder:text-slate-400 focus:border-[#2563EB] focus:bg-white focus:outline-none"
+                  />
+                </div>
+              </div>
+            ) : null}
+
             <div>
               <label htmlFor="auth-email" className="block text-[12.5px] font-semibold text-[#10152E]">
                 Work Email

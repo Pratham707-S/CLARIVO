@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { motion, useReducedMotion } from "framer-motion";
 import { ArrowRight, Code2, KeyRound, Sparkles, User } from "lucide-react";
@@ -26,10 +27,14 @@ export function RoleSelection() {
   async function handleContinueDeveloper() {
     setDevLoading(true);
     try {
-      await clarivoApi.auth.me();
-      router.push("/dashboard");
+      const me = await clarivoApi.auth.me();
+      if (me.user.role === "CLIENT") {
+        router.push("/login?role=developer&next=/dashboard");
+      } else {
+        router.push("/dashboard");
+      }
     } catch {
-      router.push("/login?next=/dashboard");
+      router.push("/login?role=developer&next=/dashboard");
     } finally {
       setDevLoading(false);
     }
@@ -45,15 +50,19 @@ export function RoleSelection() {
     setClientLoading(true);
     setClientNotice(null);
     try {
-      await clarivoApi.auth.me();
+      const me = await clarivoApi.auth.me();
       const { projects } = await clarivoApi.projects.list(undefined, "client");
       if (projects.length > 0) {
         router.push("/client/entry");
         return;
       }
+      if (me.user.role === "CLIENT") {
+        router.push("/client/dashboard");
+        return;
+      }
       setShowClientAccessPanel(true);
       setClientNotice(
-        "No active client project is linked yet. Paste the project invitation link or code sent by your developer below.",
+        "Create a Client account or paste a project invitation link from your developer below.",
       );
     } catch {
       setShowClientAccessPanel(true);
@@ -111,8 +120,8 @@ export function RoleSelection() {
             variant="developer"
             delay={0.12}
             icon={<Code2 className="h-5 w-5" />}
-            title="I'm a Developer"
-            description="Understand client needs, discover requirements and build with confidence."
+            title="I build things for clients"
+            description="Understand client needs, discover requirements and build with confidence in one central Developer Portal."
             highlights={[
               "AI-powered requirement analysis.",
               "Autonomous client interviews.",
@@ -127,7 +136,7 @@ export function RoleSelection() {
             variant="client"
             delay={0.18}
             icon={<User className="h-5 w-5" />}
-            title="I'm a Client"
+            title="I want to build something"
             description="Share your vision and let AI turn your ideas into clear project requirements."
             highlights={["Personal AI Business Analyst.", "Intelligent project discovery.", "Clear project scope."]}
             ctaLabel="Continue as Client"
@@ -136,10 +145,31 @@ export function RoleSelection() {
             footerSlot={
               showClientAccessPanel ? (
                 <div className="mt-5 rounded-2xl border border-white/85 bg-white/70 p-4 text-left shadow-xs backdrop-blur-md">
-                  <p className="text-[12.5px] font-semibold text-[#10152E]">Open Your Project Invitation</p>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200/70">
+                    <div>
+                      <p className="text-[12.5px] font-semibold text-[#10152E]">Independent Client Account</p>
+                      <p className="text-[11.5px] text-[#526080]">No developer invitation required to register.</p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Link
+                        href="/signup?role=client&next=/client/dashboard"
+                        className="rounded-lg bg-[#7047EB] px-3 py-1.5 text-[12px] font-semibold text-white hover:brightness-105"
+                      >
+                        Create Client Account
+                      </Link>
+                      <Link
+                        href="/login?role=client&next=/client/dashboard"
+                        className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[12px] font-semibold text-[#10152E] hover:bg-slate-50"
+                      >
+                        Sign In
+                      </Link>
+                    </div>
+                  </div>
+
+                  <p className="mt-3 text-[12.5px] font-semibold text-[#10152E]">Or Open a Project Invitation</p>
                   <p className="mt-0.5 text-[12px] text-[#526080]">
                     {clientNotice ??
-                      "Clients receive a project invitation link or code from their developer to join discovery."}
+                      "If a developer already sent you a project invitation link or code, paste it here."}
                   </p>
                   <div className="mt-2.5 flex gap-2">
                     <div className="relative flex-1">
@@ -156,16 +186,12 @@ export function RoleSelection() {
                     <button
                       type="button"
                       onClick={handleClientTokenSubmit}
-                      className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-[#7047EB] px-3.5 py-1.5 text-[12.5px] font-semibold text-white hover:brightness-105"
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-[#0f172a] px-3.5 py-1.5 text-[12.5px] font-semibold text-white hover:bg-slate-800"
                     >
                       <span>Open Project</span>
                       <ArrowRight className="h-3 w-3" />
                     </button>
                   </div>
-                  <p className="mt-2.5 text-[11.5px] leading-relaxed text-[#526080]">
-                    Don&apos;t have an invitation yet? Ask your developer to send your project link, or try the{" "}
-                    <span className="font-semibold text-[#10152E]">Interactive Demo</span> below to explore CLARIVO.
-                  </p>
                 </div>
               ) : null
             }

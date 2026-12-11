@@ -61,7 +61,7 @@ export async function acceptProjectInvitation(prisma: PrismaClient, token: strin
         "This email already has an account. Ask the project owner to add that account.",
         409,
       );
-    const created = await tx.user.create({ data: { email: invitation.email, passwordHash } });
+    const created = await tx.user.create({ data: { email: invitation.email, passwordHash, role: "CLIENT" } });
     await tx.projectMember.create({ data: { projectId: invitation.projectId, userId: created.id, role: "CLIENT" } });
     await tx.session.create({
       data: { id: hash(sessionToken), userId: created.id, expiresAt: new Date(Date.now() + 7 * 24 * 3600000) },

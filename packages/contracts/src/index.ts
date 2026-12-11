@@ -15,9 +15,14 @@ export const ApiErrorSchema = z.object({
 
 export const HealthResponseSchema = z.object({ status: z.literal("ok"), service: z.string() });
 export const ReadinessResponseSchema = z.object({ status: z.enum(["ok", "not_ready"]), service: z.string() });
+export const AccountRoleSchema = z.enum(["DEVELOPER", "CLIENT"]);
 export const CredentialsSchema = z.object({
   email: z.string().email().max(320),
   password: z.string().min(12).max(128),
+});
+export const RegisterCredentialsSchema = CredentialsSchema.extend({
+  role: AccountRoleSchema.default("DEVELOPER"),
+  name: z.string().trim().min(1).max(120).optional(),
 });
 export const CreateProjectSchema = z.object({ name: z.string().trim().min(1).max(200) });
 export const DemoDeveloperSessionResponseSchema = z.object({

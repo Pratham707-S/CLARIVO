@@ -91,6 +91,13 @@ export function projectsRouter(dependencies: { prisma: PrismaClient }): Router {
             where: { clientId: user.id, status: "ACTIVE" },
             select: { developerId: true },
           });
+          if (user.role === "CLIENT" && !connection) {
+            throw new AppError(
+              "DEVELOPER_PORTAL_ROLE_REQUIRED",
+              "Client accounts cannot create developer-owned projects.",
+              403,
+            );
+          }
           const project = await transaction.project.create({
             data: {
               name: body.name,
@@ -137,8 +144,11 @@ export function projectsRouter(dependencies: { prisma: PrismaClient }): Router {
             })
           : Promise.resolve(null),
       ]);
+      const isClientAccount = request.user!.role === "CLIENT";
       const hasAllowedMembership = memberships.some((membership) => allowedRoles.includes(membership.role));
       if (
+        (portal === "client" && !isClientAccount && !hasAllowedMembership) ||
+        (portal === "developer" && isClientAccount && !hasAllowedMembership) ||
         (memberships.length > 0 && !hasAllowedMembership) ||
         (portal === "developer" && activeClientConnection && !hasAllowedMembership)
       ) {

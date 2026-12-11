@@ -19,6 +19,13 @@ export type ReadinessStatus = (typeof ReadinessResponseSchema)["_output"];
 export interface AuthUser {
   id: string;
   email: string;
+  name?: string | null;
+  role?: "DEVELOPER" | "CLIENT";
+}
+
+export interface RegisterCredentialsInput extends CredentialsInput {
+  role?: "DEVELOPER" | "CLIENT";
+  name?: string;
 }
 
 export interface AuthResponse {
@@ -300,7 +307,7 @@ export const clarivoApi = {
       }),
   },
   auth: {
-    register: async (input: CredentialsInput) => {
+    register: async (input: RegisterCredentialsInput) => {
       clearStoredIntakeSession();
       return apiRequest<AuthResponse>("/api/v1/auth/register", {
         method: "POST",

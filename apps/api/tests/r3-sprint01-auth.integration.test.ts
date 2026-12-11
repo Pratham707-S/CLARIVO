@@ -1,0 +1,172 @@
+import { createHash } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import request from "supertest";
+import { createApp } from "../src/app.js";
+import { createPrismaClient } from "../src/infrastructure/prisma.js";
+import { assertSafeDestructiveTestDatabase } from "./test-database-safety.js";
+
+const prisma = createPrismaClient();
+const app = createApp({ prisma });
+
+function extractCookies(response: request.Response): string {
+  return (response.headers["set-cookie"] ?? []).join("; ");
+}
+
+function extractCsrf(cookieHeader: string): string {
+  return cookieHeader.match(/clarivo_csrf=([^;]+)/)?.[1] ?? "";
+}
+
+function extractSessionToken(cookieHeader: string): string {
+  return cookieHeader.match(/clarivo_session=([^;]+)/)?.[1] ?? "";
+}
+
+describe("Round 3 Sprint 01 — independent Developer & Client authentication", () => {
+  beforeAll(async () => {
+    assertSafeDestructiveTestDatabase();
+    await prisma.$connect();
+  });
+
+  afterAll(async () => prisma.$disconnect());
+
+  it("registers independent Developer & Client accounts, enforces role boundaries, and preserves invitation compatibility", async () => {
+    const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const password = "sprint01-secure-password";
+    const devEmail = `r3-dev-${suffix}@test.invalid`;
+    const clientEmail = `r3-client-${suffix}@test.invalid`;
+
+    // 1. Unauthenticated access rejected
+    const unauthMe = await request(app).get("/api/v1/auth/me");
+    expect(unauthMe.status).toBe(401);
+    const unauthProjects = await request(app).get("/api/v1/projects");
+    expect(unauthProjects.status).toBe(401);
+
+    // 2. Independent Developer registration
+    const devReg = await request(app).post("/api/v1/auth/register").send({
+      email: devEmail,
+      password,
+      role: "DEVELOPER",
+      name: "Pratham MATRIX",
+    });
+    expect(devReg.status).toBe(201);
+    expect(devReg.body.user).toMatchObject({ email: devEmail, role: "DEVELOPER", name: "Pratham MATRIX" });
+    const devCookie = extractCookies(devReg);
+    const devCsrf = extractCsrf(devCookie);
+
+    // 3. Independent Client registration (no invitation required)
+    const clientReg = await request(app).post("/api/v1/auth/register").send({
+      email: clientEmail,
+      password,
+      role: "CLIENT",
+      name: "Ramesh",
+    });
+    expect(clientReg.status).toBe(201);
+    expect(clientReg.body.user).toMatchObject({ email: clientEmail, role: "CLIENT", name: "Ramesh" });
+    const clientCookie = extractCookies(clientReg);
+    const clientCsrf = extractCsrf(clientCookie);
+
+    // 4. Duplicate account registration blocked
+    const dupReg = await request(app).post("/api/v1/auth/register").send({
+      email: clientEmail,
+      password,
+      role: "DEVELOPER",
+    });
+    expect(dupReg.status).toBe(409);
+
+    // 5. Invalid login rejected
+    const badLogin = await request(app).post("/api/v1/auth/login").send({
+      email: devEmail,
+      password: "wrong-password-123",
+    });
+    expect(badLogin.status).toBe(401);
+
+    // 6. Session persistence across requests
+    const clientMe = await request(app).get("/api/v1/auth/me").set("Cookie", clientCookie);
+    expect(clientMe.status).toBe(200);
+    expect(clientMe.body.user).toMatchObject({ email: clientEmail, role: "CLIENT", name: "Ramesh" });
+
+    // 7. Role escalation & cross-portal authorization checks
+    const clientCreateDevProj = await request(app)
+      .post("/api/v1/projects")
+      .set("Cookie", clientCookie)
+      .set("x-csrf-token", clientCsrf)
+      .set("idempotency-key", `esc-${suffix}`)
+      .send({ name: "Unauthorized Client Project" });
+    expect(clientCreateDevProj.status).toBe(403);
+
+    const clientDevPortal = await request(app).get("/api/v1/projects?portal=developer").set("Cookie", clientCookie);
+    expect(clientDevPortal.status).toBe(403);
+
+    const devClientPortal = await request(app).get("/api/v1/projects?portal=client").set("Cookie", devCookie);
+    expect(devClientPortal.status).toBe(403);
+
+    // Independent client with 0 projects gets 200 [] on ?portal=client (no misleading error)
+    const clientPortalList = await request(app).get("/api/v1/projects?portal=client").set("Cookie", clientCookie);
+    expect(clientPortalList.status).toBe(200);
+    expect(clientPortalList.body.projects).toEqual([]);
+
+    // 8. Developer creates a project; Client cannot access it without membership
+    const devProj = await request(app)
+      .post("/api/v1/projects")
+      .set("Cookie", devCookie)
+      .set("x-csrf-token", devCsrf)
+      .set("idempotency-key", `proj-${suffix}`)
+      .send({ name: "MATRIX Workspace Project" });
+    expect(devProj.status).toBe(201);
+    const projectId = devProj.body.project.id as string;
+
+    const unauthorizedClientRead = await request(app)
+      .get(`/api/v1/projects/${projectId}/overview`)
+      .set("Cookie", clientCookie);
+    expect([403, 404]).toContain(unauthorizedClientRead.status);
+
+    const otherDevReg = await request(app).post("/api/v1/auth/register").send({
+      email: `r3-other-dev-${suffix}@test.invalid`,
+      password,
+      role: "DEVELOPER",
+    });
+    expect(otherDevReg.status).toBe(201);
+    const otherDevCookie = extractCookies(otherDevReg);
+    const unauthorizedOtherDevRead = await request(app)
+      .get(`/api/v1/projects/${projectId}/client-view`)
+      .set("Cookie", otherDevCookie);
+    expect([403, 404]).toContain(unauthorizedOtherDevRead.status);
+
+    // 9. Existing invitation flow compatibility
+    const invitedEmail = `invited-client-${suffix}@test.invalid`;
+    const inviteRes = await request(app)
+      .post(`/api/v1/projects/${projectId}/invitations`)
+      .set("Cookie", devCookie)
+      .set("x-csrf-token", devCsrf)
+      .set("idempotency-key", `inv-${suffix}`)
+      .send({ email: invitedEmail });
+    expect(inviteRes.status).toBe(201);
+
+    const acceptRes = await request(app)
+      .post(`/api/v1/invitations/${inviteRes.body.invitation.token}/accept`)
+      .send({ password });
+    expect(acceptRes.status).toBe(201);
+    const invitedCookie = extractCookies(acceptRes);
+    const invitedMe = await request(app).get("/api/v1/auth/me").set("Cookie", invitedCookie);
+    expect(invitedMe.status).toBe(200);
+    expect(invitedMe.body.user.role).toBe("CLIENT");
+
+    // 10. Logout revokes session
+    const logoutRes = await request(app)
+      .post("/api/v1/auth/logout")
+      .set("Cookie", clientCookie)
+      .set("x-csrf-token", clientCsrf);
+    expect(logoutRes.status).toBe(204);
+    const afterLogout = await request(app).get("/api/v1/auth/me").set("Cookie", clientCookie);
+    expect(afterLogout.status).toBe(401);
+
+    // 11. Session expiry is enforced & expired session is cleaned up
+    const devLogin = await request(app).post("/api/v1/auth/login").send({ email: devEmail, password });
+    expect(devLogin.status).toBe(200);
+    const devLoginCookie = extractCookies(devLogin);
+    const rawToken = extractSessionToken(devLoginCookie);
+    const hashed = createHash("sha256").update(rawToken).digest("hex");
+    await prisma.session.update({ where: { id: hashed }, data: { expiresAt: new Date(Date.now() - 60_000) } });
+    const expiredMe = await request(app).get("/api/v1/auth/me").set("Cookie", devLoginCookie);
+    expect(expiredMe.status).toBe(401);
+  });
+});

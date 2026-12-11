@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { Router } from "express";
-import { CredentialsSchema } from "@clarivo/contracts";
+import { CredentialsSchema, RegisterCredentialsSchema } from "@clarivo/contracts";
 import { loginUser, registerUser, revokeSession } from "../../application/auth.js";
 import { readCookie, sessionCookieName, clearAuthCookies, setAuthCookies } from "../cookies.js";
 import { requireAuth, requireCsrf } from "../auth.js";
@@ -14,10 +14,13 @@ export function authRouter(dependencies: { prisma: PrismaClient; secureCookies: 
 
   router.post("/api/v1/auth/register", async (request, response, next) => {
     try {
-      const body = parseBody(CredentialsSchema, request.body);
-      const user = await registerUser(dependencies.prisma, body.email, body.password);
+      const body = parseBody(RegisterCredentialsSchema, request.body);
+      const user = await registerUser(dependencies.prisma, body.email, body.password, {
+        role: body.role,
+        ...(body.name ? { name: body.name } : {}),
+      });
       setAuthCookies(response, user.token, randomBytes(32).toString("base64url"), dependencies.secureCookies);
-      response.status(201).json({ user: { id: user.id, email: user.email } });
+      response.status(201).json({ user: { id: user.id, email: user.email, name: user.name, role: user.role } });
     } catch (error) {
       next(error);
     }
@@ -37,7 +40,7 @@ export function authRouter(dependencies: { prisma: PrismaClient; secureCookies: 
       const user = await loginUser(dependencies.prisma, body.email, body.password);
       clearLoginFailures(key);
       setAuthCookies(response, user.token, randomBytes(32).toString("base64url"), dependencies.secureCookies);
-      response.json({ user: { id: user.id, email: user.email } });
+      response.json({ user: { id: user.id, email: user.email, name: user.name, role: user.role } });
     } catch (error) {
       if (error instanceof AppError && error.code === "INVALID_CREDENTIALS") recordLoginFailure(key);
       next(error);

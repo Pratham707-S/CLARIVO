@@ -245,18 +245,27 @@ export default function ClientDashboardPage() {
               <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[linear-gradient(135deg,#EEF2FF_0%,#F3E8FF_100%)] text-[#7C3AED] shadow-xs">
                 <FolderKanban className="h-6 w-6" />
               </div>
-              <h2 className="mt-4 text-[20px] font-bold text-[#0f172a]">No Active Project Yet</h2>
+              <h2 className="mt-4 text-[20px] font-bold text-[#0f172a]">
+                {user.name ? `Welcome, ${user.name}!` : "Your Client Account Is Active"}
+              </h2>
               <p className="mt-2 text-[14px] leading-relaxed text-[#475569]">
-                You don&apos;t have an active project at the moment. Start your AI project discovery using an authorized
-                intake link or contact your developer.
+                You are signed in to your personal Client Portal ({user.email}). Private client-owned project creation is
+                coming in Sprint 02. In the meantime, you can open a developer invitation link or explore the
+                Interactive Demo.
               </p>
-              <div className="mt-6 flex justify-center">
+              <div className="mt-6 flex flex-wrap justify-center gap-3">
                 <Link href="/client/intake">
                   <GradientButton className="rounded-full px-6 py-2.5">
                     <Sparkles className="h-4 w-4" />
-                    <span>Start Your Project</span>
+                    <span>Open Invitation Link</span>
                     <ArrowRight className="h-4 w-4" />
                   </GradientButton>
+                </Link>
+                <Link
+                  href="/get-started"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-5 py-2.5 text-[13px] font-semibold text-[#0f172a] hover:bg-slate-50"
+                >
+                  <span>Back to Get Started</span>
                 </Link>
               </div>
               <p className="mt-4 text-[12px] text-[#64748b]">

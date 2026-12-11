@@ -170,10 +170,17 @@ enum ReportJobStatus {
   FAILED
 }
 
+enum AccountRole {
+  DEVELOPER
+  CLIENT
+}
+
 model User {
   id          String          @id @default(cuid())
   email       String          @unique
   passwordHash String
+  role        AccountRole     @default(DEVELOPER)
+  name        String?
   createdAt   DateTime        @default(now())
   memberships ProjectMember[]
   sessions  Session[]

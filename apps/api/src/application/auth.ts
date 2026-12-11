@@ -1,11 +1,11 @@
 import { createHash, randomBytes } from "node:crypto";
 import argon2 from "argon2";
-import type { PrismaClient } from "@prisma/client";
+import type { AccountRole, PrismaClient } from "@prisma/client";
 import { AppError } from "../http/errors.js";
 
 const sessionLifetimeMs = 7 * 24 * 60 * 60 * 1000;
 
-export type AuthUser = { id: string; email: string };
+export type AuthUser = { id: string; email: string; name: string | null; role: AccountRole };
 
 function hashSessionToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
@@ -19,11 +19,17 @@ export async function registerUser(
   prisma: PrismaClient,
   email: string,
   password: string,
+  options?: { role?: AccountRole; name?: string },
 ): Promise<AuthUser & { token: string }> {
   const normalizedEmail = normalizeEmail(email);
   const passwordHash = await argon2.hash(password, { type: argon2.argon2id });
+  const role: AccountRole = options?.role === "CLIENT" ? "CLIENT" : "DEVELOPER";
+  const name = options?.name?.trim() || null;
   try {
-    const user = await prisma.user.create({ data: { email: normalizedEmail, passwordHash } });
+    const user = await prisma.user.create({
+      data: { email: normalizedEmail, passwordHash, role, ...(name ? { name } : {}) },
+      select: { id: true, email: true, name: true, role: true },
+    });
     return { ...user, token: await createSession(prisma, user.id) };
   } catch (error) {
     if (isUniqueConstraint(error))
@@ -41,18 +47,32 @@ export async function loginUser(
   if (!user || !(await argon2.verify(user.passwordHash, password))) {
     throw new AppError("INVALID_CREDENTIALS", "Email or password is incorrect.", 401);
   }
-  return { id: user.id, email: user.email, token: await createSession(prisma, user.id) };
+  return {
+    id: user.id,
+    email: user.email,
+    name: user.name ?? null,
+    role: user.role,
+    token: await createSession(prisma, user.id),
+  };
 }
 
 export async function getUserBySession(prisma: PrismaClient, token: string | undefined): Promise<AuthUser | undefined> {
   if (!token) return undefined;
-  const session = await prisma.session.findUnique({ where: { id: hashSessionToken(token) }, include: { user: true } });
+  const session = await prisma.session.findUnique({
+    where: { id: hashSessionToken(token) },
+    include: { user: { select: { id: true, email: true, name: true, role: true } } },
+  });
   if (!session) return undefined;
   if (session.expiresAt <= new Date()) {
     await prisma.session.delete({ where: { id: session.id } }).catch(() => undefined);
     return undefined;
   }
-  return { id: session.user.id, email: session.user.email };
+  return {
+    id: session.user.id,
+    email: session.user.email,
+    name: session.user.name ?? null,
+    role: session.user.role,
+  };
 }
 
 export async function revokeSession(prisma: PrismaClient, token: string | undefined): Promise<void> {

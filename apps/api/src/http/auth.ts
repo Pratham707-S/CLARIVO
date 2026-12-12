@@ -2,44 +2,82 @@ import type { Request, RequestHandler } from "express";
 import type { AuthUser } from "../application/auth.js";
 import { getUserBySession } from "../application/auth.js";
 import { isDemoEmail } from "../application/demo.js";
-import { csrfCookieName, readCookie, sessionCookieName } from "./cookies.js";
+import {
+  csrfCookieName,
+  demoClientCsrfCookieName,
+  demoClientSessionCookieName,
+  demoDevCsrfCookieName,
+  demoDevSessionCookieName,
+  readCookie,
+  sessionCookieName,
+} from "./cookies.js";
 import { AppError } from "./errors.js";
 
-export const DEMO_SESSION_HEADER = "x-clarivo-demo-session";
+export const PORTAL_HEADER = "x-clarivo-portal";
 
 declare global {
   namespace Express {
     interface Request {
       user?: AuthUser;
-      isDemoHeaderAuth?: boolean;
+      authCsrfCookieName?: string;
     }
   }
 }
 
-async function resolveDemoHeaderUser(request: Request): Promise<AuthUser | null> {
-  const demoToken = request.header(DEMO_SESSION_HEADER)?.trim();
-  if (!demoToken) return null;
-  const user = await getUserBySession(request.app.locals.prisma, demoToken);
-  if (!user || !isDemoEmail(user.email)) return null;
-  return user;
+async function resolveAuthenticatedUser(
+  request: Request,
+): Promise<{ user: AuthUser; csrfName: string } | null> {
+  const cookieHeader = request.header("cookie");
+  const prisma = request.app.locals.prisma;
+  const portal = request.header(PORTAL_HEADER)?.trim().toLowerCase();
+
+  if (portal === "developer") {
+    const devDemoToken = readCookie(cookieHeader, demoDevSessionCookieName);
+    if (devDemoToken) {
+      const devUser = await getUserBySession(prisma, devDemoToken);
+      if (devUser && isDemoEmail(devUser.email) && devUser.role === "DEVELOPER") {
+        return { user: devUser, csrfName: demoDevCsrfCookieName };
+      }
+    }
+  } else if (portal === "client") {
+    const clientDemoToken = readCookie(cookieHeader, demoClientSessionCookieName);
+    if (clientDemoToken) {
+      const clientUser = await getUserBySession(prisma, clientDemoToken);
+      if (clientUser && isDemoEmail(clientUser.email) && clientUser.role === "CLIENT") {
+        return { user: clientUser, csrfName: demoClientCsrfCookieName };
+      }
+    }
+  }
+
+  const realToken = readCookie(cookieHeader, sessionCookieName);
+  if (realToken) {
+    const realUser = await getUserBySession(prisma, realToken);
+    if (realUser) return { user: realUser, csrfName: csrfCookieName };
+  }
+
+  if (!portal) {
+    const devDemoToken = readCookie(cookieHeader, demoDevSessionCookieName);
+    if (devDemoToken) {
+      const devUser = await getUserBySession(prisma, devDemoToken);
+      if (devUser && isDemoEmail(devUser.email)) return { user: devUser, csrfName: demoDevCsrfCookieName };
+    }
+    const clientDemoToken = readCookie(cookieHeader, demoClientSessionCookieName);
+    if (clientDemoToken) {
+      const clientUser = await getUserBySession(prisma, clientDemoToken);
+      if (clientUser && isDemoEmail(clientUser.email)) return { user: clientUser, csrfName: demoClientCsrfCookieName };
+    }
+  }
+
+  return null;
 }
 
 export function requireAuth(): RequestHandler {
   return async (request, _response, next) => {
     try {
-      const demoUser = await resolveDemoHeaderUser(request);
-      if (demoUser) {
-        request.user = demoUser;
-        request.isDemoHeaderAuth = true;
-        next();
-        return;
-      }
-      const user = await getUserBySession(
-        request.app.locals.prisma,
-        readCookie(request.header("cookie"), sessionCookieName),
-      );
-      if (!user) throw new AppError("UNAUTHENTICATED", "Authentication is required.", 401);
-      request.user = user;
+      const resolved = await resolveAuthenticatedUser(request);
+      if (!resolved) throw new AppError("UNAUTHENTICATED", "Authentication is required.", 401);
+      request.user = resolved.user;
+      request.authCsrfCookieName = resolved.csrfName;
       next();
     } catch (error) {
       next(error);
@@ -50,18 +88,11 @@ export function requireAuth(): RequestHandler {
 export function optionalAuth(): RequestHandler {
   return async (request, _response, next) => {
     try {
-      const demoUser = await resolveDemoHeaderUser(request);
-      if (demoUser) {
-        request.user = demoUser;
-        request.isDemoHeaderAuth = true;
-        next();
-        return;
+      const resolved = await resolveAuthenticatedUser(request);
+      if (resolved) {
+        request.user = resolved.user;
+        request.authCsrfCookieName = resolved.csrfName;
       }
-      const user = await getUserBySession(
-        request.app.locals.prisma,
-        readCookie(request.header("cookie"), sessionCookieName),
-      );
-      if (user) request.user = user;
       next();
     } catch (error) {
       next(error);
@@ -70,11 +101,8 @@ export function optionalAuth(): RequestHandler {
 }
 
 export const requireCsrf: RequestHandler = (request, _response, next) => {
-  if (request.isDemoHeaderAuth) {
-    next();
-    return;
-  }
-  const cookieToken = readCookie(request.header("cookie"), csrfCookieName);
+  const cookieName = request.authCsrfCookieName ?? csrfCookieName;
+  const cookieToken = readCookie(request.header("cookie"), cookieName);
   const headerToken = request.header("x-csrf-token");
   if (!cookieToken || !headerToken || cookieToken !== headerToken) {
     next(new AppError("CSRF_TOKEN_INVALID", "A valid CSRF token is required.", 403));

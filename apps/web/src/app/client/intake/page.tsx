@@ -26,6 +26,7 @@ import {
 import { DashboardBackground } from "@/components/dashboard/DashboardBackground";
 import { GradientButton } from "@/components/dashboard/glass-primitives";
 import { ClarivoLogo } from "@/components/shared/ClarivoLogo";
+import { DemoRoleSwitcher } from "@/components/demo/DemoRoleSwitcher";
 import { publicIntakeApi } from "@/lib/api/intake-endpoints";
 import { clarivoApi, type AuthUser } from "@/lib/api/endpoints";
 import { ClarivoApiError } from "@/lib/api/errors";
@@ -408,6 +409,10 @@ function IntakeContent() {
     }
     if (existingStatus === "ACTIVE") {
       router.push(`/client/interview${qs}`);
+      return;
+    }
+    if (authUser?.role === "CLIENT" && activeProjectId && description.trim().length < 20) {
+      router.push(`/client/interview?projectId=${encodeURIComponent(activeProjectId)}`);
       return;
     }
     if (description.trim().length >= 20 && linkToken.trim()) {
@@ -1173,6 +1178,7 @@ function IntakeContent() {
           </div>
         </motion.div>
       </main>
+      <DemoRoleSwitcher />
     </div>
   );
 }

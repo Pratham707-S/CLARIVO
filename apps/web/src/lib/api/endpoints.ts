@@ -8,7 +8,6 @@ import type {
 } from "@clarivo/contracts";
 import { apiRequest } from "./client";
 import { clearStoredIntakeSession } from "@/lib/client/intake-session-store";
-import type { DemoSandboxData } from "@/lib/demo/sandbox";
 
 export type CredentialsInput = (typeof CredentialsSchema)["_output"];
 export type DemoDeveloperSessionResult = (typeof DemoDeveloperSessionResponseSchema)["_output"];
@@ -297,13 +296,36 @@ export const clarivoApi = {
         includeCsrf: false,
       });
     },
-    createSandbox: async () => {
+    enterSandbox: async (role: "DEVELOPER" | "CLIENT", pairToken?: string) => {
       clearStoredIntakeSession();
-      return apiRequest<DemoSandboxData>("/api/v1/demo/sandbox", {
+      return apiRequest<{
+        demo: true;
+        role: "DEVELOPER" | "CLIENT";
+        user: AuthUser;
+        project: { id: string; name: string };
+        sessionExpiresAt: string;
+      }>("/api/v1/demo/sandbox/enter", {
         method: "POST",
         includeCsrf: false,
+        body: { role, ...(pairToken ? { pairToken } : {}) },
       });
     },
+    issuePairLink: () =>
+      apiRequest<{ pairToken: string; projectId: string; expiresAt: string }>("/api/v1/demo/sandbox/pair-link", {
+        method: "POST",
+      }),
+    active: () =>
+      apiRequest<{
+        active: boolean;
+        role?: "DEVELOPER" | "CLIENT";
+        user?: AuthUser;
+        project?: { id: string; name: string } | null;
+      }>("/api/v1/demo/active"),
+    reset: () =>
+      apiRequest<void>("/api/v1/demo/reset", {
+        method: "POST",
+        includeCsrf: false,
+      }),
   },
   guest: {
     analyze: (input: GuestAnalysisInput, signal?: AbortSignal) =>

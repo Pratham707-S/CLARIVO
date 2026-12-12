@@ -7,7 +7,7 @@ const FORWARDED_REQUEST_HEADERS = [
   "x-csrf-token",
   "idempotency-key",
   "x-clarivo-intake-session",
-  "x-clarivo-demo-session",
+  "x-clarivo-portal",
 ];
 
 function getBackendOrigin(): string {

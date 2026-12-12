@@ -1,8 +1,9 @@
 import { clientEnv } from "@/config/env";
-import { readActiveDemoSessionToken } from "@/lib/demo/sandbox";
 import { ClarivoApiError, isBackendErrorPayload } from "./errors";
 
 const CSRF_COOKIE_NAME = "clarivo_csrf";
+const DEMO_DEV_CSRF_COOKIE_NAME = "clarivo_demo_dev_csrf";
+const DEMO_CLIENT_CSRF_COOKIE_NAME = "clarivo_demo_client_csrf";
 
 function readBrowserCookie(name: string): string | undefined {
   if (typeof document === "undefined") return undefined;
@@ -60,14 +61,29 @@ export async function apiRequest<TResponse>(path: string, options: ApiRequestOpt
     headers["Idempotency-Key"] = options.idempotencyKey;
   }
 
-  const demoSessionToken = typeof window !== "undefined" ? readActiveDemoSessionToken() : null;
-  if (demoSessionToken && !headers["X-Clarivo-Demo-Session"]) {
-    headers["X-Clarivo-Demo-Session"] = demoSessionToken;
+  let portalCsrfCookieName = CSRF_COOKIE_NAME;
+  if (typeof window !== "undefined") {
+    const pathname = window.location.pathname;
+    if (pathname.startsWith("/dashboard")) {
+      headers["X-Clarivo-Portal"] = "developer";
+      if (readBrowserCookie(DEMO_DEV_CSRF_COOKIE_NAME)) {
+        portalCsrfCookieName = DEMO_DEV_CSRF_COOKIE_NAME;
+      }
+    } else if (
+      pathname.startsWith("/client") ||
+      pathname.startsWith("/connect-developer") ||
+      pathname.startsWith("/accept-invite")
+    ) {
+      headers["X-Clarivo-Portal"] = "client";
+      if (readBrowserCookie(DEMO_CLIENT_CSRF_COOKIE_NAME)) {
+        portalCsrfCookieName = DEMO_CLIENT_CSRF_COOKIE_NAME;
+      }
+    }
   }
 
   const isMutation = method !== "GET";
-  if (isMutation && options.includeCsrf !== false && !demoSessionToken) {
-    const csrfToken = readBrowserCookie(CSRF_COOKIE_NAME);
+  if (isMutation && options.includeCsrf !== false) {
+    const csrfToken = readBrowserCookie(portalCsrfCookieName) ?? readBrowserCookie(CSRF_COOKIE_NAME);
     if (csrfToken) {
       headers["X-CSRF-Token"] = csrfToken;
     }

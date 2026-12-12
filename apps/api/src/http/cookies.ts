@@ -3,6 +3,10 @@ import type { Response } from "express";
 
 export const sessionCookieName = "clarivo_session";
 export const csrfCookieName = "clarivo_csrf";
+export const demoDevSessionCookieName = "clarivo_demo_dev_session";
+export const demoDevCsrfCookieName = "clarivo_demo_dev_csrf";
+export const demoClientSessionCookieName = "clarivo_demo_client_session";
+export const demoClientCsrfCookieName = "clarivo_demo_client_csrf";
 
 export function readCookie(header: string | undefined, name: string): string | undefined {
   if (!header) return undefined;
@@ -19,6 +23,32 @@ export function setAuthCookies(response: Response, sessionToken: string, csrfTok
     "Set-Cookie",
     serialize(csrfCookieName, csrfToken, { secure, sameSite: "lax", path: "/", maxAge: 60 * 60 * 24 * 7 }),
   );
+}
+
+export function setDemoRoleCookies(
+  response: Response,
+  role: "DEVELOPER" | "CLIENT",
+  sessionToken: string,
+  csrfToken: string,
+  secure: boolean,
+): void {
+  const sName = role === "DEVELOPER" ? demoDevSessionCookieName : demoClientSessionCookieName;
+  const cName = role === "DEVELOPER" ? demoDevCsrfCookieName : demoClientCsrfCookieName;
+  const maxAge = 60 * 60 * 2;
+  response.appendHeader(
+    "Set-Cookie",
+    serialize(sName, sessionToken, { httpOnly: true, secure, sameSite: "lax", path: "/", maxAge }),
+  );
+  response.appendHeader("Set-Cookie", serialize(cName, csrfToken, { secure, sameSite: "lax", path: "/", maxAge }));
+}
+
+export function clearDemoRoleCookies(response: Response, secure: boolean): void {
+  for (const name of [demoDevSessionCookieName, demoClientSessionCookieName]) {
+    response.appendHeader("Set-Cookie", serialize(name, "", { httpOnly: true, secure, sameSite: "lax", path: "/", maxAge: 0 }));
+  }
+  for (const name of [demoDevCsrfCookieName, demoClientCsrfCookieName]) {
+    response.appendHeader("Set-Cookie", serialize(name, "", { secure, sameSite: "lax", path: "/", maxAge: 0 }));
+  }
 }
 
 export function clearAuthCookies(response: Response, secure: boolean): void {

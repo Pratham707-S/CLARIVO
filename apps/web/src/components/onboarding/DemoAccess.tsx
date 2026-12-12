@@ -8,14 +8,7 @@ import { useJudgeGuide } from "@/components/judge-guide/JudgeGuideProvider";
 import { ClarivoApiError, clarivoApi } from "@/lib/api";
 import { cn } from "@/lib/utils/cn";
 
-import {
-  DEMO_SESSION_STORAGE_KEY,
-  activateDemoRoleInTab,
-  loadDemoSandbox,
-  saveDemoSandbox,
-} from "@/lib/demo/sandbox";
-
-export { DEMO_SESSION_STORAGE_KEY };
+export const DEMO_SESSION_STORAGE_KEY = "clarivo_demo_session";
 
 export function DemoAccess() {
   const router = useRouter();
@@ -34,14 +27,6 @@ export function DemoAccess() {
   const [clientToken, setClientToken] = useState("");
   const [tokenError, setTokenError] = useState<string | null>(null);
 
-  async function ensureSandbox() {
-    const existing = loadDemoSandbox();
-    if (existing) return existing;
-    const created = await clarivoApi.demo.createSandbox();
-    saveDemoSandbox(created);
-    return created;
-  }
-
   async function handleTryAsDeveloper(guided = false) {
     if (!guided) {
       clearGuide();
@@ -52,10 +37,7 @@ export function DemoAccess() {
     const timer = setTimeout(() => setColdStartNotice(true), 4000);
 
     try {
-      const sandbox = await ensureSandbox();
-      activateDemoRoleInTab(sandbox, "DEVELOPER");
-      await clarivoApi.auth.me();
-
+      await clarivoApi.demo.enterSandbox("DEVELOPER");
       clearTimeout(timer);
       router.push("/dashboard");
     } catch (err) {
@@ -78,11 +60,9 @@ export function DemoAccess() {
     const timer = setTimeout(() => setColdStartNotice(true), 4000);
 
     try {
-      const sandbox = await ensureSandbox();
-      activateDemoRoleInTab(sandbox, "CLIENT");
-      await clarivoApi.auth.me();
+      const session = await clarivoApi.demo.enterSandbox("CLIENT");
       clearTimeout(timer);
-      router.push("/client/home");
+      router.push(`/client/intake?projectId=${encodeURIComponent(session.project.id)}`);
     } catch (err) {
       clearTimeout(timer);
       setColdStartNotice(false);
@@ -132,14 +112,12 @@ export function DemoAccess() {
             type="button"
             data-tour-target="entry-demo-toggle"
             onClick={() => {
-              setExpanded((prev) => {
-                const next = !prev;
-                if (next && guideState?.active && guideState.currentStepId === "step-01") {
-                  markActionCorroborated("step-01", "Demo role choices expanded");
-                  nextStep();
-                }
-                return next;
-              });
+              const next = !expanded;
+              setExpanded(next);
+              if (next && guideState?.active && guideState.currentStepId === "step-01") {
+                markActionCorroborated("step-01", "Demo role choices expanded");
+                nextStep();
+              }
             }}
             aria-expanded={expanded}
             className="inline-flex h-11 w-full shrink-0 cursor-pointer items-center justify-center gap-2 rounded-full border border-white/90 bg-white/65 px-5 text-[14px] font-semibold text-[#10152E] shadow-[0_8px_20px_-10px_rgba(37,99,235,0.22),inset_0_1px_0_rgba(255,255,255,0.95)] backdrop-blur-md transition-all duration-200 hover:-translate-y-0.5 hover:bg-white/90 hover:text-[#2563EB] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] sm:w-auto"

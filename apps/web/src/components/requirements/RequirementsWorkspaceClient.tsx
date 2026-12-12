@@ -39,6 +39,7 @@ import {
   type AuthUser,
   type ProjectClarificationItem,
   type ProjectDependencyItem,
+  type ProjectIntelligence,
   type ProjectRequirementItem,
   type ProjectSourceMessage,
   type ProjectSummary,
@@ -127,6 +128,7 @@ export function RequirementsWorkspaceClient() {
   const [messages, setMessages] = useState<ProjectSourceMessage[]>([]);
   const [clarifications, setClarifications] = useState<ProjectClarificationItem[]>([]);
   const [dependencies, setDependencies] = useState<ProjectDependencyItem[]>([]);
+  const [intelligence, setIntelligence] = useState<ProjectIntelligence | null>(null);
   const [selectedRequirementId, setSelectedRequirementId] = useState<string | null>(queryRequirementId);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("overview");
   const [search, setSearch] = useState("");
@@ -159,16 +161,18 @@ export function RequirementsWorkspaceClient() {
     else setLoading(true);
     setError(null);
     try {
-      const [detail, requirementsResult, clarificationsResult, dependenciesResult] = await Promise.all([
+      const [detail, requirementsResult, clarificationsResult, dependenciesResult, intelligenceResult] = await Promise.all([
         clarivoApi.projects.get(projectId),
         clarivoApi.projects.requirements(projectId),
         clarivoApi.projects.clarifications(projectId),
         clarivoApi.projects.dependencies(projectId),
+        clarivoApi.intelligence.get(projectId).catch(() => null),
       ]);
       setMessages(detail.project.messages ?? []);
       setRequirements(requirementsResult.requirements);
       setClarifications(clarificationsResult.clarifications);
       setDependencies(dependenciesResult.dependencies);
+      setIntelligence(intelligenceResult);
       // Preserve current selection (or URL deep-link requirementId) if it exists.
       setSelectedRequirementId((current) => {
         if (queryRequirementId && requirementsResult.requirements.some((item) => item.id === queryRequirementId)) {
@@ -533,6 +537,48 @@ export function RequirementsWorkspaceClient() {
               </div>
             </div>
 
+            {intelligence && (intelligence.result.contradictions.length > 0 || intelligence.openConflicts > 0) ? (
+              <div className="mx-5 mt-4 rounded-2xl border border-amber-200/90 bg-amber-50/75 p-4 text-[12.5px]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="font-bold text-amber-950">
+                    Intelligence Findings: {intelligence.result.contradictions.length} Contradiction / Revision Signal
+                    {intelligence.result.contradictions.length === 1 ? "" : "s"}
+                    {intelligence.openConflicts > 0 ? ` · ${intelligence.openConflicts} Open Conflict(s)` : ""}
+                  </p>
+                </div>
+                <div className="mt-2.5 space-y-2">
+                  {intelligence.result.contradictions.map((item, idx) => (
+                    <div
+                      key={`${item.requirementId}-${idx}`}
+                      className="rounded-xl border border-amber-200/70 bg-white/85 p-3"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10.5px] font-bold text-amber-900">
+                          {item.kind === "CONTRADICTION" ? "Contradiction" : "Proposed Revision"}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedRequirementId(item.requirementId)}
+                          className="cursor-pointer text-[11.5px] font-semibold text-[#4F46E5] hover:underline"
+                        >
+                          Inspect Requirement
+                        </button>
+                      </div>
+                      <p className="mt-1.5 text-[#0F172A]">{item.rationale}</p>
+                      {item.proposedDescription ? (
+                        <p className="mt-1 text-[12px] text-[#334155]">
+                          <strong>Proposed wording:</strong> {item.proposedDescription}
+                        </p>
+                      ) : null}
+                      <p className="mt-1.5 border-l-2 border-amber-300 pl-2 text-[11.5px] italic text-[#475569]">
+                        &ldquo;{item.evidenceQuotation}&rdquo;
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
             {error ? (
               <div className="m-5 rounded-xl border border-rose-200 bg-rose-50/80 p-4 text-[12.5px] text-rose-700">
                 <p className="font-semibold">{error}</p>
@@ -717,6 +763,7 @@ export function RequirementsWorkspaceClient() {
                 messages={messages}
                 clarifications={clarifications}
                 dependencies={dependencies}
+                intelligence={intelligence}
                 history={history}
                 evidenceDetails={evidenceDetails}
                 activeTab={inspectorTab}
@@ -766,6 +813,7 @@ export function RequirementsWorkspaceClient() {
               messages={messages}
               clarifications={clarifications}
               dependencies={dependencies}
+              intelligence={intelligence}
               history={history}
               evidenceDetails={evidenceDetails}
               activeTab={inspectorTab}
@@ -802,6 +850,7 @@ function RequirementInspectorPanel(props: {
   messages: ProjectSourceMessage[];
   clarifications: ProjectClarificationItem[];
   dependencies: ProjectDependencyItem[];
+  intelligence: ProjectIntelligence | null;
   history: Array<{ id: string; version: number; description: string; createdAt: string }>;
   evidenceDetails: Array<{ sourceMessageId: string; quotation: string; startOffset: number; endOffset: number }>;
   activeTab: InspectorTab;
@@ -957,6 +1006,28 @@ function RequirementInspectorPanel(props: {
           <>
             {props.activeTab === "overview" ? (
               <>
+                {props.intelligence?.result.contradictions.some((c) => c.requirementId === requirement.id) ? (
+                  <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50/80 p-3">
+                    <p className="text-[11.5px] font-bold text-amber-950">Contradictions &amp; Proposed Revisions</p>
+                    {props.intelligence.result.contradictions
+                      .filter((c) => c.requirementId === requirement.id)
+                      .map((c, idx) => (
+                        <div key={idx} className="space-y-1 text-[12px] text-amber-950">
+                          <p className="font-semibold">
+                            {c.kind === "CONTRADICTION" ? "Contradiction" : "Revision"}: {c.rationale}
+                          </p>
+                          {c.proposedDescription ? (
+                            <p className="text-slate-700">
+                              <strong>Proposed:</strong> {c.proposedDescription}
+                            </p>
+                          ) : null}
+                          <p className="border-l-2 border-amber-300 pl-2 text-[11px] italic text-slate-600">
+                            &ldquo;{c.evidenceQuotation}&rdquo;
+                          </p>
+                        </div>
+                      ))}
+                  </div>
+                ) : null}
                 <div>
                   <p className="text-[10.5px] font-bold tracking-wider text-[#64748B] uppercase">Description</p>
                   <p className="mt-1.5 rounded-xl border border-white bg-white/85 p-3.5 font-medium leading-relaxed text-[#0F172A]">

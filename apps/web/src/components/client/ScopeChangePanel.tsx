@@ -222,6 +222,38 @@ export function ScopeChangePanel({
             {item.sourceMessage ? (
               <p className="mt-2 text-xs text-slate-500">Original client request retained as project evidence.</p>
             ) : null}
+            {item.impact ? (
+              <div className="mt-3 rounded-xl border border-indigo-200/80 bg-indigo-50/75 p-3 text-xs text-slate-700">
+                <p className="font-bold text-indigo-950">Impact Assessment</p>
+                <p className="mt-1 leading-relaxed text-slate-700">{item.impact.summary}</p>
+                {item.impact.affectedModules.length > 0 ? (
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {item.impact.affectedModules.map((mod) => (
+                      <span
+                        key={mod}
+                        className="rounded-full border border-indigo-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-indigo-800"
+                      >
+                        {mod}
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
+                <p className="mt-2 text-[11px] text-slate-600">
+                  Affected requirements: <strong>{item.impact.affectedRequirementIds.length}</strong> · Technical
+                  plans: <strong>{item.impact.affectedTechnicalPlanIds.length}</strong>
+                </p>
+                {item.impact.deliveryConstraints.length > 0 ? (
+                  <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-[11px] text-slate-600">
+                    {item.impact.deliveryConstraints.map((constraint, idx) => (
+                      <li key={idx}>{constraint}</li>
+                    ))}
+                  </ul>
+                ) : null}
+                <p className="mt-2 border-l-2 border-indigo-300 pl-2 text-[11px] italic text-slate-600">
+                  &ldquo;{item.impact.evidenceQuotation}&rdquo;
+                </p>
+              </div>
+            ) : null}
             {role === "DEVELOPER" && item.status === "PENDING" ? (
               <div className="mt-3 flex gap-2">
                 <button

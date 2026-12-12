@@ -24,7 +24,14 @@ import { DashboardShell } from "@/components/dashboard/DashboardShell";
 import { GlassCard } from "@/components/dashboard/glass-primitives";
 import { DASHBOARD_NAV_ITEMS, type DashboardNavId } from "@/components/dashboard/DashboardSidebar";
 import { PortalMarkdown } from "@/components/portal/PortalMarkdown";
-import { clarivoApi, type AnalystConversationMessage, type AuthUser, type ProjectSummary } from "@/lib/api/endpoints";
+import {
+  clarivoApi,
+  type AnalystConversationMessage,
+  type AuthUser,
+  type ProjectClarificationItem,
+  type ProjectIntelligence,
+  type ProjectSummary,
+} from "@/lib/api/endpoints";
 import { ClarivoApiError } from "@/lib/api/errors";
 import { getStoredDeveloperProjectId, setStoredDeveloperProjectId } from "@/lib/developer/selected-project";
 
@@ -74,6 +81,8 @@ export function AIAnalystClient() {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [expandedCitations, setExpandedCitations] = useState<Record<string, boolean>>({});
   const [hasNewMessages, setHasNewMessages] = useState(false);
+  const [intelligence, setIntelligence] = useState<ProjectIntelligence | null>(null);
+  const [clarifications, setClarifications] = useState<ProjectClarificationItem[]>([]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const nearBottomRef = useRef(true);
@@ -84,9 +93,15 @@ export function AIAnalystClient() {
     setLoading(true);
     setError(null);
     try {
-      const result = await clarivoApi.projects.analystConversation(selectedId);
+      const [result, intelligenceResult, clarificationsResult] = await Promise.all([
+        clarivoApi.projects.analystConversation(selectedId),
+        clarivoApi.intelligence.get(selectedId).catch(() => null),
+        clarivoApi.projects.clarifications(selectedId).catch(() => ({ clarifications: [] })),
+      ]);
       setConversationId(result.conversation?.id);
       setMessages(result.conversation?.messages ?? []);
+      setIntelligence(intelligenceResult);
+      setClarifications(clarificationsResult.clarifications);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to load Analyst context.");
     } finally {
@@ -272,6 +287,49 @@ export function AIAnalystClient() {
           technical recommendations.
         </p>
       </div>
+
+      {intelligence ? (
+        <div className="space-y-2 rounded-[12px] border border-indigo-200/80 bg-indigo-50/70 p-3 text-[12px]">
+          <p className="text-[11px] font-bold tracking-wider text-indigo-900 uppercase">Intelligence Findings</p>
+          <div className="grid grid-cols-2 gap-1.5 text-[11.5px] text-slate-700">
+            <span>Conflicts: <strong>{intelligence.openConflicts}</strong></span>
+            <span>Revisions: <strong>{intelligence.result.contradictions.length}</strong></span>
+            <span>Dependencies: <strong>{intelligence.result.dependencies.length}</strong></span>
+            <span>Scope impacts: <strong>{intelligence.result.scopeImpacts.length}</strong></span>
+          </div>
+          {intelligence.result.contradictions.slice(0, 2).map((c, idx) => (
+            <div key={idx} className="rounded-lg border border-amber-200/80 bg-white/85 p-2 text-[11px]">
+              <p className="font-semibold text-amber-900">{c.kind === "CONTRADICTION" ? "Contradiction" : "Revision"}</p>
+              <p className="mt-0.5 text-slate-700">{c.rationale}</p>
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      {clarifications.filter((c) => c.status === "OPEN").length > 0 ? (
+        <div className="space-y-2 rounded-[12px] border border-amber-200/80 bg-amber-50/70 p-3 text-[12px]">
+          <p className="text-[11px] font-bold tracking-wider text-amber-900 uppercase">
+            Prioritized Clarifications ({clarifications.filter((c) => c.status === "OPEN").length})
+          </p>
+          <ul className="space-y-1.5">
+            {clarifications
+              .filter((c) => c.status === "OPEN")
+              .sort((a, b) => {
+                const order = { HIGH: 0, MEDIUM: 1, LOW: 2 } as const;
+                return (order[a.priority] ?? 1) - (order[b.priority] ?? 1);
+              })
+              .slice(0, 4)
+              .map((c) => (
+                <li key={c.id} className="rounded-lg border border-white bg-white/85 p-2 text-[11px] text-slate-800">
+                  <span className="mr-1.5 rounded bg-amber-100 px-1.5 py-0.5 text-[9.5px] font-bold text-amber-900">
+                    {c.priority}
+                  </span>
+                  {c.question}
+                </li>
+              ))}
+          </ul>
+        </div>
+      ) : null}
 
       <div className="space-y-1.5">
         <p className="text-[11px] font-bold tracking-wider text-[#64748B] uppercase">Quick Links</p>

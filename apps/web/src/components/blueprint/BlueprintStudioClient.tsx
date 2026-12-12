@@ -45,6 +45,7 @@ import {
   type ProjectClarificationItem,
   type ProjectConflictItem,
   type ProjectDependencyItem,
+  type ProjectIntelligence,
   type ProjectReadiness,
   type ProjectRequirementItem,
   type ProjectSummary,
@@ -296,6 +297,7 @@ export function BlueprintStudioClient() {
   const [clarifications, setClarifications] = useState<ProjectClarificationItem[]>([]);
   const [conflicts, setConflicts] = useState<ProjectConflictItem[]>([]);
   const [dependencies, setDependencies] = useState<ProjectDependencyItem[]>([]);
+  const [intelligence, setIntelligence] = useState<ProjectIntelligence | null>(null);
   const [readiness, setReadiness] = useState<ProjectReadiness | null>(null);
   const [technicalPlan, setTechnicalPlan] = useState<TechnicalPlanView | null>(null);
   const [planning, setPlanning] = useState(false);
@@ -325,15 +327,23 @@ export function BlueprintStudioClient() {
     setLoading(true);
     setError(null);
     try {
-      const [requirementResult, clarificationResult, conflictResult, dependencyResult, readinessResult, planResult] =
-        await Promise.all([
-          clarivoApi.projects.requirements(projectId, signal),
-          clarivoApi.projects.clarifications(projectId, signal),
-          clarivoApi.projects.conflicts(projectId, signal),
-          clarivoApi.projects.dependencies(projectId, signal),
-          clarivoApi.projects.readiness(projectId, signal),
-          clarivoApi.projects.technicalPlan(projectId, signal),
-        ]);
+      const [
+        requirementResult,
+        clarificationResult,
+        conflictResult,
+        dependencyResult,
+        readinessResult,
+        planResult,
+        intelligenceResult,
+      ] = await Promise.all([
+        clarivoApi.projects.requirements(projectId, signal),
+        clarivoApi.projects.clarifications(projectId, signal),
+        clarivoApi.projects.conflicts(projectId, signal),
+        clarivoApi.projects.dependencies(projectId, signal),
+        clarivoApi.projects.readiness(projectId, signal),
+        clarivoApi.projects.technicalPlan(projectId, signal),
+        clarivoApi.intelligence.get(projectId).catch(() => null),
+      ]);
       if (signal?.aborted) return;
       setRequirements(requirementResult.requirements);
       setClarifications(clarificationResult.clarifications);
@@ -341,6 +351,7 @@ export function BlueprintStudioClient() {
       setDependencies(dependencyResult.dependencies);
       setReadiness(readinessResult.readiness);
       setTechnicalPlan(planResult.plan);
+      setIntelligence(intelligenceResult);
       // Keep inspector closed by default until user clicks a node
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") return;
@@ -1002,8 +1013,38 @@ export function BlueprintStudioClient() {
                     <span className="rounded-full bg-violet-50 px-2.5 py-1 text-violet-700">
                       AI Proposed: {dependencies.filter((d) => d.status === "PROPOSED").length}
                     </span>
+                    {intelligence?.result.dependencies.length ? (
+                      <span className="rounded-full bg-blue-50 px-2.5 py-1 text-blue-700">
+                        Evidence Links: {intelligence.result.dependencies.length}
+                      </span>
+                    ) : null}
                   </div>
                 </div>
+                {intelligence?.result.dependencies.length ? (
+                  <div className="space-y-2 rounded-2xl border border-blue-200/80 bg-blue-50/60 p-4">
+                    <p className="text-[12px] font-bold text-blue-950">
+                      Evidence-Grounded Requirement Dependencies
+                    </p>
+                    <div className="space-y-2">
+                      {intelligence.result.dependencies.map((dep, idx) => {
+                        const fromReq = requirements.find((r) => r.id === dep.fromRequirementId);
+                        const toReq = requirements.find((r) => r.id === dep.toRequirementId);
+                        return (
+                          <div key={idx} className="rounded-xl border border-white bg-white/90 p-3 text-[12px]">
+                            <p className="font-semibold text-[#0F172A]">
+                              {fromReq?.description ?? dep.fromRequirementId} &rarr;{" "}
+                              {toReq?.description ?? dep.toRequirementId}
+                            </p>
+                            <p className="mt-1 text-[#475569]">{dep.rationale}</p>
+                            <p className="mt-1 border-l-2 border-blue-300 pl-2 text-[11px] italic text-[#64748B]">
+                              &ldquo;{dep.evidenceQuotation}&rdquo;
+                            </p>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : null}
                 <div className="space-y-2.5">
                   {dependencies.map((dependency) => {
                     const fromReq = requirements.find((r) => r.id === dependency.fromRequirementId);

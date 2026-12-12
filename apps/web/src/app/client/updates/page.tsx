@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Activity,
   ChevronDown,
@@ -15,6 +15,7 @@ import { ClientShell } from "@/components/client/ClientShell";
 import { ClientStepGuide } from "@/components/client/ClientStepGuide";
 import { GlassCard } from "@/components/dashboard/glass-primitives";
 import { useClientPortalData } from "@/hooks/use-client-portal";
+import { clarivoApi, type ProjectIntelligence } from "@/lib/api/endpoints";
 import { cn } from "@/lib/utils/cn";
 import { ScopeChangePanel } from "@/components/client/ScopeChangePanel";
 
@@ -59,7 +60,27 @@ export default function ClientUpdatesPage() {
   const [auditFilter, setAuditFilter] = useState<AuditFilter>("ALL");
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [page, setPage] = useState(1);
+  const [intelligence, setIntelligence] = useState<ProjectIntelligence | null>(null);
   const pageSize = 8;
+
+  useEffect(() => {
+    if (!selectedProjectId) {
+      setIntelligence(null);
+      return;
+    }
+    let alive = true;
+    void clarivoApi.intelligence
+      .get(selectedProjectId)
+      .then((res) => {
+        if (alive) setIntelligence(res);
+      })
+      .catch(() => {
+        if (alive) setIntelligence(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [selectedProjectId]);
 
   const activeProjectName = clientView?.project?.name ?? intakeSession?.projectName ?? "Your Project";
   const activeStatus = clientView?.session?.status ?? intakeSession?.session?.status ?? null;
@@ -252,6 +273,24 @@ export default function ClientUpdatesPage() {
             </select>
           ) : null}
         </div>
+
+        {intelligence && intelligence.result.contradictions.length > 0 ? (
+          <GlassCard className="border-amber-200/80 bg-amber-50/75 p-4">
+            <p className="text-[13px] font-bold text-amber-950">
+              CLARIVO noticed {intelligence.result.contradictions.length} change or conflict to confirm
+            </p>
+            <div className="mt-2 space-y-2">
+              {intelligence.result.contradictions.map((item, idx) => (
+                <div key={idx} className="rounded-xl border border-amber-200/70 bg-white/85 p-3 text-[12.5px]">
+                  <p className="font-semibold text-[#0F172A]">{item.rationale}</p>
+                  <p className="mt-1 border-l-2 border-amber-300 pl-2 text-[11.5px] italic text-slate-600">
+                    &ldquo;{item.evidenceQuotation}&rdquo;
+                  </p>
+                </div>
+              ))}
+            </div>
+          </GlassCard>
+        ) : null}
 
         {loading ? (
           <GlassCard className="h-48 animate-pulse p-6">

@@ -23,6 +23,7 @@ import { GlassCard, GradientButton } from "@/components/dashboard/glass-primitiv
 import {
   clarivoApi,
   type AuthUser,
+  type ProjectIntelligence,
   type ProjectReadiness,
   type ProjectRequirementItem,
   type ProjectSummary,
@@ -72,6 +73,7 @@ export function ReadinessWorkspaceClient() {
   const [projectName, setProjectName] = useState("");
   const [requirements, setRequirements] = useState<ProjectRequirementItem[]>([]);
   const [readiness, setReadiness] = useState<ProjectReadiness | null>(null);
+  const [intelligence, setIntelligence] = useState<ProjectIntelligence | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -81,14 +83,16 @@ export function ReadinessWorkspaceClient() {
     else setLoading(true);
     setError(null);
     try {
-      const [detail, readinessResult, requirementsResult] = await Promise.all([
+      const [detail, readinessResult, requirementsResult, intelligenceResult] = await Promise.all([
         clarivoApi.projects.get(projectId),
         clarivoApi.projects.readiness(projectId),
         clarivoApi.projects.requirements(projectId),
+        clarivoApi.intelligence.get(projectId).catch(() => null),
       ]);
       setProjectName(detail.project.name);
       setReadiness(readinessResult.readiness);
       setRequirements(requirementsResult.requirements);
+      setIntelligence(intelligenceResult);
     } catch (err) {
       setError(err instanceof ClarivoApiError || err instanceof Error ? err.message : "Unable to load readiness.");
     } finally {
@@ -254,6 +258,7 @@ export function ReadinessWorkspaceClient() {
             failedChecks={failedChecks}
             recommendations={recommendations}
             requirementById={requirementById}
+            intelligence={intelligence}
             projectId={selectedProjectId}
           />
         ) : null}
@@ -269,6 +274,7 @@ function ReadinessContent({
   failedChecks,
   recommendations,
   requirementById,
+  intelligence,
   projectId,
 }: {
   readiness: ProjectReadiness;
@@ -277,6 +283,7 @@ function ReadinessContent({
   failedChecks: ProjectReadiness["checks"];
   recommendations: string[];
   requirementById: Map<string, ProjectRequirementItem>;
+  intelligence: ProjectIntelligence | null;
   projectId: string;
 }) {
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
@@ -499,6 +506,28 @@ function ReadinessContent({
               {blockers.length}
             </span>
           </div>
+          {intelligence && (intelligence.openConflicts > 0 || intelligence.result.contradictions.length > 0) ? (
+            <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50/80 p-3 text-[12px]">
+              <p className="font-bold text-amber-950">
+                Unresolved Conflicts ({intelligence.openConflicts} open · {intelligence.result.contradictions.length}{" "}
+                detected)
+              </p>
+              <div className="mt-2 space-y-1.5">
+                {intelligence.result.contradictions.slice(0, 3).map((item, idx) => (
+                  <Link
+                    key={`${item.requirementId}-${idx}`}
+                    href={`/dashboard/requirements?projectId=${encodeURIComponent(projectId)}&requirementId=${encodeURIComponent(item.requirementId)}`}
+                    className="block rounded-lg border border-amber-200/70 bg-white/85 p-2 text-[11.5px] text-slate-800 hover:border-indigo-300"
+                  >
+                    <span className="font-semibold text-amber-900">
+                      {item.kind === "CONTRADICTION" ? "Conflict" : "Revision"}:
+                    </span>{" "}
+                    {item.rationale}
+                  </Link>
+                ))}
+              </div>
+            </div>
+          ) : null}
           {blockers.length === 0 ? (
             <p className="mt-3 text-[12.5px] text-[#64748B]">No critical blockers are recorded.</p>
           ) : (

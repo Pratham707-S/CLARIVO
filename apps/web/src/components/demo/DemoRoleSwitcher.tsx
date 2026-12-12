@@ -10,6 +10,7 @@ interface DemoActiveState {
   role: "DEVELOPER" | "CLIENT";
   projectId: string | null;
   projectName: string | null;
+  pairedPath: string | null;
 }
 
 export function DemoRoleSwitcher() {
@@ -29,13 +30,8 @@ export function DemoRoleSwitcher() {
 
       if (demoPair && (rawRole === "DEVELOPER" || rawRole === "CLIENT")) {
         try {
-          const entered = await clarivoApi.demo.enterSandbox(rawRole, demoPair);
+          await clarivoApi.demo.enterSandbox(rawRole, demoPair);
           if (!alive) return;
-          setState({
-            role: entered.role,
-            projectId: entered.project.id,
-            projectName: entered.project.name,
-          });
           params.delete("demoPair");
           params.delete("demoRole");
           const rest = params.toString();
@@ -55,6 +51,7 @@ export function DemoRoleSwitcher() {
             role: active.role,
             projectId: active.project?.id ?? null,
             projectName: active.project?.name ?? null,
+            pairedPath: active.pairedPath ?? null,
           });
         } else {
           setState(null);
@@ -73,38 +70,19 @@ export function DemoRoleSwitcher() {
 
   const isDeveloper = state.role === "DEVELOPER";
   const targetRole = isDeveloper ? "CLIENT" : "DEVELOPER";
+  const pairedLabel = isDeveloper ? "Open Paired Client" : "Open Paired Developer";
 
   async function handleSwitchSameTab() {
     if (busy) return;
     setBusy(true);
     try {
       const entered = await clarivoApi.demo.enterSandbox(targetRole);
-      setState({
-        role: entered.role,
-        projectId: entered.project.id,
-        projectName: entered.project.name,
-      });
       const dest =
         targetRole === "CLIENT"
           ? `/client/intake?projectId=${encodeURIComponent(entered.project.id)}`
           : "/dashboard";
       router.push(dest);
       router.refresh();
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleOpenOtherTab() {
-    if (busy || typeof window === "undefined") return;
-    setBusy(true);
-    try {
-      const pair = await clarivoApi.demo.issuePairLink();
-      const url =
-        targetRole === "CLIENT"
-          ? `/client/intake?projectId=${encodeURIComponent(pair.projectId)}&demoPair=${encodeURIComponent(pair.pairToken)}&demoRole=client`
-          : `/dashboard?demoPair=${encodeURIComponent(pair.pairToken)}&demoRole=developer`;
-      window.open(url, "_blank", "noopener");
     } finally {
       setBusy(false);
     }
@@ -148,16 +126,18 @@ export function DemoRoleSwitcher() {
         <span>Switch to {isDeveloper ? "Client" : "Developer"}</span>
       </button>
 
-      <button
-        type="button"
-        disabled={busy}
-        onClick={() => void handleOpenOtherTab()}
-        title={`Open ${isDeveloper ? "Client" : "Developer"} Demo in a separate tab`}
-        className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-indigo-200 bg-indigo-50/80 px-2.5 py-1 font-semibold text-indigo-700 transition hover:bg-indigo-100 disabled:opacity-60"
-      >
-        <ExternalLink className="h-3 w-3" />
-        <span className="hidden sm:inline">Open {isDeveloper ? "Client" : "Developer"} Tab</span>
-      </button>
+      {state.pairedPath ? (
+        <a
+          href={state.pairedPath}
+          target="_blank"
+          rel="noopener"
+          title={`${pairedLabel} in a new tab (or right-click to open in Incognito)`}
+          className="inline-flex items-center gap-1 rounded-xl border border-indigo-200 bg-indigo-50/80 px-2.5 py-1 font-semibold text-indigo-700 transition hover:bg-indigo-100"
+        >
+          <ExternalLink className="h-3 w-3" />
+          <span>{pairedLabel}</span>
+        </a>
+      ) : null}
 
       <button
         type="button"

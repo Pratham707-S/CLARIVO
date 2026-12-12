@@ -320,6 +320,7 @@ export const clarivoApi = {
         role?: "DEVELOPER" | "CLIENT";
         user?: AuthUser;
         project?: { id: string; name: string } | null;
+        pairedPath?: string | null;
       }>("/api/v1/demo/active"),
     reset: () =>
       apiRequest<void>("/api/v1/demo/reset", {

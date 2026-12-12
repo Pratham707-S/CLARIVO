@@ -167,6 +167,7 @@ export function demoRouter(dependencies: { prisma: PrismaClient; secureCookies: 
       }
       const tag = extractDemoSandboxTag(request.user.email);
       let project: { id: string; name: string } | null = null;
+      let pairedPath: string | null = null;
       if (tag) {
         const clientUser = await dependencies.prisma.user.findUnique({
           where: { email: `judge-client-${tag}@demo.clarivo.invalid` },
@@ -179,12 +180,18 @@ export function demoRouter(dependencies: { prisma: PrismaClient; secureCookies: 
             select: { id: true, name: true },
           });
         }
+        const pair = await issueDemoSandboxPairToken(dependencies.prisma, request.user.email, request.user.id);
+        pairedPath =
+          request.user.role === "DEVELOPER"
+            ? `/client/intake?projectId=${encodeURIComponent(pair.projectId)}&demoPair=${encodeURIComponent(pair.pairToken)}&demoRole=client`
+            : `/dashboard?demoPair=${encodeURIComponent(pair.pairToken)}&demoRole=developer`;
       }
       response.json({
         active: true,
         role: request.user.role,
         user: request.user,
         project,
+        pairedPath,
       });
     } catch (error) {
       next(error);

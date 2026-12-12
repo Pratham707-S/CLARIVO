@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { AlertCircle, ArrowRight, Code2, Compass, KeyRound, Loader2, MessageSquare, Play, Sparkles, Zap } from "lucide-react";
+import { AlertCircle, ArrowRight, Code2, Compass, Loader2, MessageSquare, Play, Sparkles, Zap } from "lucide-react";
 import { useJudgeGuide } from "@/components/judge-guide/JudgeGuideProvider";
 import { ClarivoApiError, clarivoApi } from "@/lib/api";
 import { cn } from "@/lib/utils/cn";
@@ -23,11 +23,6 @@ export function DemoAccess() {
   const [coldStartNotice, setColdStartNotice] = useState(false);
   const [demoError, setDemoError] = useState<string | null>(null);
 
-  // Optional existing intake token or sandbox pairing code
-  const [clientToken, setClientToken] = useState("");
-  const [tokenError, setTokenError] = useState<string | null>(null);
-  const [pairCodeInput, setPairCodeInput] = useState("");
-
   useEffect(() => {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
@@ -41,19 +36,6 @@ export function DemoAccess() {
     });
   }, [router]);
 
-  function resolvePairTokenFromInput(): string | undefined {
-    const raw = pairCodeInput.trim();
-    if (!raw) return undefined;
-    try {
-      const parsed = new URL(raw, window.location.origin);
-      const fromQuery = parsed.searchParams.get("demoPair")?.trim();
-      if (fromQuery) return fromQuery;
-    } catch {
-      // Not a URL; treat as raw 6-char sandbox code or pair token
-    }
-    return raw.replace(/^#/, "");
-  }
-
   async function handleTryAsDeveloper(guided = false) {
     if (!guided) {
       clearGuide();
@@ -64,7 +46,7 @@ export function DemoAccess() {
     const timer = setTimeout(() => setColdStartNotice(true), 4000);
 
     try {
-      await clarivoApi.demo.enterSandbox("DEVELOPER", resolvePairTokenFromInput());
+      await clarivoApi.demo.enterSandbox("DEVELOPER");
       clearTimeout(timer);
       router.push("/dashboard");
     } catch (err) {
@@ -87,7 +69,7 @@ export function DemoAccess() {
     const timer = setTimeout(() => setColdStartNotice(true), 4000);
 
     try {
-      const session = await clarivoApi.demo.enterSandbox("CLIENT", resolvePairTokenFromInput());
+      const session = await clarivoApi.demo.enterSandbox("CLIENT");
       clearTimeout(timer);
       router.push(`/client/intake?projectId=${encodeURIComponent(session.project.id)}`);
     } catch (err) {
@@ -100,16 +82,6 @@ export function DemoAccess() {
           : "Unable to start demo client workspace. Please retry.",
       );
     }
-  }
-
-  function handleLaunchClientToken() {
-    const trimmed = clientToken.trim();
-    if (!trimmed) {
-      setTokenError("Paste a valid intake link token or click Try as Client above for an instant demo session.");
-      return;
-    }
-    setTokenError(null);
-    router.push(`/client/intake?token=${encodeURIComponent(trimmed)}`);
   }
 
   return (
@@ -206,20 +178,6 @@ export function DemoAccess() {
               <span className="rounded-full bg-[#EEF2FF] px-3 py-1 text-[11.5px] font-semibold text-[#2563EB]">
                 Isolated Judge Sandbox · No Sign-up Required
               </span>
-            </div>
-
-            <div className="mt-3 flex flex-col gap-2 rounded-xl border border-slate-200/80 bg-slate-50/75 px-3.5 py-2.5 sm:flex-row sm:items-center">
-              <label htmlFor="demo-sandbox-code" className="shrink-0 text-[12px] font-semibold text-[#334155]">
-                Pair across browsers (optional):
-              </label>
-              <input
-                id="demo-sandbox-code"
-                type="text"
-                value={pairCodeInput}
-                onChange={(e) => setPairCodeInput(e.target.value)}
-                placeholder="Enter 6-char sandbox code (e.g. 46C633) or paste paired link"
-                className="flex-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[12.5px] text-[#10152E] focus:border-[#2563EB] focus:outline-none"
-              />
             </div>
 
             {coldStartNotice ? (
@@ -361,34 +319,6 @@ export function DemoAccess() {
                       </>
                     )}
                   </button>
-                </div>
-
-                <div className="border-t border-slate-200/70 pt-3">
-                  <p className="mb-2 text-[12px] font-medium text-[#526080]">
-                    Or resume with an existing intake token:
-                  </p>
-                  <div className="flex flex-col gap-2 sm:flex-row">
-                    <div className="relative flex-1">
-                      <KeyRound className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                      <input
-                        type="text"
-                        value={clientToken}
-                        onChange={(e) => setClientToken(e.target.value)}
-                        placeholder="Paste an existing intake link token..."
-                        aria-label="Demo intake token"
-                        className="w-full rounded-xl border border-slate-200 bg-white py-2 pr-3.5 pl-10 text-[13px] text-[#10152E] focus:border-[#7047EB] focus:outline-none"
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      onClick={handleLaunchClientToken}
-                      className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 text-[12.5px] font-semibold text-[#10152E] hover:bg-slate-50"
-                    >
-                      <span>Open Token</span>
-                      <ArrowRight className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                  {tokenError ? <p className="mt-1.5 text-[12px] font-medium text-rose-600">{tokenError}</p> : null}
                 </div>
               </div>
             )}

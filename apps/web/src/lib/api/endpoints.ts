@@ -301,7 +301,6 @@ export const clarivoApi = {
       return apiRequest<{
         demo: true;
         role: "DEVELOPER" | "CLIENT";
-        sandboxCode?: string;
         user: AuthUser;
         project: { id: string; name: string };
         sessionExpiresAt: string;
@@ -319,7 +318,6 @@ export const clarivoApi = {
       apiRequest<{
         active: boolean;
         role?: "DEVELOPER" | "CLIENT";
-        sandboxCode?: string | null;
         user?: AuthUser;
         project?: { id: string; name: string } | null;
       }>("/api/v1/demo/active"),

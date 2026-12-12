@@ -98,7 +98,7 @@ export function demoRouter(dependencies: { prisma: PrismaClient; secureCookies: 
   });
 
   router.post("/api/v1/demo/sandbox/enter", async (request, response, next) => {
-    const leave = enterDemoProvisioning(request.ip ?? "unknown");
+    let leave: (() => void) | null = null;
     try {
       const rawRole = String(request.body?.role ?? "DEVELOPER").toUpperCase();
       const role = rawRole === "CLIENT" ? "CLIENT" : "DEVELOPER";
@@ -120,6 +120,10 @@ export function demoRouter(dependencies: { prisma: PrismaClient; secureCookies: 
         }
       }
 
+      if (!pairToken && !existingDemoTag) {
+        leave = enterDemoProvisioning(request.ip ?? "unknown");
+      }
+
       const result = await enterDemoSandbox(dependencies.prisma, {
         role,
         ...(pairToken ? { pairToken } : {}),
@@ -135,7 +139,6 @@ export function demoRouter(dependencies: { prisma: PrismaClient; secureCookies: 
       response.status(200).json({
         demo: true,
         role: result.role,
-        sandboxCode: result.sandboxCode,
         user: result.user,
         project: result.project,
         sessionExpiresAt: result.sessionExpiresAt,
@@ -143,7 +146,7 @@ export function demoRouter(dependencies: { prisma: PrismaClient; secureCookies: 
     } catch (error) {
       next(error);
     } finally {
-      leave();
+      leave?.();
     }
   });
 
@@ -180,7 +183,6 @@ export function demoRouter(dependencies: { prisma: PrismaClient; secureCookies: 
       response.json({
         active: true,
         role: request.user.role,
-        sandboxCode: tag ? tag.slice(0, 6).toUpperCase() : null,
         user: request.user,
         project,
       });

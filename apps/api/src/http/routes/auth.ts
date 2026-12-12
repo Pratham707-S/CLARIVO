@@ -1,16 +1,27 @@
 import { randomBytes } from "node:crypto";
 import { Router } from "express";
 import { CredentialsSchema } from "@clarivo/contracts";
-import { loginUser, registerUser, revokeSession } from "../../application/auth.js";
+import { loginUser, loginWithFirebaseIdentity, registerUser, revokeSession } from "../../application/auth.js";
 import { readCookie, sessionCookieName, clearAuthCookies, setAuthCookies } from "../cookies.js";
 import { requireAuth, requireCsrf } from "../auth.js";
 import { AppError } from "../errors.js";
 import { parseBody } from "../validation.js";
 import type { PrismaClient } from "@prisma/client";
 import { assertLoginAllowed, clearLoginFailures, recordLoginFailure } from "../login-rate-limit.js";
+import type { Env } from "../../config/env.js";
+import { getFirebaseClientConfig, verifyFirebaseIdToken } from "../../integrations/firebase.js";
 
-export function authRouter(dependencies: { prisma: PrismaClient; secureCookies: boolean }): Router {
+export function authRouter(dependencies: { prisma: PrismaClient; secureCookies: boolean; env: Env }): Router {
   const router = Router();
+
+  router.get("/api/v1/auth/firebase/config", (_request, response, next) => {
+    try {
+      response.setHeader("Cache-Control", "public, max-age=300");
+      response.json(getFirebaseClientConfig(dependencies.env));
+    } catch (error) {
+      next(error);
+    }
+  });
 
   router.post("/api/v1/auth/register", async (request, response, next) => {
     try {
@@ -40,6 +51,21 @@ export function authRouter(dependencies: { prisma: PrismaClient; secureCookies: 
       response.json({ user: { id: user.id, email: user.email } });
     } catch (error) {
       if (error instanceof AppError && error.code === "INVALID_CREDENTIALS") recordLoginFailure(key);
+      next(error);
+    }
+  });
+
+  router.post("/api/v1/auth/firebase", async (request, response, next) => {
+    try {
+      const token = request.body?.idToken;
+      if (typeof token !== "string" || token.length < 20 || token.length > 10000) {
+        throw new AppError("INVALID_FIREBASE_TOKEN", "A valid Firebase ID token is required.", 400);
+      }
+      const identity = await verifyFirebaseIdToken(dependencies.env, token);
+      const user = await loginWithFirebaseIdentity(dependencies.prisma, identity);
+      setAuthCookies(response, user.token, randomBytes(32).toString("base64url"), dependencies.secureCookies);
+      response.json({ user: { id: user.id, email: user.email } });
+    } catch (error) {
       next(error);
     }
   });

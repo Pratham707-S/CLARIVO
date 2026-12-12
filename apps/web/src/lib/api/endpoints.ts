@@ -245,6 +245,17 @@ export const clarivoApi = {
       }),
   },
   auth: {
+    firebaseConfig: (signal?: AbortSignal) =>
+      apiRequest<{ apiKey: string; authDomain: string; projectId: string }>(
+        "/api/v1/auth/firebase/config",
+        signal ? { signal } : {},
+      ),
+    firebase: (idToken: string) =>
+      apiRequest<AuthResponse>("/api/v1/auth/firebase", {
+        method: "POST",
+        body: { idToken },
+        includeCsrf: false,
+      }),
     register: (input: CredentialsInput) =>
       apiRequest<AuthResponse>("/api/v1/auth/register", {
         method: "POST",

@@ -29,6 +29,10 @@ const EnvSchema = z.object({
   TELEGRAM_POLL_TIMEOUT_SEC: z.coerce.number().int().min(1).max(30).default(10),
   TELEGRAM_POLL_INTERVAL_MS: z.coerce.number().int().min(100).max(30000).default(1000),
   CORS_ORIGINS: z.string().default(""),
+  FIREBASE_SERVICE_ACCOUNT: z.string().optional(),
+  FIREBASE_API_KEY: z.string().optional(),
+  RAZORPAY_KEY_ID: z.string().optional(),
+  RAZORPAY_KEY_SECRET: z.string().optional(),
 });
 
 export type Env = z.infer<typeof EnvSchema>;

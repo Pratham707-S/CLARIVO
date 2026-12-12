@@ -44,6 +44,47 @@ export async function loginUser(
   return { id: user.id, email: user.email, token: await createSession(prisma, user.id) };
 }
 
+export async function loginWithFirebaseIdentity(
+  prisma: PrismaClient,
+  identity: { uid: string; email: string },
+): Promise<AuthUser & { token: string }> {
+  const normalizedEmail = normalizeEmail(identity.email);
+  let user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
+  if (user) {
+    if (user.firebaseUid && user.firebaseUid !== identity.uid) {
+      throw new AppError("FIREBASE_IDENTITY_CONFLICT", "This email is linked to another Firebase identity.", 409);
+    }
+    if (!user.firebaseUid) {
+      try {
+        user = await prisma.user.update({ where: { id: user.id }, data: { firebaseUid: identity.uid } });
+      } catch (error) {
+        if (isUniqueConstraint(error)) throw new AppError("FIREBASE_IDENTITY_CONFLICT", "This Firebase identity is already linked to another account.", 409);
+        throw error;
+      }
+    }
+  } else {
+    try {
+      user = await prisma.user.create({ data: { email: normalizedEmail, passwordHash: await argon2.hash(randomBytes(32).toString("base64url")), firebaseUid: identity.uid } });
+    } catch (error) {
+      if (!isUniqueConstraint(error)) throw error;
+      user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
+      if (!user) throw error;
+      if (user.firebaseUid && user.firebaseUid !== identity.uid) {
+        throw new AppError("FIREBASE_IDENTITY_CONFLICT", "This email is linked to another Firebase identity.", 409);
+      }
+      if (!user.firebaseUid) {
+        try {
+          user = await prisma.user.update({ where: { id: user.id }, data: { firebaseUid: identity.uid } });
+        } catch (updateError) {
+          if (isUniqueConstraint(updateError)) throw new AppError("FIREBASE_IDENTITY_CONFLICT", "This Firebase identity is already linked to another account.", 409);
+          throw updateError;
+        }
+      }
+    }
+  }
+  return { id: user.id, email: user.email, token: await createSession(prisma, user.id) };
+}
+
 export async function getUserBySession(prisma: PrismaClient, token: string | undefined): Promise<AuthUser | undefined> {
   if (!token) return undefined;
   const session = await prisma.session.findUnique({ where: { id: hashSessionToken(token) }, include: { user: true } });

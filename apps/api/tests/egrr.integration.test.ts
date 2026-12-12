@@ -225,6 +225,16 @@ describe("EGRR core engine", () => {
       `/api/v1/projects/${secondProjectId}/requirements/${confirmedId}/history`,
     );
     expect(outsiderRead.status).toBe(404);
+    const revisionEvidence = await analysisOwner.agent
+      .post(`/api/v1/projects/${secondProjectId}/messages`)
+      .set("x-csrf-token", analysisOwner.csrf)
+      .set("idempotency-key", "egrr-password-reset-evidence")
+      .send({
+        content: "The website must support account login and password reset for customers.",
+        channel: "website",
+      });
+    expect(revisionEvidence.status).toBe(201);
+    const revisionEvidenceMessage = revisionEvidence.body.message;
     const revision = await analysisOwner.agent
       .post(`/api/v1/projects/${secondProjectId}/requirements/${confirmedId}/revisions`)
       .set("x-csrf-token", analysisOwner.csrf)
@@ -233,11 +243,10 @@ describe("EGRR core engine", () => {
         classification: "CONFIRMED",
         evidence: [
           {
-            sourceMessageId: (await analysisOwner.agent.get(`/api/v1/projects/${secondProjectId}`)).body.project
-              .messages[0].id,
-            quotation: sourceText,
+            sourceMessageId: revisionEvidenceMessage.id,
+            quotation: revisionEvidenceMessage.content,
             startOffset: 0,
-            endOffset: Array.from(sourceText).length,
+            endOffset: Array.from(revisionEvidenceMessage.content).length,
           },
         ],
         unresolvedDecisions: [],

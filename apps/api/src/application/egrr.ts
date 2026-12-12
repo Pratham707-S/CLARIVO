@@ -11,7 +11,7 @@ import { AppError } from "../http/errors.js";
 import type { AIProvider } from "../integrations/ai/provider.js";
 import { runProjectAnalysis } from "./analysis.js";
 import { isAnswerRelevantToClarification, reconcileProjectClarifications } from "./clarification-reconciliation.js";
-import { validateEvidence } from "./evidence.js";
+import { hasSufficientEvidence, validateEvidence } from "./evidence.js";
 import { enqueueReportRefresh } from "./report.js";
 
 type Tx = Prisma.TransactionClient;
@@ -43,7 +43,7 @@ export async function reviseRequirement(
     ),
   );
   const validCount = validations.filter((validation) => validation.status === "VALID").length;
-  if (input.revision.classification === "CONFIRMED" && validCount === 0)
+  if (input.revision.classification === "CONFIRMED" && !hasSufficientEvidence(validations))
     throw new AppError("EVIDENCE_REQUIRED", "A confirmed requirement needs valid supporting evidence.", 422);
   const nextVersion = current.version + 1;
   const validationStatus =

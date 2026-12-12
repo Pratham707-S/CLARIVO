@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import { AppError } from "../http/errors.js";
+import { hasSufficientEvidence } from "./evidence.js";
 import { createIntakeTelegramLinkToken } from "../integrations/telegram.js";
 import type { AIProvider } from "../integrations/ai/provider.js";
 import { runProjectAnalysis } from "./analysis.js";
@@ -256,15 +257,17 @@ export async function answerPublicIntakeClarification(
             include: { evidence: true },
           });
           if (linkedReq) {
-            const hasValidEvidence = linkedReq.evidence.some((ev) => ev.version === linkedReq.version);
+            const hasValidEvidence = hasSufficientEvidence(
+              linkedReq.evidence
+                .filter((ev) => ev.version === linkedReq.version)
+                .map((ev) => ({ status: ev.validationStatus, semanticSupport: ev.semanticSupport })),
+            );
             await transaction.requirement.update({
               where: { id: existing.requirementId },
               data: {
                 clarificationStatus: "RESOLVED",
                 unresolvedDecisions: [],
-                ...(linkedReq.classification === "UNCLEAR" && hasValidEvidence
-                  ? { classification: "CONFIRMED" }
-                  : {}),
+                ...(linkedReq.classification === "UNCLEAR" && hasValidEvidence ? { classification: "CONFIRMED" } : {}),
               },
             });
           }

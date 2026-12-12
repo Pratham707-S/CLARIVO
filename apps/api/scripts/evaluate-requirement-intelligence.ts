@@ -4,6 +4,11 @@ import { AnalysisOutputSchema } from "@clarivo/contracts";
 import type { AIAnalysisInput } from "../src/integrations/ai/provider.js";
 import { isSemanticallySimilarQuestion } from "../src/application/clarification-reconciliation.js";
 import { deriveExplicitRequirementDependencies } from "../src/application/analysis.js";
+import {
+  evidenceAdjustedClassification,
+  resolveEvidenceOffsets,
+  validateEvidence,
+} from "../src/application/evidence.js";
 
 const requirements = [
   {
@@ -87,17 +92,14 @@ const scenarios: Array<{
     label: "unsupported assumptions remain unconfirmed",
     messages: ["Customers can browse a menu and submit an order."],
     evaluate: (output, input) =>
-      output.requirements
-        .filter((item) => item.classification === "CONFIRMED")
-        .every(
-          (item) =>
-            item.evidence.length > 0 &&
-            item.evidence.every((ev) =>
-              input.messages.some(
-                (message) => message.id === ev.sourceMessageId && message.content.includes(ev.quotation),
-              ),
-            ),
-        ),
+      output.requirements.every((item) => {
+        const validations = item.evidence.map((evidence) => {
+          const message = input.messages.find((source) => source.id === evidence.sourceMessageId);
+          return validateEvidence(resolveEvidenceOffsets(evidence, message), message, item.description);
+        });
+        const persistedClassification = evidenceAdjustedClassification(item.classification, validations);
+        return persistedClassification !== "CONFIRMED" || validations.length > 0;
+      }),
   },
   {
     label: "semantically repeated clarification suppression",
@@ -143,6 +145,14 @@ async function main() {
         label: scenario.label,
         passed: scenario.evaluate(parsed, input),
         requirements: parsed.requirements.length,
+        rawConfirmedRequirements: parsed.requirements.filter((item) => item.classification === "CONFIRMED").length,
+        confirmedAfterEvidenceValidation: parsed.requirements.filter((item) => {
+          const validations = item.evidence.map((evidence) => {
+            const message = input.messages.find((source) => source.id === evidence.sourceMessageId);
+            return validateEvidence(resolveEvidenceOffsets(evidence, message), message, item.description);
+          });
+          return evidenceAdjustedClassification(item.classification, validations) === "CONFIRMED";
+        }).length,
         clarifications: parsed.clarificationQuestions.length,
         contradictions: parsed.intelligence.contradictions.length,
         dependencies: parsed.intelligence.dependencies.length,

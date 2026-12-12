@@ -7,7 +7,7 @@ import {
   isSemanticallySimilarQuestion,
   reconcileProjectClarifications,
 } from "./clarification-reconciliation.js";
-import { resolveEvidenceOffsets, validateEvidence } from "./evidence.js";
+import { evidenceAdjustedClassification, resolveEvidenceOffsets, validateEvidence } from "./evidence.js";
 import { AIProviderError, type AIProvider } from "../integrations/ai/provider.js";
 import { recomputeBlockers, writeVersion } from "./egrr.js";
 import { extractStructuredProjectFacts } from "./project-facts.js";
@@ -42,9 +42,10 @@ export async function analyzeGuestRequest(
           validationReason: validation.reason ?? null,
         };
       });
-      const hasValidEvidence = evidence.some((item) => item.validationStatus === "VALID");
-      const classification =
-        candidate.classification === "CONFIRMED" && !hasValidEvidence ? "UNCLEAR" : candidate.classification;
+      const classification = evidenceAdjustedClassification(
+        candidate.classification,
+        evidence.map((item) => ({ status: item.validationStatus, semanticSupport: item.semanticSupport })),
+      );
       return { ...candidate, classification, evidence };
     });
     const editableBrief = {
@@ -333,8 +334,7 @@ async function persistAnalysis(
             !isDeveloperOwnedTechnicalDecision(decision) &&
             !resolvedClarifications.some((rc) => isSemanticallySimilarQuestion(rc.question, decision)),
         );
-        let classification =
-          candidate.classification === "CONFIRMED" && validEvidence.length === 0 ? "UNCLEAR" : candidate.classification;
+        let classification = evidenceAdjustedClassification(candidate.classification, validations);
         if (
           isDeferredScopeDescription(candidate.description) ||
           (classification === "CONFIRMED" && isPureExclusionDescription(candidate.description))
@@ -927,7 +927,8 @@ async function materializeRequirementDependencies(
           toRequirementId: bestTarget.id,
           sourceMessageId: firstEvidence.sourceMessageId,
           evidenceQuotation: firstEvidence.quotation,
-          rationale: rationale || `Depends on "${requirementById.get(bestTarget.id)?.description ?? targetDescription}".`,
+          rationale:
+            rationale || `Depends on "${requirementById.get(bestTarget.id)?.description ?? targetDescription}".`,
         });
       }
     }

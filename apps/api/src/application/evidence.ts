@@ -9,6 +9,22 @@ export type EvidenceValidation = {
   reason?: string;
 };
 
+export function hasSufficientEvidence(
+  validations: Array<Pick<EvidenceValidation, "status" | "semanticSupport">>,
+): boolean {
+  return (
+    validations.length > 0 &&
+    validations.every((validation) => validation.status === "VALID" && validation.semanticSupport)
+  );
+}
+
+export function evidenceAdjustedClassification<T extends string>(
+  classification: T,
+  validations: Array<Pick<EvidenceValidation, "status" | "semanticSupport">>,
+): T | "UNCLEAR" {
+  return classification === "CONFIRMED" && !hasSufficientEvidence(validations) ? "UNCLEAR" : classification;
+}
+
 /** Resolve only a unique exact quotation; ambiguous or missing quotes stay invalid. */
 export function resolveEvidenceOffsets(candidate: EvidenceCandidate, message: AnalysisSourceMessage | undefined) {
   if (!message) return candidate;
@@ -75,11 +91,48 @@ function meaningfulTokenOverlap(quotation: string, description: string): boolean
     "of",
     "a",
     "an",
+    "can",
+    "could",
+    "may",
+    "might",
+    "able",
+    "let",
+    "support",
+    "provide",
+    "enable",
+    "include",
+    "includes",
+    "including",
+    "website",
+    "web",
+    "application",
+    "app",
+    "service",
+    "services",
+    "users",
+    "user",
+    "customers",
+    "customer",
+    "system",
+    "platform",
   ]);
   const tokens = (text: string) =>
     new Set(
-      (text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((token) => token.length > 2 && !stopWords.has(token)),
+      (text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
+        .map(normalizeToken)
+        .filter((token) => token.length > 2 && !stopWords.has(token)),
     );
+  const quotationTokens = tokens(quotation);
   const descriptionTokens = tokens(description);
-  return [...tokens(quotation)].some((token) => descriptionTokens.has(token));
+  if (descriptionTokens.size === 0) return false;
+  const overlap = [...descriptionTokens].filter((token) => quotationTokens.has(token)).length;
+  const requiredOverlap = Math.min(2, descriptionTokens.size);
+  return overlap >= requiredOverlap && overlap / descriptionTokens.size >= 0.6;
+}
+
+function normalizeToken(token: string): string {
+  if (token === "availability") return "available";
+  if (token.length > 4 && token.endsWith("ies")) return `${token.slice(0, -3)}y`;
+  if (token.length > 3 && token.endsWith("s") && !token.endsWith("ss")) return token.slice(0, -1);
+  return token;
 }

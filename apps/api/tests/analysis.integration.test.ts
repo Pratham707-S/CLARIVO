@@ -141,6 +141,104 @@ afterAll(async () => {
 });
 
 describe("AI requirement intelligence", () => {
+  it("keeps exact but semantically insufficient or absent evidence unconfirmed at persistence", async () => {
+    const provider = new MutableProvider({} as AnalysisOutput);
+    const app = createApp({ prisma, aiProvider: provider });
+    const owner = await register(app, `unsupported-evidence-${Date.now()}@example.com`);
+    const source = "Customers can use the website.";
+    const project = await projectWithMessage(
+      owner.agent,
+      owner.csrf,
+      "Evidence threshold",
+      source,
+      "evidence-threshold",
+    );
+    const partialEvidenceText = "Customers can pay by credit card.";
+    const partialEvidence = await owner.agent
+      .post(`/api/v1/projects/${project.projectId}/messages`)
+      .set("x-csrf-token", owner.csrf)
+      .set("idempotency-key", "evidence-threshold-partial-source")
+      .send({ content: partialEvidenceText, channel: "website" });
+    expect(partialEvidence.status).toBe(201);
+    const unsupported = "Customers can pay by credit card and track delivery.";
+    provider.output = {
+      ...validOutput(project.messageId, project.messageId, source),
+      requirements: [
+        {
+          description: unsupported,
+          category: "FUNCTIONAL",
+          classification: "CONFIRMED",
+          evidence: [
+            {
+              sourceMessageId: project.messageId,
+              quotation: source,
+              startOffset: 0,
+              endOffset: source.length,
+            },
+            {
+              sourceMessageId: partialEvidence.body.message.id,
+              quotation: partialEvidenceText,
+              startOffset: 0,
+              endOffset: partialEvidenceText.length,
+            },
+          ],
+          unresolvedDecisions: [],
+          dependencyCandidates: [],
+          contradictionCandidates: [],
+        },
+        {
+          description: "The system supports offline card payments.",
+          category: "FUNCTIONAL",
+          classification: "CONFIRMED",
+          evidence: [],
+          unresolvedDecisions: [],
+          dependencyCandidates: [],
+          contradictionCandidates: [],
+        },
+      ],
+    } satisfies AnalysisOutput;
+
+    const analysis = await owner.agent
+      .post(`/api/v1/projects/${project.projectId}/analysis`)
+      .set("x-csrf-token", owner.csrf)
+      .set("idempotency-key", "evidence-threshold-run")
+      .send({});
+    expect(analysis.status).toBe(201);
+    const stored = await prisma.requirement.findMany({ where: { projectId: project.projectId } });
+    const unsupportedStored = stored.find((item) => item.description === unsupported);
+    const absentEvidenceStored = stored.find(
+      (item) => item.description === "The system supports offline card payments.",
+    );
+    expect(unsupportedStored).toMatchObject({ classification: "UNCLEAR", validationStatus: "INVALID" });
+    expect(absentEvidenceStored).toMatchObject({ classification: "UNCLEAR", validationStatus: "UNVALIDATED" });
+    const revision = await owner.agent
+      .post(`/api/v1/projects/${project.projectId}/requirements/${unsupportedStored!.id}/revisions`)
+      .set("x-csrf-token", owner.csrf)
+      .send({
+        description: unsupported,
+        classification: "CONFIRMED",
+        evidence: [
+          {
+            sourceMessageId: project.messageId,
+            quotation: source,
+            startOffset: 0,
+            endOffset: source.length,
+          },
+          {
+            sourceMessageId: partialEvidence.body.message.id,
+            quotation: partialEvidenceText,
+            startOffset: 0,
+            endOffset: partialEvidenceText.length,
+          },
+        ],
+        unresolvedDecisions: [],
+        changeReason: "Attempted to confirm a detail absent from client evidence.",
+        expectedVersion: 1,
+      });
+    expect(revision.status).toBe(422);
+    expect(revision.body.error.code).toBe("EVIDENCE_REQUIRED");
+  });
+
   it("persists validated evidence, demotes unsupported confirmations, and preserves edited briefs", async () => {
     const provider = new MutableProvider({} as AnalysisOutput);
     const app = createApp({ prisma, aiProvider: provider });

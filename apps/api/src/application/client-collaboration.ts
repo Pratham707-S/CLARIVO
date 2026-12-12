@@ -87,7 +87,13 @@ export async function listDeveloperClientConnections(prisma: PrismaClient, devel
   return connected;
 }
 
-export async function searchDevelopers(prisma: PrismaClient, query = "", page = 1, pageSize = 20) {
+export async function searchDevelopers(
+  prisma: PrismaClient,
+  query = "",
+  page = 1,
+  pageSize = 20,
+  viewerEmail?: string,
+) {
   const normalized = query.trim();
   const filters = normalized
     ? [
@@ -96,7 +102,18 @@ export async function searchDevelopers(prisma: PrismaClient, query = "", page = 
         { workspaceHandle: { contains: normalized, mode: "insensitive" as const } },
       ]
     : undefined;
-  const where = { role: "DEVELOPER" as const, workspaceDiscoverable: true, ...(filters ? { OR: filters } : {}) };
+  const demoMatch = viewerEmail?.match(/^judge-client-([a-f0-9]+)@demo\.clarivo\.invalid$/i);
+  const scopeFilter = demoMatch
+    ? { email: `judge-dev-${demoMatch[1]}@demo.clarivo.invalid` }
+    : viewerEmail?.endsWith("@demo.clarivo.invalid")
+      ? { email: { endsWith: "@demo.clarivo.invalid" } }
+      : { NOT: { email: { endsWith: "@demo.clarivo.invalid" } } };
+  const where = {
+    role: "DEVELOPER" as const,
+    workspaceDiscoverable: true,
+    ...scopeFilter,
+    ...(filters ? { OR: filters } : {}),
+  };
   const [users, total] = await Promise.all([
     prisma.user.findMany({
       where,

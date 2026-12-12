@@ -100,7 +100,7 @@ export function connectionsRouter(dependencies: { prisma: PrismaClient; secureCo
         page: request.query.page,
         pageSize: request.query.pageSize,
       });
-      response.json(await searchDevelopers(dependencies.prisma, query.query, query.page, query.pageSize));
+      response.json(await searchDevelopers(dependencies.prisma, query.query, query.page, query.pageSize, user.email));
     } catch (error) {
       next(error);
     }

@@ -44,8 +44,8 @@ export function createApp(
       response.setHeader("Access-Control-Allow-Origin", origin);
       response.setHeader("Access-Control-Allow-Credentials", "true");
       response.setHeader("Vary", "Origin");
-      response.setHeader("Access-Control-Allow-Headers", "Content-Type, X-CSRF-Token, Idempotency-Key");
-      response.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS");
+      response.setHeader("Access-Control-Allow-Headers", "Content-Type, X-CSRF-Token, Idempotency-Key, X-Clarivo-Demo-Session");
+      response.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
     }
     if (request.method === "OPTIONS") return response.status(204).send();
     next();

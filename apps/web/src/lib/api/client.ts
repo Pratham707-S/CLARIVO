@@ -1,4 +1,5 @@
 import { clientEnv } from "@/config/env";
+import { readActiveDemoSessionToken } from "@/lib/demo/sandbox";
 import { ClarivoApiError, isBackendErrorPayload } from "./errors";
 
 const CSRF_COOKIE_NAME = "clarivo_csrf";
@@ -59,8 +60,13 @@ export async function apiRequest<TResponse>(path: string, options: ApiRequestOpt
     headers["Idempotency-Key"] = options.idempotencyKey;
   }
 
+  const demoSessionToken = typeof window !== "undefined" ? readActiveDemoSessionToken() : null;
+  if (demoSessionToken && !headers["X-Clarivo-Demo-Session"]) {
+    headers["X-Clarivo-Demo-Session"] = demoSessionToken;
+  }
+
   const isMutation = method !== "GET";
-  if (isMutation && options.includeCsrf !== false) {
+  if (isMutation && options.includeCsrf !== false && !demoSessionToken) {
     const csrfToken = readBrowserCookie(CSRF_COOKIE_NAME);
     if (csrfToken) {
       headers["X-CSRF-Token"] = csrfToken;

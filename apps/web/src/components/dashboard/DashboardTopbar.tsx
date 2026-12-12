@@ -57,14 +57,13 @@ export function DashboardTopbar({
 
   const rawDisplayName =
     user?.name?.trim() || (user?.email ? (user.email.split("@")[0] ?? user.email) : "Developer");
-  const displayName = isDemoWorkspace ? "Guest Developer" : rawDisplayName;
+  const displayName = isDemoWorkspace ? (user?.name?.trim() || "Demo Developer") : rawDisplayName;
   const displayEmail = isDemoWorkspace ? "Isolated Judge Demo Session" : (user?.email ?? "Preview Session");
-  const nameWords = rawDisplayName.split(/\s+/).filter(Boolean);
-  const initials = isDemoWorkspace
-    ? "GD"
-    : nameWords.length >= 2
+  const nameWords = displayName.split(/\s+/).filter(Boolean);
+  const initials =
+    nameWords.length >= 2
       ? `${nameWords[0]![0] ?? ""}${nameWords[1]![0] ?? ""}`.toUpperCase()
-      : rawDisplayName.slice(0, 2).toUpperCase();
+      : displayName.slice(0, 2).toUpperCase();
 
   return (
     <header className="flex h-11 items-center justify-between gap-2 sm:h-12 sm:gap-3">

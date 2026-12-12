@@ -4,6 +4,7 @@ import type { PrismaClient } from "@prisma/client";
 import {
   createDemoClientSession,
   createDemoDeveloperWorkspace,
+  createDemoSandbox,
   switchDemoDeveloperSession,
 } from "../../application/demo.js";
 import { requireAuth, requireCsrf } from "../auth.js";
@@ -71,6 +72,18 @@ export function demoRouter(dependencies: { prisma: PrismaClient; secureCookies: 
       }
     },
   );
+
+  router.post("/api/v1/demo/sandbox", async (request, response, next) => {
+    const leave = enterDemoProvisioning(request.ip ?? "unknown");
+    try {
+      const result = await createDemoSandbox(dependencies.prisma);
+      response.status(201).json(result);
+    } catch (error) {
+      next(error);
+    } finally {
+      leave();
+    }
+  });
 
   return router;
 }

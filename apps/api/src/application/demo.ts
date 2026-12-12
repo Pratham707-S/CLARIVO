@@ -147,3 +147,202 @@ export async function createDemoDeveloperWorkspace(prisma: PrismaClient) {
 function hashToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
+
+export async function createDemoSandbox(prisma: PrismaClient) {
+  const tag = randomBytes(6).toString("hex");
+  const devSessionToken = randomBytes(32).toString("base64url");
+  const clientSessionToken = randomBytes(32).toString("base64url");
+  const sessionExpiresAt = new Date(Date.now() + sessionLifetimeMs);
+
+  const devEmail = `judge-dev-${tag}@demo.clarivo.invalid`;
+  const clientEmail = `judge-client-${tag}@demo.clarivo.invalid`;
+  const passwordHash = await argon2.hash(randomBytes(32).toString("base64url"), { type: argon2.argon2id });
+
+  return prisma.$transaction(async (transaction) => {
+    const developer = await transaction.user.create({
+      data: {
+        email: devEmail,
+        name: "Demo Developer (MATRIX)",
+        role: "DEVELOPER",
+        workspaceName: "Demo Studio (MATRIX)",
+        workspaceHandle: `demo-studio-${tag}`,
+        workspaceDiscoverable: true,
+        passwordHash,
+      },
+      select: { id: true, email: true, name: true, role: true, workspaceName: true, workspaceHandle: true },
+    });
+
+    const client = await transaction.user.create({
+      data: {
+        email: clientEmail,
+        name: "Demo Client (Priya)",
+        role: "CLIENT",
+        passwordHash,
+      },
+      select: { id: true, email: true, name: true, role: true },
+    });
+
+    const project = await transaction.project.create({
+      data: {
+        name: "Smart Bakery Storefront",
+        origin: "CLIENT",
+        clientOwnerId: client.id,
+        members: { create: { userId: client.id, role: "CLIENT" } },
+      },
+      select: { id: true, name: true },
+    });
+
+    const session = await transaction.interviewSession.create({
+      data: {
+        projectId: project.id,
+        clientUserId: client.id,
+        status: "ACTIVE",
+        stateVersion: 2,
+      },
+      select: { id: true },
+    });
+
+    const clientIdea =
+      "I run a local artisan bakery and want an online storefront where customers can browse daily cakes, customize cake flavors and sizes, pay online, and schedule local delivery.";
+    const aiReply =
+      "Got it! To make sure your developer builds the exact ordering flow you need: should customers be able to choose specific delivery time slots, and do you want Cash on Delivery in addition to online payments?";
+
+    const clientMessage = await transaction.sourceMessage.create({
+      data: {
+        projectId: project.id,
+        channel: "website",
+        content: clientIdea,
+      },
+      select: { id: true },
+    });
+
+    await transaction.interviewTurn.createMany({
+      data: [
+        {
+          sessionId: session.id,
+          sequence: 1,
+          role: "CLIENT",
+          content: clientIdea,
+          sourceMessageId: clientMessage.id,
+        },
+        {
+          sessionId: session.id,
+          sequence: 2,
+          role: "ASSISTANT",
+          content: aiReply,
+        },
+      ],
+    });
+
+    const analysisRun = await transaction.analysisRun.create({
+      data: {
+        projectId: project.id,
+        status: "SUCCEEDED",
+        model: "clarivo-demo-seed",
+        requestHash: hashToken(`demo-seed-${tag}`),
+        idempotencyKey: `demo-seed-${tag}`,
+        completedAt: new Date(),
+      },
+      select: { id: true },
+    });
+
+    const firstQuote = "browse daily cakes, customize cake flavors and sizes";
+    const secondQuote = "pay online, and schedule local delivery";
+    const sourceHash = hashToken(clientIdea);
+
+    await transaction.requirement.create({
+      data: {
+        projectId: project.id,
+        analysisRunId: analysisRun.id,
+        description: "Interactive cake catalog with flavor and size customization options.",
+        category: "FUNCTIONAL",
+        classification: "CONFIRMED",
+        approvalStatus: "PENDING",
+        validationStatus: "VALID",
+        clarificationStatus: "RESOLVED",
+        evidence: {
+          create: {
+            sourceMessageId: clientMessage.id,
+            quotation: firstQuote,
+            startOffset: clientIdea.indexOf(firstQuote),
+            endOffset: clientIdea.indexOf(firstQuote) + firstQuote.length,
+            sourceContentHash: sourceHash,
+            validationStatus: "VALID",
+            semanticSupport: true,
+          },
+        },
+      },
+    });
+
+    await transaction.requirement.create({
+      data: {
+        projectId: project.id,
+        analysisRunId: analysisRun.id,
+        description: "Online checkout with scheduled local delivery.",
+        category: "FUNCTIONAL",
+        classification: "CONFIRMED",
+        approvalStatus: "PENDING",
+        validationStatus: "VALID",
+        clarificationStatus: "RESOLVED",
+        evidence: {
+          create: {
+            sourceMessageId: clientMessage.id,
+            quotation: secondQuote,
+            startOffset: clientIdea.indexOf(secondQuote),
+            endOffset: clientIdea.indexOf(secondQuote) + secondQuote.length,
+            sourceContentHash: sourceHash,
+            validationStatus: "VALID",
+            semanticSupport: true,
+          },
+        },
+      },
+    });
+
+    await transaction.requirement.create({
+      data: {
+        projectId: project.id,
+        analysisRunId: analysisRun.id,
+        description: "Delivery time-slot rules and Cash on Delivery support.",
+        category: "FUNCTIONAL",
+        classification: "UNCLEAR",
+        clarificationStatus: "OPEN",
+        approvalStatus: "PENDING",
+      },
+    });
+
+    await transaction.clarification.create({
+      data: {
+        projectId: project.id,
+        analysisRunId: analysisRun.id,
+        question: "Should customers choose specific delivery time slots and pay via Cash on Delivery?",
+        priority: "HIGH",
+        status: "OPEN",
+      },
+    });
+
+    await transaction.session.createMany({
+      data: [
+        { id: hashToken(devSessionToken), userId: developer.id, expiresAt: sessionExpiresAt },
+        { id: hashToken(clientSessionToken), userId: client.id, expiresAt: sessionExpiresAt },
+      ],
+    });
+
+    return {
+      demo: true as const,
+      sandboxTag: tag,
+      developer: {
+        user: developer,
+        sessionToken: devSessionToken,
+      },
+      client: {
+        user: client,
+        sessionToken: clientSessionToken,
+      },
+      project: {
+        id: project.id,
+        name: project.name,
+      },
+      sessionExpiresAt,
+    };
+  });
+}

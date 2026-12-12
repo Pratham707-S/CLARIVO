@@ -8,7 +8,14 @@ import { useJudgeGuide } from "@/components/judge-guide/JudgeGuideProvider";
 import { ClarivoApiError, clarivoApi } from "@/lib/api";
 import { cn } from "@/lib/utils/cn";
 
-export const DEMO_SESSION_STORAGE_KEY = "clarivo_demo_session";
+import {
+  DEMO_SESSION_STORAGE_KEY,
+  activateDemoRoleInTab,
+  loadDemoSandbox,
+  saveDemoSandbox,
+} from "@/lib/demo/sandbox";
+
+export { DEMO_SESSION_STORAGE_KEY };
 
 export function DemoAccess() {
   const router = useRouter();
@@ -27,6 +34,14 @@ export function DemoAccess() {
   const [clientToken, setClientToken] = useState("");
   const [tokenError, setTokenError] = useState<string | null>(null);
 
+  async function ensureSandbox() {
+    const existing = loadDemoSandbox();
+    if (existing) return existing;
+    const created = await clarivoApi.demo.createSandbox();
+    saveDemoSandbox(created);
+    return created;
+  }
+
   async function handleTryAsDeveloper(guided = false) {
     if (!guided) {
       clearGuide();
@@ -37,22 +52,9 @@ export function DemoAccess() {
     const timer = setTimeout(() => setColdStartNotice(true), 4000);
 
     try {
-      const session = await clarivoApi.demo.createDeveloperSession();
+      const sandbox = await ensureSandbox();
+      activateDemoRoleInTab(sandbox, "DEVELOPER");
       await clarivoApi.auth.me();
-
-      if (typeof window !== "undefined") {
-        window.sessionStorage.setItem(
-          DEMO_SESSION_STORAGE_KEY,
-          JSON.stringify({
-            demo: session.demo,
-            userId: session.user.id,
-            userEmail: session.user.email,
-            projectId: session.project.id,
-            intakeToken: session.intakeLink.token,
-            sessionExpiresAt: session.sessionExpiresAt,
-          }),
-        );
-      }
 
       clearTimeout(timer);
       router.push("/dashboard");
@@ -76,9 +78,11 @@ export function DemoAccess() {
     const timer = setTimeout(() => setColdStartNotice(true), 4000);
 
     try {
-      const session = await clarivoApi.demo.createDeveloperSession();
+      const sandbox = await ensureSandbox();
+      activateDemoRoleInTab(sandbox, "CLIENT");
+      await clarivoApi.auth.me();
       clearTimeout(timer);
-      router.push(`/client/intake?token=${encodeURIComponent(session.intakeLink.token)}`);
+      router.push("/client/home");
     } catch (err) {
       clearTimeout(timer);
       setColdStartNotice(false);
@@ -86,7 +90,7 @@ export function DemoAccess() {
       setDemoError(
         err instanceof ClarivoApiError || err instanceof Error
           ? err.message
-          : "Unable to provision demo client intake session. Please retry.",
+          : "Unable to start demo client workspace. Please retry.",
       );
     }
   }
@@ -302,7 +306,7 @@ export function DemoAccess() {
                   ) : (
                     <>
                       <Sparkles className="h-4 w-4" />
-                      <span>Open Demo Developer Dashboard</span>
+                      <span>Open Developer Demo</span>
                       <ArrowRight className="h-4 w-4" />
                     </>
                   )}
@@ -333,7 +337,7 @@ export function DemoAccess() {
                     ) : (
                       <>
                         <MessageSquare className="h-4 w-4" />
-                        <span>Open Demo Client Intake</span>
+                        <span>Open Client Demo</span>
                         <ArrowRight className="h-4 w-4" />
                       </>
                     )}

@@ -8,6 +8,7 @@ import type {
 } from "@clarivo/contracts";
 import { apiRequest } from "./client";
 import { clearStoredIntakeSession } from "@/lib/client/intake-session-store";
+import type { DemoSandboxData } from "@/lib/demo/sandbox";
 
 export type CredentialsInput = (typeof CredentialsSchema)["_output"];
 export type DemoDeveloperSessionResult = (typeof DemoDeveloperSessionResponseSchema)["_output"];
@@ -292,6 +293,13 @@ export const clarivoApi = {
     createDeveloperSession: async () => {
       clearStoredIntakeSession();
       return apiRequest<DemoDeveloperSessionResult>("/api/v1/demo/developer-session", {
+        method: "POST",
+        includeCsrf: false,
+      });
+    },
+    createSandbox: async () => {
+      clearStoredIntakeSession();
+      return apiRequest<DemoSandboxData>("/api/v1/demo/sandbox", {
         method: "POST",
         includeCsrf: false,
       });

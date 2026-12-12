@@ -8,6 +8,7 @@ import { AIAnalystPanel } from "./AIAnalystPanel";
 import { DashboardBackground } from "./DashboardBackground";
 import { DashboardSidebar, type DashboardNavId } from "./DashboardSidebar";
 import { DashboardTopbar } from "./DashboardTopbar";
+import { DemoRoleSwitcher } from "@/components/demo/DemoRoleSwitcher";
 
 export interface DashboardShellProps {
   activeNav: DashboardNavId;
@@ -111,6 +112,7 @@ export function DashboardShell({
           />
         ) : null}
       </div>
+      <DemoRoleSwitcher />
     </div>
   );
 }

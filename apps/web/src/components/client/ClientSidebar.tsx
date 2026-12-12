@@ -19,6 +19,7 @@ import {
   UserRoundPlus,
 } from "lucide-react";
 import { ClarivoLogo } from "@/components/shared/ClarivoLogo";
+import { clearActiveDemoTabSession } from "@/lib/demo/sandbox";
 import { clarivoApi } from "@/lib/api/endpoints";
 import { cn } from "@/lib/utils/cn";
 import type { InterviewStatus } from "@/lib/api/client-portal";
@@ -82,6 +83,7 @@ export function ClientSidebar({
     try {
       await clarivoApi.auth.logout();
     } finally {
+      clearActiveDemoTabSession();
       router.push("/login");
     }
   }

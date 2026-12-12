@@ -7,6 +7,7 @@ import { DashboardBackground } from "@/components/dashboard/DashboardBackground"
 import { ClientSidebar } from "./ClientSidebar";
 import type { InterviewStatus } from "@/lib/api/client-portal";
 import { ClarivoLogo } from "@/components/shared/ClarivoLogo";
+import { DemoRoleSwitcher } from "@/components/demo/DemoRoleSwitcher";
 import type { ProjectSummary } from "@/lib/api/endpoints";
 
 export interface ClientShellProps {
@@ -156,6 +157,7 @@ export function ClientShell({
           </main>
         </div>
       </div>
+      <DemoRoleSwitcher />
     </div>
   );
 }

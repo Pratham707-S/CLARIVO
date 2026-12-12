@@ -135,6 +135,7 @@ export function demoRouter(dependencies: { prisma: PrismaClient; secureCookies: 
       response.status(200).json({
         demo: true,
         role: result.role,
+        sandboxCode: result.sandboxCode,
         user: result.user,
         project: result.project,
         sessionExpiresAt: result.sessionExpiresAt,
@@ -179,6 +180,7 @@ export function demoRouter(dependencies: { prisma: PrismaClient; secureCookies: 
       response.json({
         active: true,
         role: request.user.role,
+        sandboxCode: tag ? tag.slice(0, 6).toUpperCase() : null,
         user: request.user,
         project,
       });

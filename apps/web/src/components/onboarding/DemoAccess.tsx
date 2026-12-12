@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { AlertCircle, ArrowRight, Code2, Compass, KeyRound, Loader2, MessageSquare, Play, Sparkles, Zap } from "lucide-react";
@@ -23,9 +23,36 @@ export function DemoAccess() {
   const [coldStartNotice, setColdStartNotice] = useState(false);
   const [demoError, setDemoError] = useState<string | null>(null);
 
-  // Optional existing intake token input
+  // Optional existing intake token or sandbox pairing code
   const [clientToken, setClientToken] = useState("");
   const [tokenError, setTokenError] = useState<string | null>(null);
+  const [pairCodeInput, setPairCodeInput] = useState("");
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const demoPair = params.get("demoPair")?.trim();
+    const rawRole = params.get("demoRole")?.trim().toUpperCase();
+    if (!demoPair || (rawRole !== "DEVELOPER" && rawRole !== "CLIENT")) return;
+    void clarivoApi.demo.enterSandbox(rawRole, demoPair).then((res) => {
+      router.push(
+        rawRole === "CLIENT" ? `/client/intake?projectId=${encodeURIComponent(res.project.id)}` : "/dashboard",
+      );
+    });
+  }, [router]);
+
+  function resolvePairTokenFromInput(): string | undefined {
+    const raw = pairCodeInput.trim();
+    if (!raw) return undefined;
+    try {
+      const parsed = new URL(raw, window.location.origin);
+      const fromQuery = parsed.searchParams.get("demoPair")?.trim();
+      if (fromQuery) return fromQuery;
+    } catch {
+      // Not a URL; treat as raw 6-char sandbox code or pair token
+    }
+    return raw.replace(/^#/, "");
+  }
 
   async function handleTryAsDeveloper(guided = false) {
     if (!guided) {
@@ -37,7 +64,7 @@ export function DemoAccess() {
     const timer = setTimeout(() => setColdStartNotice(true), 4000);
 
     try {
-      await clarivoApi.demo.enterSandbox("DEVELOPER");
+      await clarivoApi.demo.enterSandbox("DEVELOPER", resolvePairTokenFromInput());
       clearTimeout(timer);
       router.push("/dashboard");
     } catch (err) {
@@ -60,7 +87,7 @@ export function DemoAccess() {
     const timer = setTimeout(() => setColdStartNotice(true), 4000);
 
     try {
-      const session = await clarivoApi.demo.enterSandbox("CLIENT");
+      const session = await clarivoApi.demo.enterSandbox("CLIENT", resolvePairTokenFromInput());
       clearTimeout(timer);
       router.push(`/client/intake?projectId=${encodeURIComponent(session.project.id)}`);
     } catch (err) {
@@ -179,6 +206,20 @@ export function DemoAccess() {
               <span className="rounded-full bg-[#EEF2FF] px-3 py-1 text-[11.5px] font-semibold text-[#2563EB]">
                 Isolated Judge Sandbox · No Sign-up Required
               </span>
+            </div>
+
+            <div className="mt-3 flex flex-col gap-2 rounded-xl border border-slate-200/80 bg-slate-50/75 px-3.5 py-2.5 sm:flex-row sm:items-center">
+              <label htmlFor="demo-sandbox-code" className="shrink-0 text-[12px] font-semibold text-[#334155]">
+                Pair across browsers (optional):
+              </label>
+              <input
+                id="demo-sandbox-code"
+                type="text"
+                value={pairCodeInput}
+                onChange={(e) => setPairCodeInput(e.target.value)}
+                placeholder="Enter 6-char sandbox code (e.g. 46C633) or paste paired link"
+                className="flex-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[12.5px] text-[#10152E] focus:border-[#2563EB] focus:outline-none"
+              />
             </div>
 
             {coldStartNotice ? (

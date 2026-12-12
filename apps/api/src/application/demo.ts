@@ -430,14 +430,27 @@ export async function enterDemoSandbox(
       return meta?.pairHash === pairHash;
     });
     const meta = matched?.metadata as Record<string, unknown> | null;
-    if (!meta || typeof meta.sandboxTag !== "string") {
-      throw new AppError("DEMO_PAIR_INVALID", "This demo pairing link is invalid or has expired.", 401);
+    if (meta && typeof meta.sandboxTag === "string") {
+      if (typeof meta.expiresAt === "string" && Date.parse(meta.expiresAt) < Date.now()) {
+        throw new AppError("DEMO_PAIR_EXPIRED", "This demo pairing link has expired.", 401);
+      }
+      targetTag = meta.sandboxTag;
+      targetProjectId = typeof meta.projectId === "string" ? meta.projectId : null;
+    } else if (/^[a-f0-9]{6,12}$/i.test(input.pairToken.trim())) {
+      const prefix = input.pairToken.trim().toLowerCase();
+      const matchedDev = await prisma.user.findFirst({
+        where: { email: { startsWith: `judge-dev-${prefix}`, endsWith: "@demo.clarivo.invalid" } },
+        orderBy: { createdAt: "desc" },
+        select: { email: true },
+      });
+      const extracted = extractDemoSandboxTag(matchedDev?.email);
+      if (!extracted) {
+        throw new AppError("DEMO_PAIR_INVALID", "No active demo sandbox matched that code.", 404);
+      }
+      targetTag = extracted;
+    } else {
+      throw new AppError("DEMO_PAIR_INVALID", "This demo pairing link or code is invalid or has expired.", 401);
     }
-    if (typeof meta.expiresAt === "string" && Date.parse(meta.expiresAt) < Date.now()) {
-      throw new AppError("DEMO_PAIR_EXPIRED", "This demo pairing link has expired.", 401);
-    }
-    targetTag = meta.sandboxTag;
-    targetProjectId = typeof meta.projectId === "string" ? meta.projectId : null;
   } else if (input.existingDemoTag) {
     targetTag = input.existingDemoTag;
   }
@@ -471,6 +484,7 @@ export async function enterDemoSandbox(
         return {
           demo: true as const,
           role: input.role,
+          sandboxCode: targetTag.slice(0, 6).toUpperCase(),
           user: targetUser,
           project,
           sessionToken,
@@ -485,6 +499,7 @@ export async function enterDemoSandbox(
   return {
     demo: true as const,
     role: input.role,
+    sandboxCode: created.sandboxTag.slice(0, 6).toUpperCase(),
     user: chosen.user,
     project: created.project,
     sessionToken: chosen.sessionToken,

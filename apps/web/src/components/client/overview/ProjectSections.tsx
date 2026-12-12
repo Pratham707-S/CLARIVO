@@ -12,7 +12,7 @@ import {
   Sparkles,
   Target,
 } from "lucide-react";
-import { GlassCard, GradientButton } from "@/components/dashboard/glass-primitives";
+import { GlassCard } from "@/components/dashboard/glass-primitives";
 import type {
   AgreementStatus,
   BriefDraftView,
@@ -299,11 +299,12 @@ export function ProjectNextActionCard({
           </p>
         </div>
 
-        <Link href={interviewHref} className="shrink-0">
-          <GradientButton className="rounded-full px-5 py-2.5">
-            <span>Continue AI Discovery</span>
-            <ArrowRight className="h-4 w-4" />
-          </GradientButton>
+        <Link
+          href={interviewHref}
+          className="inline-flex shrink-0 items-center justify-center gap-2 rounded-full bg-[linear-gradient(135deg,#2563EB_0%,#7047EB_100%)] px-5 py-2.5 text-[13px] font-semibold text-white shadow-[0_10px_24px_-6px_rgba(37,99,235,0.45)] transition hover:brightness-105"
+        >
+          <span>Continue AI Discovery</span>
+          <ArrowRight className="h-4 w-4" />
         </Link>
       </section>
     );
@@ -323,11 +324,12 @@ export function ProjectNextActionCard({
           </p>
         </div>
 
-        <Link href="/client/agreement" className="shrink-0">
-          <GradientButton className="rounded-full px-5 py-2.5">
-            <span>Review Agreement</span>
-            <ArrowRight className="h-4 w-4" />
-          </GradientButton>
+        <Link
+          href="/client/agreement"
+          className="inline-flex shrink-0 items-center justify-center gap-2 rounded-full bg-[linear-gradient(135deg,#2563EB_0%,#7047EB_100%)] px-5 py-2.5 text-[13px] font-semibold text-white shadow-[0_10px_24px_-6px_rgba(37,99,235,0.45)] transition hover:brightness-105"
+        >
+          <span>Review Agreement</span>
+          <ArrowRight className="h-4 w-4" />
         </Link>
       </section>
     );
@@ -341,11 +343,12 @@ export function ProjectNextActionCard({
           Your project requirements and discovery summary are synced with your developer.
         </p>
       </div>
-      <Link href="/client/summary" className="shrink-0">
-        <GradientButton className="rounded-full px-5 py-2.5">
-          <span>View Discovery Summary</span>
-          <ArrowRight className="h-4 w-4" />
-        </GradientButton>
+      <Link
+        href="/client/summary"
+        className="inline-flex shrink-0 items-center justify-center gap-2 rounded-full bg-[linear-gradient(135deg,#2563EB_0%,#7047EB_100%)] px-5 py-2.5 text-[13px] font-semibold text-white shadow-[0_10px_24px_-6px_rgba(37,99,235,0.45)] transition hover:brightness-105"
+      >
+        <span>View Discovery Summary</span>
+        <ArrowRight className="h-4 w-4" />
       </Link>
     </section>
   );

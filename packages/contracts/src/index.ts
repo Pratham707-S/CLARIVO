@@ -31,7 +31,24 @@ export const DeveloperSearchSchema = z.object({
   page: z.coerce.number().int().min(1).max(100_000).default(1),
   pageSize: z.coerce.number().int().min(1).max(50).default(20),
 });
-export const WorkspaceDiscoverabilitySchema = z.object({ discoverable: z.boolean() });
+export const WorkspaceDiscoverabilitySchema = z
+  .object({
+    discoverable: z.boolean().optional(),
+    workspaceName: z.string().trim().min(2).max(80).optional(),
+    workspaceHandle: z
+      .string()
+      .trim()
+      .toLowerCase()
+      .regex(/^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/, "Handle must be 3-40 lowercase letters, numbers, or hyphens.")
+      .optional(),
+  })
+  .refine(
+    (value) =>
+      value.discoverable !== undefined ||
+      value.workspaceName !== undefined ||
+      value.workspaceHandle !== undefined,
+    { message: "Provide at least one workspace field to update." },
+  );
 export const CreateProjectConnectionRequestSchema = z.object({
   developerId: z.string().min(1),
   consent: z.literal(true),

@@ -53,6 +53,9 @@ export function SettingsWorkspaceClient() {
     workspaceHandle: string | null;
     workspaceDiscoverable: boolean;
   } | null>(null);
+  const [workspaceNameInput, setWorkspaceNameInput] = useState("");
+  const [workspaceHandleInput, setWorkspaceHandleInput] = useState("");
+  const [workspaceSavedMessage, setWorkspaceSavedMessage] = useState<string | null>(null);
   const [savingDiscoverability, setSavingDiscoverability] = useState(false);
 
   const load = useCallback(async (projectId: string, background = false) => {
@@ -86,13 +89,18 @@ export function SettingsWorkspaceClient() {
   useEffect(() => {
     void clarivoApi.connections
       .workspaceDiscoverability()
-      .then(({ workspace }) => setDiscoverability(workspace))
+      .then(({ workspace }) => {
+        setDiscoverability(workspace);
+        setWorkspaceNameInput(workspace.workspaceName ?? "");
+        setWorkspaceHandleInput(workspace.workspaceHandle ?? "");
+      })
       .catch((err: unknown) => setError(err instanceof Error ? err.message : "Unable to load workspace visibility."));
   }, []);
 
   async function updateDiscoverability(value: boolean) {
     setSavingDiscoverability(true);
     setError(null);
+    setWorkspaceSavedMessage(null);
     try {
       await clarivoApi.connections.updateWorkspaceDiscoverability(value);
       const persisted = await clarivoApi.connections.workspaceDiscoverability();
@@ -100,8 +108,40 @@ export function SettingsWorkspaceClient() {
         throw new Error("Workspace visibility did not persist. Refresh and try again.");
       }
       setDiscoverability(persisted.workspace);
+      setWorkspaceNameInput(persisted.workspace.workspaceName ?? "");
+      setWorkspaceHandleInput(persisted.workspace.workspaceHandle ?? "");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to update workspace visibility.");
+    } finally {
+      setSavingDiscoverability(false);
+    }
+  }
+
+  async function saveWorkspaceProfile() {
+    const trimmedName = workspaceNameInput.trim();
+    const trimmedHandle = workspaceHandleInput.trim().toLowerCase().replace(/^@+/, "");
+    if (trimmedName.length < 2) {
+      setError("Workspace name must be at least 2 characters.");
+      return;
+    }
+    if (!/^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/.test(trimmedHandle)) {
+      setError("Workspace handle must be 3-40 lowercase letters, numbers, or hyphens.");
+      return;
+    }
+    setSavingDiscoverability(true);
+    setError(null);
+    setWorkspaceSavedMessage(null);
+    try {
+      const result = await clarivoApi.connections.updateWorkspaceDiscoverability({
+        workspaceName: trimmedName,
+        workspaceHandle: trimmedHandle,
+      });
+      setDiscoverability(result.workspace);
+      setWorkspaceNameInput(result.workspace.workspaceName ?? trimmedName);
+      setWorkspaceHandleInput(result.workspace.workspaceHandle ?? trimmedHandle);
+      setWorkspaceSavedMessage("Workspace profile saved.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to save workspace profile.");
     } finally {
       setSavingDiscoverability(false);
     }
@@ -262,23 +302,62 @@ export function SettingsWorkspaceClient() {
                       never shown in search.
                     </p>
                     {discoverability ? (
-                      <>
-                        <p className="mt-3 text-xs text-slate-600">
-                          Workspace: <strong>{discoverability.workspaceName ?? "Developer workspace"}</strong> · Handle:{" "}
-                          <strong>@{discoverability.workspaceHandle ?? "not set"}</strong>
-                        </p>
-                        <label className="mt-3 flex items-center gap-3 text-sm font-medium text-slate-800">
-                          <input
-                            type="checkbox"
-                            checked={discoverability.workspaceDiscoverable}
+                      <div className="mt-4 space-y-3">
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          <label className="block text-xs font-semibold text-slate-700">
+                            Workspace Name
+                            <input
+                              type="text"
+                              value={workspaceNameInput}
+                              onChange={(event) => {
+                                setWorkspaceNameInput(event.target.value);
+                                setWorkspaceSavedMessage(null);
+                              }}
+                              placeholder="e.g. MATRIX Studio"
+                              className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-indigo-400"
+                            />
+                          </label>
+                          <label className="block text-xs font-semibold text-slate-700">
+                            Workspace Handle
+                            <div className="mt-1 flex items-center rounded-xl border border-slate-200 bg-white px-3 py-2 focus-within:border-indigo-400">
+                              <span className="text-sm text-slate-400">@</span>
+                              <input
+                                type="text"
+                                value={workspaceHandleInput}
+                                onChange={(event) => {
+                                  setWorkspaceHandleInput(event.target.value.toLowerCase().replace(/^@+/, ""));
+                                  setWorkspaceSavedMessage(null);
+                                }}
+                                placeholder="matrix-studio"
+                                className="w-full bg-transparent pl-1 text-sm font-normal text-slate-900 outline-none"
+                              />
+                            </div>
+                          </label>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <label className="flex items-center gap-2.5 text-sm font-medium text-slate-800">
+                            <input
+                              type="checkbox"
+                              checked={discoverability.workspaceDiscoverable}
+                              disabled={savingDiscoverability}
+                              onChange={(event) => void updateDiscoverability(event.target.checked)}
+                              className="h-4 w-4 accent-indigo-600"
+                            />
+                            Allow clients to find this workspace
+                          </label>
+                          <button
+                            type="button"
                             disabled={savingDiscoverability}
-                            onChange={(event) => void updateDiscoverability(event.target.checked)}
-                            className="h-4 w-4 accent-indigo-600"
-                          />
-                          Allow clients to find this workspace
-                          {savingDiscoverability ? <span className="text-xs text-slate-500">Saving…</span> : null}
-                        </label>
-                      </>
+                            onClick={() => void saveWorkspaceProfile()}
+                            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#2563EB] to-[#7047EB] px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:brightness-105 disabled:opacity-60"
+                          >
+                            {savingDiscoverability ? "Saving…" : "Save Workspace Profile"}
+                          </button>
+                        </div>
+                        {workspaceSavedMessage ? (
+                          <p className="text-xs font-semibold text-emerald-700">{workspaceSavedMessage}</p>
+                        ) : null}
+                      </div>
                     ) : (
                       <p className="mt-3 text-xs text-slate-500">Loading visibility settings…</p>
                     )}

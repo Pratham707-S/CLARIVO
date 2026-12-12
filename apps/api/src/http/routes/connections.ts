@@ -61,9 +61,26 @@ export function connectionsRouter(dependencies: { prisma: PrismaClient; secureCo
         if (request.user!.role !== "DEVELOPER")
           throw new AppError("DEVELOPER_ROLE_REQUIRED", "Only Developers can manage workspace discoverability.", 403);
         const body = parseBody(WorkspaceDiscoverabilitySchema, request.body);
+        if (body.workspaceHandle !== undefined) {
+          const existing = await dependencies.prisma.user.findFirst({
+            where: { workspaceHandle: body.workspaceHandle, NOT: { id: request.user!.id } },
+            select: { id: true },
+          });
+          if (existing) {
+            throw new AppError(
+              "WORKSPACE_HANDLE_TAKEN",
+              "That workspace handle is already in use. Choose another handle.",
+              409,
+            );
+          }
+        }
         const workspace = await dependencies.prisma.user.update({
           where: { id: request.user!.id },
-          data: { workspaceDiscoverable: body.discoverable },
+          data: {
+            ...(body.discoverable !== undefined ? { workspaceDiscoverable: body.discoverable } : {}),
+            ...(body.workspaceName !== undefined ? { workspaceName: body.workspaceName } : {}),
+            ...(body.workspaceHandle !== undefined ? { workspaceHandle: body.workspaceHandle } : {}),
+          },
           select: { workspaceName: true, workspaceHandle: true, workspaceDiscoverable: true },
         });
         response.json({ workspace });

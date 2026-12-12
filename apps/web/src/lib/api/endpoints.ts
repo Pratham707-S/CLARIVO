@@ -365,10 +365,15 @@ export const clarivoApi = {
       apiRequest<{
         workspace: { workspaceName: string | null; workspaceHandle: string | null; workspaceDiscoverable: boolean };
       }>("/api/v1/developer/workspace/discoverability"),
-    updateWorkspaceDiscoverability: (discoverable: boolean) =>
+    updateWorkspaceDiscoverability: (
+      input: boolean | { discoverable?: boolean; workspaceName?: string; workspaceHandle?: string },
+    ) =>
       apiRequest<{
         workspace: { workspaceName: string | null; workspaceHandle: string | null; workspaceDiscoverable: boolean };
-      }>("/api/v1/developer/workspace/discoverability", { method: "PATCH", body: { discoverable } }),
+      }>("/api/v1/developer/workspace/discoverability", {
+        method: "PATCH",
+        body: typeof input === "boolean" ? { discoverable: input } : input,
+      }),
     createDeveloperLink: () => apiRequest<{ url: string }>("/api/v1/developer/connections/link", { method: "POST" }),
     revokeDeveloperLink: () => apiRequest<void>("/api/v1/developer/connections/link/revoke", { method: "POST" }),
     inspectDeveloperLink: (token: string) =>

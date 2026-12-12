@@ -169,6 +169,7 @@ model User {
   id          String          @id @default(cuid())
   email       String          @unique
   passwordHash String
+  firebaseUid  String?         @unique
   createdAt   DateTime        @default(now())
   memberships ProjectMember[]
   sessions  Session[]

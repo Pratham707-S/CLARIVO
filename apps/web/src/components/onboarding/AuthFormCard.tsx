@@ -9,6 +9,8 @@ import { CenterLightBeam } from "@/components/backgrounds/CenterLightBeam";
 import { ExperimentABackground } from "@/components/backgrounds/ExperimentABackground";
 import { ClarivoLogo } from "@/components/shared/ClarivoLogo";
 import { ClarivoApiError, clarivoApi } from "@/lib/api";
+import { getApps, initializeApp } from "firebase/app";
+import { getAuth, GoogleAuthProvider, signInWithPopup } from "firebase/auth";
 
 interface AuthFormCardProps {
   mode: "login" | "signup";
@@ -36,6 +38,34 @@ export function AuthFormCard({ mode }: AuthFormCardProps) {
   const [submitting, setSubmitting] = useState(false);
   const [coldStartNotice, setColdStartNotice] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  async function handleGoogleSignIn() {
+    setSubmitting(true);
+    setError(null);
+    try {
+      const firebaseConfig = await clarivoApi.auth.firebaseConfig();
+      const existingApp = getApps().find((app) => app.name === "clarivo-auth");
+      const app = existingApp ?? initializeApp(firebaseConfig, "clarivo-auth");
+      const result = await signInWithPopup(getAuth(app), new GoogleAuthProvider());
+      const idToken = await result.user.getIdToken();
+      await clarivoApi.auth.firebase(idToken);
+      await clarivoApi.auth.me();
+      router.push(safeNext);
+      router.refresh();
+    } catch (err) {
+      if (err instanceof ClarivoApiError) {
+        setError(err.message);
+      } else if (err instanceof Error && "code" in err && err.code === "auth/unauthorized-domain") {
+        setError("This site is not authorized for Firebase sign-in. Add localhost to Firebase Authentication’s authorized domains.");
+      } else if (err instanceof Error && "code" in err && err.code === "auth/popup-closed-by-user") {
+        setError("Google sign-in was cancelled. You can try again when ready.");
+      } else {
+        setError(err instanceof Error ? err.message : "Google sign-in failed. Please try again.");
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -140,6 +170,10 @@ export function AuthFormCard({ mode }: AuthFormCardProps) {
           </p>
 
           <form onSubmit={handleSubmit} noValidate className="mt-6 space-y-4">
+            <button type="button" onClick={handleGoogleSignIn} disabled={submitting} className="w-full rounded-full border border-[#d4d9e8] bg-white/90 px-5 py-3 text-sm font-semibold text-[#10152E] transition hover:bg-white disabled:opacity-60">
+              Continue with Google
+            </button>
+            <p className="text-center text-xs text-[#526080]">or use email and password</p>
             <div>
               <label htmlFor="auth-email" className="block text-[12.5px] font-semibold text-[#10152E]">
                 Work Email

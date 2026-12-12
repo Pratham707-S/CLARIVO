@@ -1,9 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ArrowRight, Loader2, Users } from "lucide-react";
+import { Loader2, Users } from "lucide-react";
 import { ClientShell } from "@/components/client/ClientShell";
 import { ClientDeveloperConnectionPanel } from "@/components/client/ClientDeveloperConnectionPanel";
 import { GlassCard } from "@/components/dashboard/glass-primitives";
@@ -50,6 +49,8 @@ export function ClientConnectDeveloperDirectory() {
     <ClientShell
       title="Connect with a Developer"
       subtitle="Choose a developer and decide which project you want to share."
+      hideHeaderNextStep
+      projectName={project?.name ?? null}
       projects={projects}
       selectedProjectId={selectedProjectId}
       onSelectProject={(id) => {
@@ -57,7 +58,7 @@ export function ClientConnectDeveloperDirectory() {
         router.replace(`/client/connect-developer?projectId=${encodeURIComponent(id)}`);
       }}
     >
-      <div className="mx-auto w-full max-w-4xl space-y-4">
+      <div className="mx-auto w-full max-w-5xl space-y-4">
         <GlassCard className="p-5 sm:p-6">
           <div className="flex items-start gap-3">
             <span className="rounded-xl bg-indigo-50 p-2.5 text-indigo-600">
@@ -80,26 +81,15 @@ export function ClientConnectDeveloperDirectory() {
           <GlassCard className="p-5" role="alert">
             <p className="text-sm text-rose-700">{error}</p>
           </GlassCard>
-        ) : project ? (
-          <>
-            <p className="text-sm text-slate-600">
-              Project to share: <strong>{project.name}</strong>
-            </p>
-            <ClientDeveloperConnectionPanel key={project.id} project={project} initialOpen />
-          </>
         ) : (
-          <GlassCard className="p-7 text-center">
-            <h2 className="font-bold text-slate-900">Start a project before sharing</h2>
-            <p className="mt-1 text-sm text-slate-600">
-              Create your project first. You can choose a developer while discovery is in progress.
-            </p>
-            <Link
-              href="/client"
-              className="mt-4 inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#2563EB] to-[#7047EB] px-4 py-2.5 text-sm font-semibold text-white"
-            >
-              Start a project <ArrowRight className="h-4 w-4" />
-            </Link>
-          </GlassCard>
+          <div className="space-y-3">
+            {project ? (
+              <p className="text-sm text-slate-600">
+                Project to share: <strong>{project.name}</strong>
+              </p>
+            ) : null}
+            <ClientDeveloperConnectionPanel key={project?.id ?? "browse-only"} project={project ?? null} inline initialOpen />
+          </div>
         )}
       </div>
     </ClientShell>

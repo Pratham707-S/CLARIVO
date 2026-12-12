@@ -22,8 +22,6 @@ import { ClarivoLogo } from "@/components/shared/ClarivoLogo";
 import { clarivoApi } from "@/lib/api/endpoints";
 import { cn } from "@/lib/utils/cn";
 import type { InterviewStatus } from "@/lib/api/client-portal";
-import { ClientDeveloperConnectionPanel } from "@/components/client/ClientDeveloperConnectionPanel";
-import { shouldShowDeveloperConnection } from "@/lib/client/developer-connection";
 
 export interface ClientSidebarProps {
   projectName?: string | null | undefined;
@@ -186,13 +184,6 @@ export function ClientSidebar({
       </div>
 
       <div className="mt-4 space-y-2">
-        {selectedProjectId && shouldShowDeveloperConnection({ projectId: selectedProjectId, interviewStatus }) ? (
-          <ClientDeveloperConnectionPanel
-            compact
-            collapsed={collapsed}
-            project={{ id: selectedProjectId, name: projectName ?? "your project" }}
-          />
-        ) : null}
         {!collapsed ? (
           <div className="rounded-[12px] border border-white/90 bg-white/75 p-3 shadow-2xs">
             <div className="flex items-center gap-1.5 text-[#4F46E5]">

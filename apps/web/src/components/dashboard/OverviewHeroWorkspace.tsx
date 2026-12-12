@@ -87,7 +87,9 @@ export function OverviewHeroWorkspace({
 
   const effectiveProjectId = selectedProjectId ?? projects[0]?.id ?? "";
   const effectiveMode = projects.length === 0 ? "new" : projectMode;
-  const welcomeName = isDemoWorkspace ? "Guest Developer" : (user?.email?.split("@")[0] ?? "Developer");
+  const welcomeName = isDemoWorkspace
+    ? "Guest Developer"
+    : (user?.name?.trim() || user?.email?.split("@")[0] || "Developer");
 
   async function resolveTargetProject(): Promise<{ id: string; name: string }> {
     if (effectiveMode === "new" || !effectiveProjectId) {

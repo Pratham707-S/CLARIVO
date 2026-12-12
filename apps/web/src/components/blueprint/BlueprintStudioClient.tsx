@@ -747,7 +747,11 @@ export function BlueprintStudioClient() {
                       Run analysis or continue the client interview before building the visual blueprint.
                     </p>
                     <Link
-                      href={`/dashboard/discovery?projectId=${encodeURIComponent(selectedProject?.id ?? "")}`}
+                      href={
+                        selectedProject?.id
+                          ? `/dashboard/discovery?projectId=${encodeURIComponent(selectedProject.id)}`
+                          : "/dashboard/discovery"
+                      }
                       className="mt-4 rounded-xl bg-[#2563EB] px-4 py-2 text-[13px] font-semibold text-white"
                     >
                       Open Discovery Studio

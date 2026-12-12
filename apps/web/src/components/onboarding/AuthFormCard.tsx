@@ -83,12 +83,15 @@ export function AuthFormCard({ mode }: AuthFormCardProps) {
     searchParams.get("claimIntake") === "1" ||
     (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("claimIntake") === "1") ||
     Boolean(pendingClientContext?.sessionToken);
-  const nextQuery =
-    urlNext || pendingClientContext?.next
-      ? `?next=${encodeURIComponent(safeNext)}${claimIntake ? "&claimIntake=1" : ""}`
-      : claimIntake
-        ? "?claimIntake=1"
-        : "";
+  const urlRole = searchParams.get("role")?.toLowerCase();
+  const initialRole: "DEVELOPER" | "CLIENT" =
+    urlRole === "client" || safeNext.startsWith("/client") || claimIntake ? "CLIENT" : "DEVELOPER";
+
+  const nextParams = new URLSearchParams();
+  if (urlNext || pendingClientContext?.next) nextParams.set("next", safeNext);
+  if (claimIntake) nextParams.set("claimIntake", "1");
+  nextParams.set("role", initialRole === "CLIENT" ? "client" : "developer");
+  const nextQuery = `?${nextParams.toString()}`;
 
   if (typeof window !== "undefined" && urlNext && urlNext.startsWith("/client") && claimIntake) {
     const currentStored = loadStoredIntakeSession();
@@ -101,10 +104,6 @@ export function AuthFormCard({ mode }: AuthFormCardProps) {
       });
     }
   }
-
-  const urlRole = searchParams.get("role")?.toLowerCase();
-  const initialRole: "DEVELOPER" | "CLIENT" =
-    urlRole === "client" || safeNext.startsWith("/client") || claimIntake ? "CLIENT" : "DEVELOPER";
 
   const [accountRole] = useState<"DEVELOPER" | "CLIENT">(initialRole);
   const [name, setName] = useState("");

@@ -252,18 +252,19 @@ export default function ClientDashboardPage() {
                 developer invitation link whenever you are ready.
               </p>
               <div className="mt-6 flex flex-wrap justify-center gap-3">
-                <Link href="/client/intake">
-                  <GradientButton className="rounded-full px-6 py-2.5">
-                    <Sparkles className="h-4 w-4" />
-                    <span>Open Invitation Link</span>
-                    <ArrowRight className="h-4 w-4" />
-                  </GradientButton>
+                <Link
+                  href="/client"
+                  className="inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-[#2563EB] to-[#7047EB] px-6 py-2.5 text-[13.5px] font-semibold text-white shadow-[0_10px_24px_-6px_rgba(37,99,235,0.45)] transition hover:brightness-105"
+                >
+                  <Sparkles className="h-4 w-4" />
+                  <span>Start a Project</span>
+                  <ArrowRight className="h-4 w-4" />
                 </Link>
                 <Link
-                  href="/get-started"
+                  href="/client/intake"
                   className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-5 py-2.5 text-[13px] font-semibold text-[#0f172a] hover:bg-slate-50"
                 >
-                  <span>Back to Get Started</span>
+                  <span>Have an Invitation Link?</span>
                 </Link>
               </div>
               <p className="mt-4 text-[12px] text-[#64748b]">

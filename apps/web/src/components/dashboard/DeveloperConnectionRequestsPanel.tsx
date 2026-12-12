@@ -5,7 +5,11 @@ import { Check, Loader2, Send, X } from "lucide-react";
 import { clarivoApi } from "@/lib/api/endpoints";
 import { createIdempotencyKey } from "@/lib/client/intake-session-store";
 
-export function DeveloperConnectionRequestsPanel() {
+export function DeveloperConnectionRequestsPanel({
+  onChanged,
+}: {
+  onChanged?: () => Promise<void> | void;
+} = {}) {
   const [requests, setRequests] = useState<
     Array<{
       id: string;
@@ -63,6 +67,7 @@ export function DeveloperConnectionRequestsPanel() {
     try {
       await clarivoApi.connections.decideProjectRequest(id, decision, createIdempotencyKey("connection-decision"));
       await load();
+      await onChanged?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to update this request.");
     } finally {
@@ -143,8 +148,22 @@ export function DeveloperConnectionRequestsPanel() {
 
   const pending = requests.filter((request) => request.status === "PENDING");
   const outgoingPending = outgoingRequests.filter((item) => item.status === "PENDING");
-  if (pending.length === 0 && outgoingPending.length === 0 && clients.length === 0 && projects.length === 0 && !error)
-    return null;
+  if (loaded && pending.length === 0 && outgoingPending.length === 0 && clients.length === 0 && projects.length === 0 && !error) {
+    return (
+      <section className="mb-4 rounded-2xl border border-indigo-200/80 bg-indigo-50/70 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="font-semibold text-[#10152E]">Incoming project requests</h2>
+            <p className="mt-1 text-xs text-[#526080]">
+              No incoming client requests yet. Clients can browse your developer profile and share a project with your
+              consent.
+            </p>
+          </div>
+          <span className="rounded-full bg-white px-2.5 py-1 text-xs font-bold text-indigo-700">0</span>
+        </div>
+      </section>
+    );
+  }
   return (
     <section className="mb-4 rounded-2xl border border-indigo-200/80 bg-indigo-50/70 p-4">
       <div className="flex items-center justify-between">

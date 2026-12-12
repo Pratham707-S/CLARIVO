@@ -159,7 +159,11 @@ export function ClientEntryClient() {
           </div>
         ) : null}
 
-        <div className="mt-8 grid gap-5 sm:grid-cols-2">
+        <div
+          className={`mt-8 grid gap-5 ${
+            orderedProjects.length === 1 ? "mx-auto max-w-xl grid-cols-1" : "sm:grid-cols-2"
+          }`}
+        >
           {orderedProjects.map((project) => {
             const pref = preferences[project.id];
             const generatedUrl = telegramLinks[project.id];

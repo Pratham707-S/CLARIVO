@@ -8,7 +8,7 @@ import { clarivoApi, type AuthUser, type ProjectSummary } from "@/lib/api/endpoi
 import { ClarivoApiError } from "@/lib/api/errors";
 import { ClientShell } from "@/components/client/ClientShell";
 import { ClientProjectAccessRequestsPanel } from "@/components/client/ClientProjectAccessRequestsPanel";
-import { GlassCard, GradientButton } from "@/components/dashboard/glass-primitives";
+import { GlassCard } from "@/components/dashboard/glass-primitives";
 
 type DeveloperConnection = Awaited<
   ReturnType<typeof clarivoApi.connections.clientDeveloperConnections>
@@ -54,7 +54,13 @@ export function ClientAccountHome() {
   }, [load]);
 
   return (
-    <ClientShell title="My Workspace" subtitle="Your projects and developer connections.">
+    <ClientShell
+      title="My Workspace"
+      subtitle="Your projects and developer connections."
+      hideHeaderNextStep
+      selectedProjectId={projects[0]?.id ?? null}
+      projectName={projects[0]?.name ?? null}
+    >
       <div className="mx-auto w-full max-w-6xl space-y-6">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
@@ -64,30 +70,23 @@ export function ClientAccountHome() {
             </h2>
             <p className="mt-2 text-sm text-[#526080]">Choose a project or start a new conversation with CLARIVO.</p>
           </div>
-          <div className="flex gap-2">
-            <Link
-              href={
-                projects[0]
-                  ? `/client/connect-developer?projectId=${encodeURIComponent(projects[0].id)}`
-                  : "/client/connect-developer"
-              }
-              className="inline-flex items-center gap-2 rounded-xl border border-indigo-200 bg-white/85 px-4 py-2.5 text-sm font-semibold text-indigo-700 shadow-sm"
-            >
-              <Users className="h-4 w-4" /> Connect Developer
-            </Link>
+          <div className="flex flex-wrap gap-2">
             <button
               type="button"
               onClick={() => void load()}
               disabled={loading}
-              className="inline-flex items-center gap-2 rounded-xl border border-white bg-white/85 px-4 py-2.5 text-sm font-semibold text-slate-700 shadow-sm disabled:opacity-60"
+              className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-white bg-white/85 px-4 py-2.5 text-sm font-semibold text-slate-700 shadow-sm disabled:opacity-60"
             >
               <RefreshCw className="h-4 w-4" /> Refresh
             </button>
-            <Link href="/client">
-              <GradientButton className="rounded-xl px-4 py-2.5">
+            {projects.length > 0 ? (
+              <Link
+                href="/client"
+                className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#2563EB] to-[#7047EB] px-4 py-2.5 text-sm font-semibold text-white shadow-[0_10px_24px_-6px_rgba(37,99,235,0.45)] transition hover:brightness-105"
+              >
                 Start New Project <ArrowRight className="h-4 w-4" />
-              </GradientButton>
-            </Link>
+              </Link>
+            ) : null}
           </div>
         </div>
 

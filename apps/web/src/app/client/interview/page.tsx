@@ -104,10 +104,15 @@ const QUICK_SUGGESTIONS = [
 ];
 
 function deriveProjectName(text: string): string {
-  const cleaned = text.replace(/\s+/g, " ").trim();
+  const cleaned = text
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^(hi|hello|hey)[,!.\s]+/i, "")
+    .replace(/^(i\s+want\s+to\s+(build|create|make)|i\s+want|we\s+need\s+to\s+(build|create)|we\s+need|build|create)\s+(?:(an|a|the)\s+)?/i, "");
   if (!cleaned) return "New Client Project";
-  const words = cleaned.split(" ").slice(0, 6).join(" ");
-  return words.length > 60 ? `${words.slice(0, 57)}...` : words;
+  const words = cleaned.split(" ").slice(0, 5).join(" ").replace(/[.,!?;:]+$/, "");
+  const titled = words.charAt(0).toUpperCase() + words.slice(1);
+  return titled.length > 48 ? `${titled.slice(0, 45).trimEnd()}...` : titled;
 }
 
 function priorityLabel(priority: string): string {
@@ -449,7 +454,7 @@ export default function ClientInterviewPage() {
         const project = authenticatedProject;
         const projectName = project?.name ?? deriveProjectName(combinedContent);
         const targetProject =
-          project ?? (await clarivoApi.projects.create(projectName, createIdempotencyKey("proj"))).project;
+          project ?? (await clarivoApi.projects.createClient(projectName, createIdempotencyKey("proj"))).project;
         const { session: createdSession } = await clientAuthenticatedApi.createInterview(
           targetProject.id,
           createIdempotencyKey("int"),

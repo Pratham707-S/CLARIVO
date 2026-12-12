@@ -205,6 +205,9 @@ export function RequirementsWorkspaceClient() {
           }
           return projectResult.projects[0]?.id ?? null;
         });
+        if (projectResult.projects.length === 0) {
+          setLoading(false);
+        }
       } catch {
         setUser(null);
       } finally {

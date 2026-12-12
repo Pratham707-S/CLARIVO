@@ -20,6 +20,7 @@ export interface ClientShellProps {
   onSelectProject?: (id: string) => void;
   headerRight?: ReactNode;
   boundedHeight?: boolean;
+  hideHeaderNextStep?: boolean;
   children: ReactNode;
 }
 
@@ -34,6 +35,7 @@ export function ClientShell({
   onSelectProject,
   headerRight,
   boundedHeight = false,
+  hideHeaderNextStep = false,
   children,
 }: ClientShellProps) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -132,13 +134,15 @@ export function ClientShell({
                   </select>
                 ) : null}
                 {headerRight}
-                <Link
-                  href={nextStep.href}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-[10px] bg-gradient-to-r from-[#2563EB] to-[#7047EB] px-3 text-[12px] font-semibold text-white shadow-[0_6px_18px_-6px_rgba(37,99,235,0.45)] transition hover:brightness-105"
-                >
-                  <Sparkles className="h-3.5 w-3.5" />
-                  <span>{nextStep.label}</span>
-                </Link>
+                {!hideHeaderNextStep ? (
+                  <Link
+                    href={nextStep.href}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-[10px] bg-gradient-to-r from-[#2563EB] to-[#7047EB] px-3 text-[12px] font-semibold text-white shadow-[0_6px_18px_-6px_rgba(37,99,235,0.45)] transition hover:brightness-105"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    <span>{nextStep.label}</span>
+                  </Link>
+                ) : null}
               </div>
             </div>
           </header>

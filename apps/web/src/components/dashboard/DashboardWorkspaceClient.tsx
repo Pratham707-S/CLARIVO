@@ -374,7 +374,7 @@ export function DashboardWorkspaceClient() {
             account.
           </p>
           <Link
-            href="/client"
+            href="/client/home"
             className="mt-6 inline-flex items-center justify-center rounded-xl bg-[linear-gradient(135deg,#2563EB_0%,#7047EB_100%)] px-5 py-2.5 text-[13.5px] font-semibold text-white"
           >
             Open Client Portal
@@ -450,7 +450,7 @@ export function DashboardWorkspaceClient() {
           </div>
         ) : null}
 
-        <DeveloperConnectionRequestsPanel />
+        <DeveloperConnectionRequestsPanel onChanged={() => loadWorkspaceData()} />
         <DashboardOverview
           user={user}
           isDemoWorkspace={isDemoWorkspace}

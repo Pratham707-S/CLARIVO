@@ -2,6 +2,7 @@ import "dotenv/config";
 import request, { type Agent } from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
+import { analyzeScopeChangeImpact } from "../src/application/scope-impact.js";
 import { createPrismaClient } from "../src/infrastructure/prisma.js";
 import { assertSafeDestructiveTestDatabase } from "./test-database-safety.js";
 import { AIProviderError, type AIAnalysisInput, type AIProvider } from "../src/integrations/ai/provider.js";
@@ -469,5 +470,174 @@ describe("AI requirement intelligence", () => {
     expect(stale.status).toBe(409);
     expect(stale.body.error.code).toBe("ANALYSIS_STALE");
     expect(await prisma.analysisRun.count({ where: { projectId: project.projectId, status: "SUCCEEDED" } })).toBe(1);
+  });
+
+  it("materializes grounded requirement dependencyCandidates into persisted RequirementDependency rows", async () => {
+    const provider = new MutableProvider({} as AnalysisOutput);
+    const app = createApp({ prisma, aiProvider: provider });
+    const owner = await register(app, `dep-cand-${Date.now()}@example.com`);
+    const source = "Customers can sign in. Checkout depends on customer sign in before placing orders.";
+    const project = await projectWithMessage(owner.agent, owner.csrf, "Dependency candidates", source, "dep-cand-1");
+    const quote1 = "Customers can sign in.";
+    const quote2 = "Checkout depends on customer sign in before placing orders.";
+    provider.output = {
+      ...validOutput(project.messageId, project.messageId, source),
+      requirements: [
+        {
+          description: "Customers can sign in.",
+          category: "FUNCTIONAL",
+          classification: "CONFIRMED",
+          evidence: [
+            {
+              sourceMessageId: project.messageId,
+              quotation: quote1,
+              startOffset: source.indexOf(quote1),
+              endOffset: source.indexOf(quote1) + quote1.length,
+            },
+          ],
+          unresolvedDecisions: [],
+          dependencyCandidates: [],
+          contradictionCandidates: [],
+        },
+        {
+          description: "Checkout requires customer sign in before placing orders.",
+          category: "FUNCTIONAL",
+          classification: "CONFIRMED",
+          evidence: [
+            {
+              sourceMessageId: project.messageId,
+              quotation: quote2,
+              startOffset: source.indexOf(quote2),
+              endOffset: source.indexOf(quote2) + quote2.length,
+            },
+          ],
+          unresolvedDecisions: [],
+          dependencyCandidates: [
+            {
+              description: "Checkout requires customer sign in.",
+              relatedRequirementDescription: "Customers can sign in.",
+            },
+            {
+              description: "Should not fabricate edges.",
+              relatedRequirementDescription: "Unmatched non-existent feature",
+            },
+          ],
+          contradictionCandidates: [],
+        },
+      ],
+    };
+
+    const res = await owner.agent
+      .post(`/api/v1/projects/${project.projectId}/analysis`)
+      .set("x-csrf-token", owner.csrf)
+      .set("idempotency-key", "dep-cand-run")
+      .send({});
+    expect(res.status).toBe(201);
+
+    const edges = await prisma.requirementDependency.findMany({ where: { projectId: project.projectId } });
+    expect(edges).toHaveLength(1);
+    expect(edges[0]?.status).toBe("PROPOSED");
+    expect(edges[0]?.source).toBe("AI");
+  });
+
+  it("grounds multi-vendor scope-change impact against requirements even without technical plans", async () => {
+    const provider = new MutableProvider({} as AnalysisOutput);
+    const app = createApp({ prisma, aiProvider: provider });
+    const owner = await register(app, `scope-impact-${Date.now()}@example.com`);
+    const source = "Customers browse products, add items to cart, and pay online for orders.";
+    const requestedChange = "Convert the single-vendor store into a multi-vendor marketplace with vendor payouts.";
+    const project = await projectWithMessage(owner.agent, owner.csrf, "E-commerce scope", source, "scope-impact-1");
+    const quote1 = "Customers browse products, add items to cart";
+    const quote2 = "pay online for orders.";
+    provider.output = {
+      ...validOutput(project.messageId, project.messageId, source),
+      requirements: [
+        {
+          description: "Customers can browse products and checkout orders online.",
+          category: "FUNCTIONAL",
+          classification: "CONFIRMED",
+          evidence: [
+            {
+              sourceMessageId: project.messageId,
+              quotation: quote1,
+              startOffset: source.indexOf(quote1),
+              endOffset: source.indexOf(quote1) + quote1.length,
+            },
+          ],
+          unresolvedDecisions: [],
+          dependencyCandidates: [],
+          contradictionCandidates: [],
+        },
+        {
+          description: "Online payment processing for customer orders.",
+          category: "FUNCTIONAL",
+          classification: "CONFIRMED",
+          evidence: [
+            {
+              sourceMessageId: project.messageId,
+              quotation: quote2,
+              startOffset: source.indexOf(quote2),
+              endOffset: source.indexOf(quote2) + quote2.length,
+            },
+          ],
+          unresolvedDecisions: [],
+          dependencyCandidates: [],
+          contradictionCandidates: [],
+        },
+      ],
+    };
+    const analyzeRes = await owner.agent
+      .post(`/api/v1/projects/${project.projectId}/analysis`)
+      .set("x-csrf-token", owner.csrf)
+      .set("idempotency-key", "scope-impact-analysis-1")
+      .send({});
+    expect(analyzeRes.status).toBe(201);
+
+    const msgRes = await owner.agent
+      .post(`/api/v1/projects/${project.projectId}/messages`)
+      .set("x-csrf-token", owner.csrf)
+      .set("idempotency-key", "scope-impact-msg-1")
+      .send({ content: requestedChange, channel: "WEB" });
+    expect(msgRes.status).toBe(201);
+    const scopeMessageId = msgRes.body.message.id as string;
+
+    const scopeChange = await prisma.scopeChangeRequest.create({
+      data: {
+        projectId: project.projectId,
+        requestedById: owner.id,
+        requestedChange,
+        sourceMessageId: scopeMessageId,
+      },
+    });
+
+    provider.output = {
+      ...validOutput(project.messageId, project.messageId, source),
+      requirements: [],
+      intelligence: {
+        contradictions: [],
+        dependencies: [],
+        facts: [],
+        scopeImpacts: [
+          {
+            sourceMessageId: scopeMessageId,
+            evidenceQuotation: requestedChange,
+            summary: "Multi-vendor marketplace changes product browsing, order checkout, and online payment payouts.",
+            affectedRequirementIds: [],
+            affectedModules: ["Vendor Management", "Payments"],
+            affectedTechnicalPlanIds: [],
+            deliveryConstraints: ["Review catalog, checkout, and payment split logic."],
+          },
+        ],
+      },
+    };
+
+    const impact = (await analyzeScopeChangeImpact(prisma, {
+      projectId: project.projectId,
+      requestId: scopeChange.id,
+      provider,
+    })) as { affectedRequirementIds: string[]; affectedModules: string[] };
+    const reqs = await prisma.requirement.findMany({ where: { projectId: project.projectId } });
+    expect(impact.affectedRequirementIds).toEqual(expect.arrayContaining(reqs.map((r) => r.id)));
+    expect(impact.affectedModules).toEqual(["Vendor Management", "Payments"]);
   });
 });

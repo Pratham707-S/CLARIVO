@@ -83,12 +83,40 @@ export async function analyzeScopeChangeImpact(
       .flatMap((id) => readModules(planById.get(id)?.recommendations))
       .map((name) => name.toLocaleLowerCase()),
   );
+  const directRequirementIds = [...new Set(candidate.affectedRequirementIds.filter((id) => requirementIds.has(id)))];
+  const groundedRequirementIds =
+    directRequirementIds.length > 0
+      ? directRequirementIds
+      : matchAffectedRequirements(
+          `${change.requestedChange} ${candidate.summary} ${candidate.affectedModules.join(" ")}`,
+          requirements,
+        );
+  const groundingCorpus = `${change.requestedChange} ${candidate.summary} ${candidate.evidenceQuotation} ${requirements
+    .map((r) => `${r.classification} ${r.description}`)
+    .join(" ")}`;
+  const groundingTokens = tokenizeImpactText(groundingCorpus);
+  const groundedModules =
+    validPlanIds.length > 0
+      ? [...new Set(candidate.affectedModules.filter((name) => validModules.has(name.toLocaleLowerCase())))]
+      : [
+          ...new Set(
+            candidate.affectedModules
+              .map((name) => name.trim())
+              .filter((name) => {
+                if (!name) return false;
+                const tokens = tokenizeImpactText(name);
+                for (const token of tokens) {
+                  if (groundingTokens.has(token)) return true;
+                }
+                return false;
+              }),
+          ),
+        ].slice(0, 20);
+
   const impact = ScopeChangeImpactSchema.parse({
     ...candidate,
-    affectedRequirementIds: [...new Set(candidate.affectedRequirementIds.filter((id) => requirementIds.has(id)))],
-    affectedModules: [
-      ...new Set(candidate.affectedModules.filter((name) => validModules.has(name.toLocaleLowerCase()))),
-    ],
+    affectedRequirementIds: groundedRequirementIds,
+    affectedModules: groundedModules,
     affectedTechnicalPlanIds: [...new Set(validPlanIds)],
     deliveryConstraints: [
       ...new Set(
@@ -156,4 +184,68 @@ function readModules(value: unknown): string[] {
   return value.modules.flatMap((module) =>
     module && typeof module === "object" && "name" in module && typeof module.name === "string" ? [module.name] : [],
   );
+}
+
+const DOMAIN_STOP_WORDS = new Set([
+  "with",
+  "from",
+  "into",
+  "that",
+  "this",
+  "must",
+  "should",
+  "will",
+  "only",
+  "change",
+  "support",
+  "using",
+  "existing",
+  "system",
+  "store",
+  "project",
+  "users",
+  "user",
+]);
+
+function tokenizeImpactText(value: string): Set<string> {
+  const stems: Record<string, string> = {
+    payments: "pay",
+    payment: "pay",
+    prepaid: "pay",
+    payout: "pay",
+    payouts: "pay",
+    orders: "order",
+    ordering: "order",
+    vendors: "vendor",
+    marketplace: "vendor",
+    products: "catalog",
+    product: "catalog",
+    items: "catalog",
+    browsing: "catalog",
+    browse: "catalog",
+    cart: "checkout",
+    checkout: "checkout",
+  };
+  return new Set(
+    (value.toLowerCase().match(/[a-z0-9]{4,}/g) ?? [])
+      .filter((token) => !DOMAIN_STOP_WORDS.has(token))
+      .map((token) => stems[token] ?? token),
+  );
+}
+
+function matchAffectedRequirements(
+  impactText: string,
+  requirements: Array<{ id: string; description: string }>,
+): string[] {
+  const impactTokens = tokenizeImpactText(impactText);
+  if (impactTokens.size === 0) return [];
+  return requirements
+    .filter((requirement) => {
+      const reqTokens = tokenizeImpactText(requirement.description);
+      for (const token of reqTokens) {
+        if (impactTokens.has(token)) return true;
+      }
+      return false;
+    })
+    .map((requirement) => requirement.id);
 }

@@ -544,6 +544,7 @@ async function persistAnalysis(
         await writeVersion(transaction, requirement, currentEvidence, null, "PENDING", "Initial AI analysis");
         createdRequirements.push(requirement);
       }
+      await materializeRequirementDependencies(transaction, projectId, runId, intelligence, messages);
       const [allProjectRequirements, allProjectConflicts] = await Promise.all([
         transaction.requirement.findMany({
           where: { projectId },
@@ -815,9 +816,8 @@ async function validateAndPersistIntelligence(
       continue;
     if (!hasExactEvidence(relation.sourceMessageId, relation.evidenceQuotation)) continue;
     if (await wouldCreateCycle(graph, relation.fromRequirementId, relation.toRequirementId)) continue;
-    const duplicate = dependencies.some(
-      (edge) =>
-        edge.fromRequirementId === relation.fromRequirementId && edge.toRequirementId === relation.toRequirementId,
+    const duplicate = graph.some(
+      ([fromId, toId]) => fromId === relation.fromRequirementId && toId === relation.toRequirementId,
     );
     if (duplicate) continue;
     await transaction.requirementDependency.create({
@@ -862,6 +862,113 @@ async function validateAndPersistIntelligence(
   });
   const facts = proposed.facts.filter((fact) => hasExactEvidence(fact.sourceMessageId, fact.evidenceQuotation));
   return { contradictions, dependencies: acceptedDependencies, scopeImpacts, facts };
+}
+
+async function materializeRequirementDependencies(
+  transaction: Prisma.TransactionClient,
+  projectId: string,
+  analysisRunId: string,
+  intelligence: Intelligence,
+  messages: Array<{ id: string; content: string }>,
+): Promise<void> {
+  const [requirements, existingEdges] = await Promise.all([
+    transaction.requirement.findMany({
+      where: { projectId },
+      include: { evidence: { where: { validationStatus: "VALID" } } },
+    }),
+    transaction.requirementDependency.findMany({
+      where: { projectId },
+      select: { fromRequirementId: true, toRequirementId: true },
+    }),
+  ]);
+  if (requirements.length < 2) return;
+
+  const messageById = new Map(messages.map((message) => [message.id, message]));
+  const requirementById = new Map(requirements.map((requirement) => [requirement.id, requirement]));
+  const graph: Array<[string, string]> = existingEdges.flatMap((edge) =>
+    edge.toRequirementId ? [[edge.fromRequirementId, edge.toRequirementId] as [string, string]] : [],
+  );
+
+  const candidates: Intelligence["dependencies"] = [...deriveExplicitRequirementDependencies(messages, requirements)];
+
+  for (const requirement of requirements) {
+    const firstEvidence = requirement.evidence[0];
+    if (!firstEvidence || !messageById.get(firstEvidence.sourceMessageId)?.content.includes(firstEvidence.quotation)) {
+      continue;
+    }
+    const rawCandidates = Array.isArray(requirement.dependencyCandidates) ? requirement.dependencyCandidates : [];
+    for (const entry of rawCandidates) {
+      if (!entry || typeof entry !== "object") continue;
+      const targetDescription =
+        ("relatedRequirementDescription" in entry ? String(entry.relatedRequirementDescription ?? "").trim() : "") ||
+        ("targetDescription" in entry ? String(entry.targetDescription ?? "").trim() : "") ||
+        ("description" in entry ? String(entry.description ?? "").trim() : "");
+      const rationale =
+        ("description" in entry ? String(entry.description ?? "").trim() : "") ||
+        ("rationale" in entry ? String(entry.rationale ?? "").trim() : "");
+      if (!targetDescription) continue;
+
+      let bestTarget: { id: string; score: number } | undefined;
+      let tied = false;
+      for (const candidateTarget of requirements) {
+        if (candidateTarget.id === requirement.id) continue;
+        const score = dependencyPhraseMatch(targetDescription, candidateTarget.description);
+        if (score < 0.55) continue;
+        if (!bestTarget || score > bestTarget.score) {
+          bestTarget = { id: candidateTarget.id, score };
+          tied = false;
+        } else if (score === bestTarget.score && bestTarget.id !== candidateTarget.id) {
+          tied = true;
+        }
+      }
+      if (bestTarget && !tied) {
+        candidates.push({
+          fromRequirementId: requirement.id,
+          toRequirementId: bestTarget.id,
+          sourceMessageId: firstEvidence.sourceMessageId,
+          evidenceQuotation: firstEvidence.quotation,
+          rationale: rationale || `Depends on "${requirementById.get(bestTarget.id)?.description ?? targetDescription}".`,
+        });
+      }
+    }
+  }
+
+  let added = false;
+  for (const relation of candidates) {
+    if (
+      relation.fromRequirementId === relation.toRequirementId ||
+      !requirementById.has(relation.fromRequirementId) ||
+      !requirementById.has(relation.toRequirementId)
+    ) {
+      continue;
+    }
+    if (await wouldCreateCycle(graph, relation.fromRequirementId, relation.toRequirementId)) continue;
+    const duplicate = graph.some(
+      ([fromId, toId]) => fromId === relation.fromRequirementId && toId === relation.toRequirementId,
+    );
+    if (duplicate) continue;
+
+    await transaction.requirementDependency.create({
+      data: {
+        projectId,
+        fromRequirementId: relation.fromRequirementId,
+        toRequirementId: relation.toRequirementId,
+        description: relation.rationale,
+        status: "PROPOSED",
+        source: "AI",
+      },
+    });
+    graph.push([relation.fromRequirementId, relation.toRequirementId]);
+    intelligence.dependencies.push(relation);
+    added = true;
+  }
+
+  if (added) {
+    await transaction.analysisRun.update({
+      where: { id: analysisRunId },
+      data: { intelligence: intelligence as Prisma.InputJsonValue },
+    });
+  }
 }
 
 export function deriveExplicitRequirementDependencies(

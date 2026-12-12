@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Check, Loader2, Send, X } from "lucide-react";
+import { Check, ExternalLink, Loader2, Send, X } from "lucide-react";
 import { clarivoApi } from "@/lib/api/endpoints";
 import { createIdempotencyKey } from "@/lib/client/intake-session-store";
 
@@ -33,14 +33,17 @@ export function DeveloperConnectionRequestsPanel({
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [sending, setSending] = useState(false);
+  const [demoReturnPath, setDemoReturnPath] = useState<string | null>(null);
+  const [justAcceptedName, setJustAcceptedName] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const [requestResult, outgoingResult, connectionResult, projectResult] = await Promise.all([
+      const [requestResult, outgoingResult, connectionResult, projectResult, demoActive] = await Promise.all([
         clarivoApi.connections.developerRequests(),
         clarivoApi.connections.developerOutgoingProjectRequests(),
         clarivoApi.connections.developerClientConnections(),
         clarivoApi.projects.list(undefined, "developer"),
+        clarivoApi.demo.active().catch(() => ({ active: false as const })),
       ]);
       setRequests(requestResult.requests);
       setOutgoingRequests(outgoingResult.requests);
@@ -48,6 +51,11 @@ export function DeveloperConnectionRequestsPanel({
       setProjects(projectResult.projects);
       setSelectedClientId((current) => current || connectionResult.connections[0]?.client.id || "");
       setSelectedProjectId((current) => current || projectResult.projects[0]?.id || "");
+      if (demoActive.active && "pairedPath" in demoActive && demoActive.pairedPath) {
+        setDemoReturnPath(demoActive.pairedPath.replace("/client/intake?", "/client/home?"));
+      } else {
+        setDemoReturnPath(null);
+      }
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to load client requests.");
@@ -62,10 +70,14 @@ export function DeveloperConnectionRequestsPanel({
   }, [load]);
 
   async function decide(id: string, decision: "ACCEPTED" | "DECLINED") {
+    const targetName = requests.find((r) => r.id === id)?.project.name ?? "Client project";
     setWorking(id);
     setError(null);
     try {
       await clarivoApi.connections.decideProjectRequest(id, decision, createIdempotencyKey("connection-decision"));
+      if (decision === "ACCEPTED") {
+        setJustAcceptedName(targetName);
+      }
       await load();
       await onChanged?.();
     } catch (err) {
@@ -185,6 +197,23 @@ export function DeveloperConnectionRequestsPanel({
         </div>
       ) : null}
       {!loaded && pending.length === 0 ? <p className="mt-3 text-sm text-slate-500">Loading client requests…</p> : null}
+      {justAcceptedName && demoReturnPath ? (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/90 p-3 text-xs text-emerald-900">
+          <span>
+            <strong>{justAcceptedName}</strong> is now in your Developer workspace and synced with the Client.
+          </span>
+          <a
+            href={demoReturnPath}
+            target="_blank"
+            rel="noopener"
+            data-tour-target="dev-return-client-portal"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#4F46E5] to-[#7047EB] px-3.5 py-2 font-semibold text-white shadow-xs transition hover:brightness-105"
+          >
+            <span>Return to Client Portal</span>
+            <ExternalLink className="h-3.5 w-3.5" />
+          </a>
+        </div>
+      ) : null}
       <div className="mt-3 space-y-2">
         {pending.map((request) => (
           <div

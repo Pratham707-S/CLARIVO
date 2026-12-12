@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { Check, Loader2, Search, Send, Share2, X } from "lucide-react";
+import { Check, ExternalLink, Loader2, Search, Send, Share2, X } from "lucide-react";
 import { clarivoApi } from "@/lib/api/endpoints";
 import { ClarivoApiError } from "@/lib/api/errors";
 import { createIdempotencyKey } from "@/lib/client/intake-session-store";
@@ -52,6 +52,7 @@ export function ClientDeveloperConnectionPanel({
   const [messageKey, setMessageKey] = useState<string | null>(null);
   const messageContentRef = useRef<string | null>(null);
   const [loadingMessages, setLoadingMessages] = useState(false);
+  const [demoPairedPath, setDemoPairedPath] = useState<string | null>(null);
 
   const loadRequests = useCallback(async () => {
     const [result, connections] = await Promise.all([
@@ -153,6 +154,22 @@ export function ClientDeveloperConnectionPanel({
   const accepted = current?.status === "ACCEPTED";
   const pending = current?.status === "PENDING" && current.project.origin === "CLIENT";
   const incomingPending = current?.status === "PENDING" && current.project.origin === "DEVELOPER";
+
+  useEffect(() => {
+    if (!pending) return;
+    let alive = true;
+    void clarivoApi.demo
+      .active()
+      .then((res) => {
+        if (alive && res.active && res.pairedPath) {
+          setDemoPairedPath(res.pairedPath);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [pending]);
 
   useEffect(() => {
     if (!contactOpen || !accepted || !projectId) return;
@@ -278,11 +295,25 @@ export function ClientDeveloperConnectionPanel({
       A developer requested access. Review it in My Workspace.
     </div>
   ) : pending ? (
-    <div className="flex flex-wrap items-center gap-2 text-sm">
-      <span className="font-semibold text-indigo-800">Request sent · Awaiting acceptance</span>
-      <span className="text-slate-600">
-        {current.developer.workspaceName ?? current.developer.name ?? "Selected developer"}
-      </span>
+    <div className="flex flex-wrap items-center gap-3 text-sm">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-semibold text-indigo-800">Request sent · Awaiting acceptance</span>
+        <span className="text-slate-600">
+          {current.developer.workspaceName ?? current.developer.name ?? "Selected developer"}
+        </span>
+      </div>
+      {demoPairedPath ? (
+        <a
+          href={demoPairedPath}
+          target="_blank"
+          rel="noopener"
+          data-tour-target="client-open-dev-portal"
+          className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#2563EB] to-[#7047EB] px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:brightness-105"
+        >
+          <span>Open Developer Portal</span>
+          <ExternalLink className="h-3.5 w-3.5" />
+        </a>
+      ) : null}
       <button
         type="button"
         onClick={() => void cancelRequest()}
@@ -484,7 +515,12 @@ export function ClientDeveloperConnectionPanel({
               ) : null}
             </section>
           ) : null}
-          {directoryContent}
+          {directoryContent && !accepted ? directoryContent : null}
+          {error ? (
+            <p role="alert" className="mt-2 text-sm text-rose-700">
+              {error}
+            </p>
+          ) : null}
         </div>
       ) : compact ? (
         <div className="px-1">

@@ -37,6 +37,7 @@ export const CreateProjectConnectionRequestSchema = z.object({
   consent: z.literal(true),
 });
 export const CreateDeveloperProjectRequestSchema = z.object({ clientId: z.string().min(1) });
+export const DeveloperClientLookupSchema = z.object({ email: z.string().trim().email().max(320) });
 export const ProjectConnectionDecisionSchema = z.object({ decision: z.enum(["ACCEPTED", "DECLINED"]) });
 export const DirectProjectMessageSchema = z.object({ content: z.string().trim().min(1).max(5000) });
 export const CreateScopeChangeRequestSchema = z.object({

@@ -624,4 +624,64 @@ describe("independent client project collaboration", () => {
       (await request(app).get(`/api/v1/projects/${developerProjectId}`).set("Cookie", outsider.cookies)).status,
     ).toBe(404);
   });
+
+  it("lets a Developer privately find and request an unconnected registered Client", async () => {
+    const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const developer = await register(`unconnected-dev-${suffix}@test.invalid`, "DEVELOPER", "Direct Studio");
+    const clientEmail = `unconnected-client-${suffix}@test.invalid`;
+    const client = await register(clientEmail, "CLIENT", "Private Client");
+    const project = await request(app)
+      .post("/api/v1/projects")
+      .set("Cookie", developer.cookies)
+      .set("X-CSRF-Token", developer.csrf)
+      .set("Idempotency-Key", `unconnected-project-${suffix}`)
+      .send({ name: `Direct request project ${suffix}` });
+    expect(project.status).toBe(201);
+    const projectId = project.body.project.id as string;
+
+    const lookup = await request(app)
+      .post("/api/v1/developer/clients/lookup")
+      .set("Cookie", developer.cookies)
+      .set("X-CSRF-Token", developer.csrf)
+      .send({ email: clientEmail.toUpperCase() });
+    expect(lookup.status).toBe(200);
+    expect(lookup.body.client).toEqual({ id: client.user.id, displayName: "Private Client" });
+    expect(JSON.stringify(lookup.body)).not.toContain(clientEmail);
+    const unmatched = await request(app)
+      .post("/api/v1/developer/clients/lookup")
+      .set("Cookie", developer.cookies)
+      .set("X-CSRF-Token", developer.csrf)
+      .send({ email: `missing-${suffix}@test.invalid` });
+    expect(unmatched.status).toBe(200);
+    expect(unmatched.body).toEqual({ client: null });
+
+    const requestResult = await request(app)
+      .post(`/api/v1/developer/projects/${projectId}/client-connection-requests`)
+      .set("Cookie", developer.cookies)
+      .set("X-CSRF-Token", developer.csrf)
+      .set("Idempotency-Key", `unconnected-request-${suffix}`)
+      .send({ clientId: lookup.body.client.id });
+    expect(requestResult.status).toBe(201);
+    expect(
+      await prisma.developerClientConnection.findUnique({
+        where: { developerId_clientId: { developerId: developer.user.id, clientId: client.user.id } },
+      }),
+    ).toBeNull();
+    expect((await request(app).get(`/api/v1/projects/${projectId}`).set("Cookie", client.cookies)).status).toBe(404);
+
+    const accepted = await request(app)
+      .post(`/api/v1/client/connection-requests/${requestResult.body.request.id}/decision`)
+      .set("Cookie", client.cookies)
+      .set("X-CSRF-Token", client.csrf)
+      .send({ decision: "ACCEPTED" });
+    expect(accepted.status).toBe(200);
+    expect(
+      (await request(app).get(`/api/v1/projects/${projectId}`).set("Cookie", client.cookies)).body.project.id,
+    ).toBe(projectId);
+    expect(
+      await prisma.developerClientConnection.findUnique({
+        where: { developerId_clientId: { developerId: developer.user.id, clientId: client.user.id } },
+      }),
+    ).toMatchObject({ status: "ACTIVE" });
+  });
 });

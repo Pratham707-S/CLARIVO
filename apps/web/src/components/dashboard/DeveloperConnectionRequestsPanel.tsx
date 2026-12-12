@@ -22,6 +22,9 @@ export function DeveloperConnectionRequestsPanel() {
   const [projects, setProjects] = useState<Array<{ id: string; name: string }>>([]);
   const [selectedClientId, setSelectedClientId] = useState("");
   const [selectedProjectId, setSelectedProjectId] = useState("");
+  const [lookupEmail, setLookupEmail] = useState("");
+  const [lookupClient, setLookupClient] = useState<{ id: string; displayName: string } | null>(null);
+  const [lookingUpClient, setLookingUpClient] = useState(false);
   const [working, setWorking] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -98,9 +101,50 @@ export function DeveloperConnectionRequestsPanel() {
     }
   }
 
+  async function doLookupClient() {
+    const email = lookupEmail.trim();
+    if (!email || lookingUpClient) return;
+    setLookingUpClient(true);
+    setLookupClient(null);
+    setError(null);
+    try {
+      const result = await clarivoApi.connections.lookupRegisteredClient(email);
+      if (!result.client) {
+        setError("We couldn’t match a registered Client. Check the email and try again.");
+        return;
+      }
+      setLookupClient(result.client);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Client lookup is unavailable. Try again.");
+    } finally {
+      setLookingUpClient(false);
+    }
+  }
+
+  async function requestAccessForLookupClient() {
+    if (!lookupClient || !selectedProjectId || sending) return;
+    setSending(true);
+    setError(null);
+    try {
+      await clarivoApi.connections.createDeveloperProjectRequest(
+        selectedProjectId,
+        lookupClient.id,
+        createIdempotencyKey("developer-project-access"),
+      );
+      setLookupClient(null);
+      setLookupEmail("");
+      await load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to send this project access request.");
+    } finally {
+      setSending(false);
+    }
+  }
+
   const pending = requests.filter((request) => request.status === "PENDING");
   const outgoingPending = outgoingRequests.filter((item) => item.status === "PENDING");
-  if (pending.length === 0 && outgoingPending.length === 0 && clients.length === 0 && !error) return null;
+  if (pending.length === 0 && outgoingPending.length === 0 && clients.length === 0 && projects.length === 0 && !error)
+    return null;
   return (
     <section className="mb-4 rounded-2xl border border-indigo-200/80 bg-indigo-50/70 p-4">
       <div className="flex items-center justify-between">
@@ -232,6 +276,53 @@ export function DeveloperConnectionRequestsPanel() {
           Clients appear here after they accept a project connection request. You can then request access for another
           project.
         </p>
+      ) : null}
+      {projects.length > 0 ? (
+        <div className="mt-4 border-t border-indigo-200/70 pt-4">
+          <h3 className="text-sm font-semibold text-[#10152E]">Request access for a registered Client</h3>
+          <p className="mt-1 text-xs text-[#526080]">
+            Enter the Client’s email to privately find their account. They must accept before the project is shared.
+          </p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <input
+              type="email"
+              aria-label="Registered Client email"
+              autoComplete="email"
+              value={lookupEmail}
+              onChange={(event) => {
+                setLookupEmail(event.target.value);
+                setLookupClient(null);
+                setError(null);
+              }}
+              placeholder="client@example.com"
+              className="min-w-56 flex-1 rounded-lg border border-indigo-100 bg-white px-3 py-2 text-sm"
+            />
+            <button
+              type="button"
+              onClick={() => void doLookupClient()}
+              disabled={!lookupEmail.trim() || lookingUpClient}
+              className="rounded-lg border border-indigo-200 bg-white px-3 py-2 text-xs font-semibold text-indigo-700 disabled:opacity-50"
+            >
+              {lookingUpClient ? "Looking up…" : "Find Client"}
+            </button>
+          </div>
+          {lookupClient ? (
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white bg-white/85 p-3">
+              <div>
+                <p className="text-sm font-semibold text-[#10152E]">{lookupClient.displayName}</p>
+                <p className="text-xs text-[#526080]">Registered Client · email stays private</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void requestAccessForLookupClient()}
+                disabled={!selectedProjectId || sending}
+                className="rounded-lg bg-[#7047EB] px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"
+              >
+                {sending ? "Sending…" : "Request access"}
+              </button>
+            </div>
+          ) : null}
+        </div>
       ) : null}
     </section>
   );

@@ -3,6 +3,7 @@ import type { PrismaClient } from "@prisma/client";
 import {
   AcceptDeveloperConnectionSchema,
   CreateDeveloperProjectRequestSchema,
+  DeveloperClientLookupSchema,
   CreateProjectConnectionRequestSchema,
   DeveloperSearchSchema,
   ProjectConnectionDecisionSchema,
@@ -29,6 +30,7 @@ import {
   listDeveloperClientConnections,
   listDeveloperConnectionRequests,
   listDeveloperOutgoingProjectRequests,
+  lookupRegisteredClientForDeveloper,
   searchDevelopers,
 } from "../../application/client-collaboration.js";
 import { AppError } from "../errors.js";
@@ -102,6 +104,17 @@ export function connectionsRouter(dependencies: { prisma: PrismaClient; secureCo
       if (request.user!.role !== "DEVELOPER")
         throw new AppError("DEVELOPER_ROLE_REQUIRED", "Only Developer accounts can view connected clients.", 403);
       response.json({ connections: await listDeveloperClientConnections(dependencies.prisma, request.user!.id) });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post("/api/v1/developer/clients/lookup", requireAuth(), requireCsrf, async (request, response, next) => {
+    try {
+      if (request.user!.role !== "DEVELOPER")
+        throw new AppError("DEVELOPER_ROLE_REQUIRED", "Only Developers can look up a registered Client.", 403);
+      const body = parseBody(DeveloperClientLookupSchema, request.body);
+      response.json(await lookupRegisteredClientForDeveloper(dependencies.prisma, request.user!.id, body.email));
     } catch (error) {
       next(error);
     }

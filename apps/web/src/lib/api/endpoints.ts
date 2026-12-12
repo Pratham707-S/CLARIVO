@@ -408,6 +408,11 @@ export const clarivoApi = {
       apiRequest<{
         connections: Array<{ id: string; createdAt: string; client: { id: string; name: string | null } }>;
       }>("/api/v1/developer/client-connections"),
+    lookupRegisteredClient: (email: string) =>
+      apiRequest<{ client: { id: string; displayName: string } | null }>("/api/v1/developer/clients/lookup", {
+        method: "POST",
+        body: { email },
+      }),
     searchDevelopers: (query = "", page = 1, pageSize = 20) => {
       const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
       if (query.trim()) params.set("query", query.trim());

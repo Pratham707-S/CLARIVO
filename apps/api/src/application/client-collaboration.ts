@@ -3,6 +3,11 @@ import { AppError } from "../http/errors.js";
 import { projectMembership } from "./projects.js";
 import { createHash } from "node:crypto";
 
+type ClientLookupAttempt = { count: number; resetAt: number };
+const clientLookupAttempts = new Map<string, ClientLookupAttempt>();
+const CLIENT_LOOKUP_WINDOW_MS = 15 * 60 * 1000;
+const CLIENT_LOOKUP_MAX = 20;
+
 function publicName(user: { name: string | null }) {
   return user.name?.trim() || "Developer";
 }
@@ -129,15 +134,11 @@ export async function createDeveloperProjectRequest(
     });
     if (!owner || owner.role !== "OWNER")
       throw new AppError("PROJECT_SHARE_FORBIDDEN", "Only the project owner can request Client access.", 403);
-    const [client, relationship] = await Promise.all([
-      tx.user.findFirst({ where: { id: input.clientId, role: "CLIENT" }, select: { id: true } }),
-      tx.developerClientConnection.findUnique({
-        where: { developerId_clientId: { developerId: input.developerId, clientId: input.clientId } },
-        select: { status: true },
-      }),
-    ]);
-    if (!client || relationship?.status !== "ACTIVE")
-      throw new AppError("CLIENT_NOT_AVAILABLE", "Choose a Client already connected to your account.", 404);
+    const client = await tx.user.findFirst({
+      where: { id: input.clientId, role: "CLIENT" },
+      select: { id: true },
+    });
+    if (!client) throw new AppError("CLIENT_NOT_AVAILABLE", "No registered Client matched that lookup.", 404);
     const existing = await tx.projectConnectionRequest.findUnique({
       where: { projectId_developerId: { projectId: project.id, developerId: input.developerId } },
     });
@@ -150,6 +151,27 @@ export async function createDeveloperProjectRequest(
       select: { id: true, projectId: true, developerId: true, clientId: true, status: true, createdAt: true },
     });
   });
+}
+
+export async function lookupRegisteredClientForDeveloper(prisma: PrismaClient, developerId: string, email: string) {
+  const now = Date.now();
+  for (const [id, attempt] of clientLookupAttempts) {
+    if (attempt.resetAt <= now) clientLookupAttempts.delete(id);
+  }
+  const attempt = clientLookupAttempts.get(developerId);
+  if (attempt && attempt.resetAt > now && attempt.count >= CLIENT_LOOKUP_MAX)
+    throw new AppError("CLIENT_LOOKUP_RATE_LIMITED", "Client lookup is temporarily limited. Try again later.", 429);
+  if (!attempt || attempt.resetAt <= now) {
+    clientLookupAttempts.set(developerId, { count: 1, resetAt: now + CLIENT_LOOKUP_WINDOW_MS });
+  } else {
+    attempt.count += 1;
+  }
+
+  const client = await prisma.user.findFirst({
+    where: { email: email.trim().toLowerCase(), role: "CLIENT" },
+    select: { id: true, name: true },
+  });
+  return { client: client ? { id: client.id, displayName: client.name?.trim() || "Client" } : null };
 }
 
 export async function createProjectConnectionRequest(

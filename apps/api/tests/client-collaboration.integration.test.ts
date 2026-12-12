@@ -76,8 +76,50 @@ describe("independent client project collaboration", () => {
       .set("X-CSRF-Token", searchOnlyDeveloper.csrf)
       .send({ discoverable: true });
     expect(optedIn.status).toBe(200);
+    const persistedVisibility = await request(app)
+      .get("/api/v1/developer/workspace/discoverability")
+      .set("Cookie", searchOnlyDeveloper.cookies);
+    expect(persistedVisibility.body.workspace.workspaceDiscoverable).toBe(true);
+    expect(
+      await prisma.user.findUniqueOrThrow({
+        where: { id: searchOnlyDeveloper.user.id },
+        select: { workspaceDiscoverable: true },
+      }),
+    ).toEqual({ workspaceDiscoverable: true });
+    await request(app)
+      .post("/api/v1/auth/logout")
+      .set("Cookie", searchOnlyDeveloper.cookies)
+      .set("X-CSRF-Token", searchOnlyDeveloper.csrf)
+      .send();
+    const developerLogin = await request(app)
+      .post("/api/v1/auth/login")
+      .send({ email: `search-only-${suffix}@test.invalid`, password: "collaboration-test-password" });
+    expect(developerLogin.status).toBe(200);
+    const developerLoginCookies = cookieHeader(developerLogin);
+    searchOnlyDeveloper.cookies = developerLoginCookies;
+    searchOnlyDeveloper.csrf = csrf(developerLoginCookies);
+    const afterLoginVisibility = await request(app)
+      .get("/api/v1/developer/workspace/discoverability")
+      .set("Cookie", developerLoginCookies);
+    expect(afterLoginVisibility.body.workspace.workspaceDiscoverable).toBe(true);
+    let directoryPage = 1;
+    let directoryMatch = false;
+    do {
+      const pageResult = await request(app)
+        .get(`/api/v1/client/developers/search?page=${directoryPage}&pageSize=1`)
+        .set("Cookie", client.cookies);
+      expect(pageResult.status).toBe(200);
+      expect(pageResult.body.page).toBe(directoryPage);
+      expect(pageResult.body.pageSize).toBe(1);
+      directoryMatch ||= pageResult.body.developers.some(
+        (item: { id: string }) => item.id === searchOnlyDeveloper.user.id,
+      );
+      directoryPage += 1;
+      if (!pageResult.body.hasMore) break;
+    } while (directoryPage <= 100);
+    expect(directoryMatch).toBe(true);
     const searchableWithoutProject = await request(app)
-      .get(`/api/v1/client/developers/search?query=${encodeURIComponent(`Searchable Studio ${suffix}`)}`)
+      .get(`/api/v1/client/developers/search?query=${encodeURIComponent(`sEaRcHaBlE sTuDiO ${suffix}`)}`)
       .set("Cookie", client.cookies);
     expect(searchableWithoutProject.body.developers[0].id).toBe(searchOnlyDeveloper.user.id);
     expect(searchableWithoutProject.body.developers[0]).not.toHaveProperty("email");
@@ -339,7 +381,7 @@ describe("independent client project collaboration", () => {
       .set("X-CSRF-Token", client.csrf)
       .set("Idempotency-Key", `scope-request-${suffix}`)
       .send({ requestedChange, affectedRequirementId: requirement.id, explanation: "We need weekly bookings." });
-    expect(scopeRequest.status).toBe(201);
+    expect(scopeRequest.status, JSON.stringify(scopeRequest.body)).toBe(201);
     expect(scopeRequest.body.request.status).toBe("PENDING");
     const pendingHistory = await request(app)
       .get(`/api/v1/projects/${projectId}/scope-changes`)
@@ -374,5 +416,212 @@ describe("independent client project collaboration", () => {
       .set("X-CSRF-Token", developer.csrf)
       .send({ decision: "ACCEPTED" });
     expect(duplicateReview.status).toBe(409);
+  });
+
+  it("supports authenticated Developer-to-Client project requests without copying project data", async () => {
+    const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const developer = await register(`reverse-dev-${suffix}@test.invalid`, "DEVELOPER", "North Star Studio");
+    const client = await register(`reverse-client-${suffix}@test.invalid`, "CLIENT", "Client Example");
+    const outsider = await register(`reverse-outsider-${suffix}@test.invalid`, "CLIENT", "Other Client");
+
+    const visibility = await request(app)
+      .patch("/api/v1/developer/workspace/discoverability")
+      .set("Cookie", developer.cookies)
+      .set("X-CSRF-Token", developer.csrf)
+      .send({ discoverable: true });
+    expect(visibility.status).toBe(200);
+    expect(
+      (await request(app).get("/api/v1/developer/workspace/discoverability").set("Cookie", developer.cookies)).body
+        .workspace.workspaceDiscoverable,
+    ).toBe(true);
+
+    const clientProject = await request(app)
+      .post("/api/v1/client/projects")
+      .set("Cookie", client.cookies)
+      .set("X-CSRF-Token", client.csrf)
+      .set("Idempotency-Key", `reverse-client-project-${suffix}`)
+      .send({ name: `Client-owned project ${suffix}` });
+    const clientProjectId = clientProject.body.project.id as string;
+    const clientInitiated = await request(app)
+      .post(`/api/v1/client/projects/${clientProjectId}/connection-requests`)
+      .set("Cookie", client.cookies)
+      .set("X-CSRF-Token", client.csrf)
+      .set("Idempotency-Key", `reverse-bootstrap-${suffix}`)
+      .send({ developerId: developer.user.id, consent: true });
+    expect(clientInitiated.status).toBe(201);
+    const firstAccept = await request(app)
+      .post(`/api/v1/developer/connection-requests/${clientInitiated.body.request.id}/decision`)
+      .set("Cookie", developer.cookies)
+      .set("X-CSRF-Token", developer.csrf)
+      .send({ decision: "ACCEPTED" });
+    expect(firstAccept.status).toBe(200);
+
+    const developerProject = await request(app)
+      .post("/api/v1/projects")
+      .set("Cookie", developer.cookies)
+      .set("X-CSRF-Token", developer.csrf)
+      .set("Idempotency-Key", `reverse-developer-project-${suffix}`)
+      .send({ name: `Developer-owned project ${suffix}` });
+    const developerProjectId = developerProject.body.project.id as string;
+    const reverseRequest = await request(app)
+      .post(`/api/v1/developer/projects/${developerProjectId}/client-connection-requests`)
+      .set("Cookie", developer.cookies)
+      .set("X-CSRF-Token", developer.csrf)
+      .set("Idempotency-Key", `reverse-request-${suffix}`)
+      .send({ clientId: client.user.id });
+    expect(reverseRequest.status).toBe(201);
+    expect(reverseRequest.body.request.projectId).toBe(developerProjectId);
+    expect(
+      (await prisma.projectConnectionRequest.findUniqueOrThrow({ where: { id: reverseRequest.body.request.id } }))
+        .consentedAt,
+    ).toBeNull();
+
+    const incoming = await request(app).get("/api/v1/client/connection-requests").set("Cookie", client.cookies);
+    expect(incoming.body.requests).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: reverseRequest.body.request.id,
+          status: "PENDING",
+          project: expect.objectContaining({ id: developerProjectId, origin: "DEVELOPER" }),
+        }),
+      ]),
+    );
+    const unauthorizedDecision = await request(app)
+      .post(`/api/v1/client/connection-requests/${reverseRequest.body.request.id}/decision`)
+      .set("Cookie", outsider.cookies)
+      .set("X-CSRF-Token", outsider.csrf)
+      .send({ decision: "ACCEPTED" });
+    expect(unauthorizedDecision.status).toBe(404);
+
+    const accepted = await request(app)
+      .post(`/api/v1/client/connection-requests/${reverseRequest.body.request.id}/decision`)
+      .set("Cookie", client.cookies)
+      .set("X-CSRF-Token", client.csrf)
+      .send({ decision: "ACCEPTED" });
+    expect(accepted.status).toBe(200);
+    expect(
+      (await prisma.projectConnectionRequest.findUniqueOrThrow({ where: { id: reverseRequest.body.request.id } }))
+        .consentedAt,
+    ).toBeInstanceOf(Date);
+    const [ownerMembership, clientMembership, clientAccess, developerAccess] = await Promise.all([
+      prisma.projectMember.findUniqueOrThrow({
+        where: { projectId_userId: { projectId: developerProjectId, userId: developer.user.id } },
+      }),
+      prisma.projectMember.findUniqueOrThrow({
+        where: { projectId_userId: { projectId: developerProjectId, userId: client.user.id } },
+      }),
+      request(app).get(`/api/v1/projects/${developerProjectId}`).set("Cookie", client.cookies),
+      request(app).get(`/api/v1/projects/${developerProjectId}`).set("Cookie", developer.cookies),
+    ]);
+    expect(ownerMembership.role).toBe("OWNER");
+    expect(clientMembership.role).toBe("CLIENT");
+    expect(clientAccess.status).toBe(200);
+    expect(clientAccess.body.project.id).toBe(developerProjectId);
+    expect(developerAccess.status).toBe(200);
+    expect(developerAccess.body.project.id).toBe(developerProjectId);
+    const clientPortalProjects = await request(app).get("/api/v1/projects?portal=client").set("Cookie", client.cookies);
+    expect(clientPortalProjects.body.projects).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: developerProjectId })]),
+    );
+
+    const analysis = await prisma.analysisRun.create({
+      data: {
+        projectId: developerProjectId,
+        status: "SUCCEEDED",
+        model: "test-fixture",
+        requestHash: `reverse-analysis-${suffix}`,
+        idempotencyKey: `reverse-analysis-${suffix}`,
+      },
+    });
+    const requirement = await prisma.requirement.create({
+      data: {
+        projectId: developerProjectId,
+        analysisRunId: analysis.id,
+        description: "The Client and Developer see the same persisted requirement.",
+        category: "FUNCTIONAL",
+        classification: "CONFIRMED",
+      },
+    });
+    const [clientView, developerRequirements] = await Promise.all([
+      request(app).get(`/api/v1/projects/${developerProjectId}/client-view`).set("Cookie", client.cookies),
+      request(app).get(`/api/v1/projects/${developerProjectId}/requirements`).set("Cookie", developer.cookies),
+    ]);
+    expect(clientView.body.requirements).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: requirement.id })]),
+    );
+    expect(developerRequirements.body.requirements).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: requirement.id })]),
+    );
+
+    const scopeChange = await request(app)
+      .post(`/api/v1/projects/${developerProjectId}/scope-changes`)
+      .set("Cookie", client.cookies)
+      .set("X-CSRF-Token", client.csrf)
+      .set("Idempotency-Key", `reverse-scope-${suffix}`)
+      .send({
+        requestedChange: "The client requests a different booking confirmation step.",
+        affectedRequirementId: requirement.id,
+      });
+    expect(scopeChange.status).toBe(201);
+    const developerScopeView = await request(app)
+      .get(`/api/v1/projects/${developerProjectId}/scope-changes`)
+      .set("Cookie", developer.cookies);
+    expect(developerScopeView.body.requests).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: scopeChange.body.request.id })]),
+    );
+
+    const declineProject = await request(app)
+      .post("/api/v1/projects")
+      .set("Cookie", developer.cookies)
+      .set("X-CSRF-Token", developer.csrf)
+      .set("Idempotency-Key", `reverse-decline-project-${suffix}`)
+      .send({ name: `Declined project ${suffix}` });
+    const declineRequest = await request(app)
+      .post(`/api/v1/developer/projects/${declineProject.body.project.id}/client-connection-requests`)
+      .set("Cookie", developer.cookies)
+      .set("X-CSRF-Token", developer.csrf)
+      .send({ clientId: client.user.id });
+    const declined = await request(app)
+      .post(`/api/v1/client/connection-requests/${declineRequest.body.request.id}/decision`)
+      .set("Cookie", client.cookies)
+      .set("X-CSRF-Token", client.csrf)
+      .send({ decision: "DECLINED" });
+    expect(declined.status).toBe(200);
+    expect(declined.body.request.status).toBe("DECLINED");
+
+    const cancelProject = await request(app)
+      .post("/api/v1/projects")
+      .set("Cookie", developer.cookies)
+      .set("X-CSRF-Token", developer.csrf)
+      .set("Idempotency-Key", `reverse-cancel-project-${suffix}`)
+      .send({ name: `Canceled project ${suffix}` });
+    const cancelRequest = await request(app)
+      .post(`/api/v1/developer/projects/${cancelProject.body.project.id}/client-connection-requests`)
+      .set("Cookie", developer.cookies)
+      .set("X-CSRF-Token", developer.csrf)
+      .send({ clientId: client.user.id });
+    const canceled = await request(app)
+      .delete(`/api/v1/developer/outgoing-project-requests/${cancelRequest.body.request.id}`)
+      .set("Cookie", developer.cookies)
+      .set("X-CSRF-Token", developer.csrf);
+    expect(canceled.status).toBe(200);
+    expect(canceled.body.request.status).toBe("CANCELED");
+
+    const message = await request(app)
+      .post(`/api/v1/projects/${developerProjectId}/discussion`)
+      .set("Cookie", client.cookies)
+      .set("X-CSRF-Token", client.csrf)
+      .set("Idempotency-Key", `reverse-message-${suffix}`)
+      .send({ content: "Please preserve the confirmed original project scope." });
+    expect(message.status).toBe(201);
+    const sameConversation = await request(app)
+      .get(`/api/v1/projects/${developerProjectId}/discussion`)
+      .set("Cookie", developer.cookies);
+    expect(sameConversation.body.messages).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: message.body.message.id })]),
+    );
+    expect(
+      (await request(app).get(`/api/v1/projects/${developerProjectId}`).set("Cookie", outsider.cookies)).status,
+    ).toBe(404);
   });
 });

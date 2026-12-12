@@ -227,8 +227,6 @@ export function projectsRouter(dependencies: { prisma: PrismaClient }): Router {
         },
       });
       if (!project) throw new AppError("PROJECT_NOT_FOUND", "The requested project could not be found.", 404);
-      if (membership.role === "CLIENT" && project.origin !== "CLIENT")
-        throw new AppError("FORBIDDEN", "Use the Client project view for this project.", 403);
       requireRole(membership.role, ["OWNER", "COLLABORATOR", "CLIENT"]);
       response.json({
         project: {

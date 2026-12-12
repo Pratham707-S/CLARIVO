@@ -94,8 +94,12 @@ export function SettingsWorkspaceClient() {
     setSavingDiscoverability(true);
     setError(null);
     try {
-      const result = await clarivoApi.connections.updateWorkspaceDiscoverability(value);
-      setDiscoverability(result.workspace);
+      await clarivoApi.connections.updateWorkspaceDiscoverability(value);
+      const persisted = await clarivoApi.connections.workspaceDiscoverability();
+      if (persisted.workspace.workspaceDiscoverable !== value) {
+        throw new Error("Workspace visibility did not persist. Refresh and try again.");
+      }
+      setDiscoverability(persisted.workspace);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to update workspace visibility.");
     } finally {

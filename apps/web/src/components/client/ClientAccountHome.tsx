@@ -7,6 +7,7 @@ import { ArrowRight, FolderKanban, Loader2, RefreshCw, Users } from "lucide-reac
 import { clarivoApi, type AuthUser, type ProjectSummary } from "@/lib/api/endpoints";
 import { ClarivoApiError } from "@/lib/api/errors";
 import { ClientShell } from "@/components/client/ClientShell";
+import { ClientProjectAccessRequestsPanel } from "@/components/client/ClientProjectAccessRequestsPanel";
 import { GlassCard, GradientButton } from "@/components/dashboard/glass-primitives";
 
 type DeveloperConnection = Awaited<
@@ -64,6 +65,16 @@ export function ClientAccountHome() {
             <p className="mt-2 text-sm text-[#526080]">Choose a project or start a new conversation with CLARIVO.</p>
           </div>
           <div className="flex gap-2">
+            <Link
+              href={
+                projects[0]
+                  ? `/client/connect-developer?projectId=${encodeURIComponent(projects[0].id)}`
+                  : "/client/connect-developer"
+              }
+              className="inline-flex items-center gap-2 rounded-xl border border-indigo-200 bg-white/85 px-4 py-2.5 text-sm font-semibold text-indigo-700 shadow-sm"
+            >
+              <Users className="h-4 w-4" /> Connect Developer
+            </Link>
             <button
               type="button"
               onClick={() => void load()}
@@ -79,6 +90,8 @@ export function ClientAccountHome() {
             </Link>
           </div>
         </div>
+
+        {!loading && !error ? <ClientProjectAccessRequestsPanel onChanged={() => void load()} /> : null}
 
         {error ? (
           <GlassCard className="p-5" role="alert">
@@ -170,17 +183,18 @@ export function ClientAccountHome() {
                 ) : (
                   <>
                     <p className="text-sm leading-relaxed text-slate-600">
-                      No developer is connected to your account yet. You can search for one from any of your project
-                      workspaces.
+                      No developer is connected to your account yet. Browse discoverable developers at any time.
                     </p>
-                    {projects[0] ? (
-                      <Link
-                        href={`/client/dashboard?projectId=${encodeURIComponent(projects[0].id)}`}
-                        className="mt-3 inline-flex text-sm font-semibold text-indigo-700 underline"
-                      >
-                        Connect a developer to a project
-                      </Link>
-                    ) : null}
+                    <Link
+                      href={
+                        projects[0]
+                          ? `/client/connect-developer?projectId=${encodeURIComponent(projects[0].id)}`
+                          : "/client/connect-developer"
+                      }
+                      className="mt-3 inline-flex text-sm font-semibold text-indigo-700 underline"
+                    >
+                      Browse developers
+                    </Link>
                   </>
                 )}
               </GlassCard>

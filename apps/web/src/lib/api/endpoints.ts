@@ -408,10 +408,22 @@ export const clarivoApi = {
       apiRequest<{
         connections: Array<{ id: string; createdAt: string; client: { id: string; name: string | null } }>;
       }>("/api/v1/developer/client-connections"),
-    searchDevelopers: (query: string) =>
-      apiRequest<{
+    searchDevelopers: (query = "", page = 1, pageSize = 20) => {
+      const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
+      if (query.trim()) params.set("query", query.trim());
+      return apiRequest<{
         developers: Array<{ id: string; displayName: string; workspaceName: string; handle: string | null }>;
-      }>(`/api/v1/client/developers/search?query=${encodeURIComponent(query)}`),
+        page: number;
+        pageSize: number;
+        total: number;
+        hasMore: boolean;
+      }>(`/api/v1/client/developers/search?${params.toString()}`);
+    },
+    createDeveloperProjectRequest: (projectId: string, clientId: string, idempotencyKey: string) =>
+      apiRequest<{ request: { id: string; projectId: string; developerId: string; clientId: string; status: string } }>(
+        `/api/v1/developer/projects/${encodeURIComponent(projectId)}/client-connection-requests`,
+        { method: "POST", body: { clientId }, idempotencyKey },
+      ),
     createProjectRequest: (projectId: string, developerId: string, idempotencyKey: string) =>
       apiRequest<{ request: { id: string; projectId: string; developerId: string; status: string } }>(
         `/api/v1/client/projects/${encodeURIComponent(projectId)}/connection-requests`,
@@ -423,7 +435,7 @@ export const clarivoApi = {
           id: string;
           status: string;
           createdAt: string;
-          project: { id: string; name: string };
+          project: { id: string; name: string; origin: "CLIENT" | "DEVELOPER" };
           developer: { id: string; name: string | null; workspaceName: string | null; workspaceHandle: string | null };
         }>;
       }>("/api/v1/client/connection-requests"),
@@ -432,16 +444,36 @@ export const clarivoApi = {
         `/api/v1/client/connection-requests/${encodeURIComponent(requestId)}`,
         { method: "DELETE" },
       ),
+    decideClientProjectRequest: (requestId: string, decision: "ACCEPTED" | "DECLINED", idempotencyKey: string) =>
+      apiRequest<{ request: { id: string; status: string } }>(
+        `/api/v1/client/connection-requests/${encodeURIComponent(requestId)}/decision`,
+        { method: "POST", body: { decision }, idempotencyKey },
+      ),
     developerRequests: () =>
       apiRequest<{
         requests: Array<{
           id: string;
           status: string;
           createdAt: string;
-          project: { id: string; name: string };
+          project: { id: string; name: string; origin: "CLIENT" | "DEVELOPER" };
           client: { id: string; name: string | null };
         }>;
       }>("/api/v1/developer/connection-requests"),
+    developerOutgoingProjectRequests: () =>
+      apiRequest<{
+        requests: Array<{
+          id: string;
+          status: string;
+          createdAt: string;
+          project: { id: string; name: string; origin: "DEVELOPER" };
+          client: { id: string; name: string | null };
+        }>;
+      }>("/api/v1/developer/outgoing-project-requests"),
+    cancelDeveloperProjectRequest: (requestId: string) =>
+      apiRequest<{ request: { id: string; status: string } }>(
+        `/api/v1/developer/outgoing-project-requests/${encodeURIComponent(requestId)}`,
+        { method: "DELETE" },
+      ),
     decideProjectRequest: (requestId: string, decision: "ACCEPTED" | "DECLINED", idempotencyKey: string) =>
       apiRequest<{ request: { id: string; status: string } }>(
         `/api/v1/developer/connection-requests/${encodeURIComponent(requestId)}/decision`,

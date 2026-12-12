@@ -293,7 +293,7 @@ model ProjectConnectionRequest {
   clientId String
   developerId String
   status ProjectConnectionRequestStatus @default(PENDING)
-  consentedAt DateTime @default(now())
+  consentedAt DateTime?
   resolvedAt DateTime?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

@@ -3,8 +3,8 @@ import { AppError } from "../http/errors.js";
 import { projectMembership } from "./projects.js";
 import { createHash } from "node:crypto";
 
-function publicName(user: { name: string | null; email: string }) {
-  return user.name?.trim() || user.email.split("@")[0] || "Developer";
+function publicName(user: { name: string | null }) {
+  return user.name?.trim() || "Developer";
 }
 
 export async function createClientProject(prisma: PrismaClient, clientId: string, name: string) {
@@ -82,29 +82,74 @@ export async function listDeveloperClientConnections(prisma: PrismaClient, devel
   return connected;
 }
 
-export async function searchDevelopers(prisma: PrismaClient, query: string) {
+export async function searchDevelopers(prisma: PrismaClient, query = "", page = 1, pageSize = 20) {
   const normalized = query.trim();
-  if (normalized.length < 2)
-    throw new AppError("SEARCH_QUERY_TOO_SHORT", "Enter at least two characters to search.", 400);
-  const users = await prisma.user.findMany({
-    where: {
-      role: "DEVELOPER",
-      workspaceDiscoverable: true,
-      OR: [
-        { name: { contains: normalized, mode: "insensitive" } },
-        { workspaceName: { contains: normalized, mode: "insensitive" } },
-        { workspaceHandle: { contains: normalized.toLowerCase(), mode: "insensitive" } },
-      ],
-    },
-    select: { id: true, name: true, email: true, workspaceName: true, workspaceHandle: true },
-    take: 20,
+  const filters = normalized
+    ? [
+        { name: { contains: normalized, mode: "insensitive" as const } },
+        { workspaceName: { contains: normalized, mode: "insensitive" as const } },
+        { workspaceHandle: { contains: normalized, mode: "insensitive" as const } },
+      ]
+    : undefined;
+  const where = { role: "DEVELOPER" as const, workspaceDiscoverable: true, ...(filters ? { OR: filters } : {}) };
+  const [users, total] = await Promise.all([
+    prisma.user.findMany({
+      where,
+      orderBy: [{ workspaceName: "asc" }, { name: "asc" }, { id: "asc" }],
+      select: { id: true, name: true, workspaceName: true, workspaceHandle: true },
+      skip: (page - 1) * pageSize,
+      take: pageSize,
+    }),
+    prisma.user.count({ where }),
+  ]);
+  return {
+    developers: users.map((user) => ({
+      id: user.id,
+      displayName: publicName(user),
+      workspaceName: user.workspaceName ?? publicName(user),
+      handle: user.workspaceHandle,
+    })),
+    page,
+    pageSize,
+    total,
+    hasMore: page * pageSize < total,
+  };
+}
+
+export async function createDeveloperProjectRequest(
+  prisma: PrismaClient,
+  input: { projectId: string; developerId: string; clientId: string },
+) {
+  return prisma.$transaction(async (tx) => {
+    const project = await tx.project.findUnique({ where: { id: input.projectId }, select: { id: true, origin: true } });
+    if (!project || project.origin !== "DEVELOPER")
+      throw new AppError("PROJECT_SHARE_FORBIDDEN", "Choose a project in your Developer workspace.", 404);
+    const owner = await tx.projectMember.findUnique({
+      where: { projectId_userId: { projectId: project.id, userId: input.developerId } },
+    });
+    if (!owner || owner.role !== "OWNER")
+      throw new AppError("PROJECT_SHARE_FORBIDDEN", "Only the project owner can request Client access.", 403);
+    const [client, relationship] = await Promise.all([
+      tx.user.findFirst({ where: { id: input.clientId, role: "CLIENT" }, select: { id: true } }),
+      tx.developerClientConnection.findUnique({
+        where: { developerId_clientId: { developerId: input.developerId, clientId: input.clientId } },
+        select: { status: true },
+      }),
+    ]);
+    if (!client || relationship?.status !== "ACTIVE")
+      throw new AppError("CLIENT_NOT_AVAILABLE", "Choose a Client already connected to your account.", 404);
+    const existing = await tx.projectConnectionRequest.findUnique({
+      where: { projectId_developerId: { projectId: project.id, developerId: input.developerId } },
+    });
+    if (existing?.status === "PENDING" || existing?.status === "ACCEPTED")
+      throw new AppError("CONNECTION_REQUEST_EXISTS", "This project already has an active Client request.", 409);
+    return tx.projectConnectionRequest.upsert({
+      where: { projectId_developerId: { projectId: project.id, developerId: input.developerId } },
+      update: { clientId: client.id, status: "PENDING", consentedAt: null, resolvedAt: null },
+      create: { projectId: project.id, clientId: client.id, developerId: input.developerId, consentedAt: null },
+      select: { id: true, projectId: true, developerId: true, clientId: true, status: true, createdAt: true },
+    });
   });
-  return users.map((user) => ({
-    id: user.id,
-    displayName: publicName(user),
-    workspaceName: user.workspaceName ?? publicName(user),
-    handle: user.workspaceHandle,
-  }));
 }
 
 export async function createProjectConnectionRequest(
@@ -164,7 +209,7 @@ export async function listClientConnectionRequests(prisma: PrismaClient, clientI
     where: { clientId },
     orderBy: { createdAt: "desc" },
     include: {
-      project: { select: { id: true, name: true } },
+      project: { select: { id: true, name: true, origin: true } },
       developer: { select: { id: true, name: true, workspaceName: true, workspaceHandle: true } },
     },
   });
@@ -172,7 +217,18 @@ export async function listClientConnectionRequests(prisma: PrismaClient, clientI
 
 export async function listDeveloperConnectionRequests(prisma: PrismaClient, developerId: string) {
   return prisma.projectConnectionRequest.findMany({
-    where: { developerId },
+    where: { developerId, project: { origin: "CLIENT" } },
+    orderBy: { createdAt: "desc" },
+    include: {
+      project: { select: { id: true, name: true, origin: true } },
+      client: { select: { id: true, name: true } },
+    },
+  });
+}
+
+export async function listDeveloperOutgoingProjectRequests(prisma: PrismaClient, developerId: string) {
+  return prisma.projectConnectionRequest.findMany({
+    where: { developerId, project: { origin: "DEVELOPER" } },
     orderBy: { createdAt: "desc" },
     include: {
       project: { select: { id: true, name: true, origin: true } },
@@ -194,10 +250,24 @@ export async function cancelProjectConnectionRequest(prisma: PrismaClient, reque
   });
 }
 
+export async function cancelDeveloperProjectRequest(prisma: PrismaClient, requestId: string, developerId: string) {
+  const changed = await prisma.projectConnectionRequest.updateMany({
+    where: { id: requestId, developerId, status: "PENDING", project: { origin: "DEVELOPER" } },
+    data: { status: "CANCELED", resolvedAt: new Date() },
+  });
+  if (changed.count !== 1)
+    throw new AppError("CONNECTION_REQUEST_NOT_CANCELABLE", "This request is no longer pending or is not yours.", 409);
+  return prisma.projectConnectionRequest.findUniqueOrThrow({
+    where: { id: requestId },
+    select: { id: true, projectId: true, developerId: true, clientId: true, status: true, resolvedAt: true },
+  });
+}
+
 export async function decideProjectConnectionRequest(
   prisma: PrismaClient,
   requestId: string,
-  developerId: string,
+  actorId: string,
+  actorRole: "DEVELOPER" | "CLIENT",
   decision: "ACCEPTED" | "DECLINED",
 ) {
   return prisma.$transaction(async (tx) => {
@@ -205,42 +275,67 @@ export async function decideProjectConnectionRequest(
       where: { id: requestId },
       include: { project: true },
     });
-    if (!request || request.developerId !== developerId)
-      throw new AppError("CONNECTION_REQUEST_NOT_FOUND", "The project request was not found.", 404);
+    const developerInitiated = request?.project.origin === "DEVELOPER";
+    const authorized =
+      request &&
+      (developerInitiated
+        ? actorRole === "CLIENT" && request.clientId === actorId
+        : actorRole === "DEVELOPER" && request.developerId === actorId);
+    if (!authorized) throw new AppError("CONNECTION_REQUEST_NOT_FOUND", "The project request was not found.", 404);
+    const developerId = request.developerId;
+    const clientId = request.clientId;
+    const validProjectSide = developerInitiated
+      ? request.project.origin === "DEVELOPER" &&
+        Boolean(
+          await tx.projectMember.findFirst({
+            where: { projectId: request.projectId, userId: developerId, role: "OWNER" },
+            select: { userId: true },
+          }),
+        )
+      : request.project.origin === "CLIENT" && request.project.clientOwnerId === clientId;
     if (
-      request.project.origin !== "CLIENT" ||
-      request.project.clientOwnerId !== request.clientId ||
-      !(await tx.user.findFirst({ where: { id: request.clientId, role: "CLIENT" }, select: { id: true } })) ||
+      !validProjectSide ||
+      !(await tx.user.findFirst({ where: { id: clientId, role: "CLIENT" }, select: { id: true } })) ||
       !(await tx.user.findFirst({ where: { id: developerId, role: "DEVELOPER" }, select: { id: true } }))
     )
       throw new AppError("CONNECTION_INVALID", "The project connection is no longer valid.", 409);
     const claimed = await tx.projectConnectionRequest.updateMany({
-      where: { id: requestId, developerId, status: "PENDING" },
-      data: { status: decision, resolvedAt: new Date() },
+      where: {
+        id: requestId,
+        ...(developerInitiated ? { clientId: actorId } : { developerId: actorId }),
+        status: "PENDING",
+      },
+      data: {
+        status: decision,
+        resolvedAt: new Date(),
+        ...(developerInitiated && decision === "ACCEPTED" ? { consentedAt: new Date() } : {}),
+      },
     });
     if (claimed.count !== 1)
       throw new AppError("CONNECTION_REQUEST_RESOLVED", "This project request has already been resolved.", 409);
     if (decision === "DECLINED") {
       return tx.projectConnectionRequest.findUniqueOrThrow({ where: { id: requestId } });
     }
+    const newMemberId = developerInitiated ? clientId : developerId;
+    const newMemberRole = developerInitiated ? ("CLIENT" as const) : ("COLLABORATOR" as const);
     const membership = await tx.projectMember.findUnique({
-      where: { projectId_userId: { projectId: request.projectId, userId: developerId } },
+      where: { projectId_userId: { projectId: request.projectId, userId: newMemberId } },
     });
-    if (membership && !["OWNER", "COLLABORATOR"].includes(membership.role))
-      throw new AppError("FORBIDDEN", "You are not authorized to accept this request.", 403);
+    if (membership && membership.role !== newMemberRole && !(developerInitiated && membership.role === "OWNER"))
+      throw new AppError("FORBIDDEN", "Existing project access cannot be replaced by this request.", 403);
     if (!membership)
       await tx.projectMember.create({
-        data: { projectId: request.projectId, userId: developerId, role: "COLLABORATOR" },
+        data: { projectId: request.projectId, userId: newMemberId, role: newMemberRole },
       });
     const relationshipTokenHash = createHash("sha256")
       .update(`relationship:${developerId}:${request.clientId}`)
       .digest("hex");
     await tx.developerClientConnection.upsert({
-      where: { developerId_clientId: { developerId, clientId: request.clientId } },
+      where: { developerId_clientId: { developerId, clientId } },
       update: { status: "ACTIVE", lastUsedAt: new Date() },
       create: {
         developerId,
-        clientId: request.clientId,
+        clientId,
         tokenHash: relationshipTokenHash,
         status: "ACTIVE",
         lastUsedAt: new Date(),
@@ -252,7 +347,7 @@ export async function decideProjectConnectionRequest(
         projectId: request.projectId,
         actorId: developerId,
         action: "PROJECT_CONNECTION_ACCEPTED",
-        metadata: { requestId, clientId: request.clientId, developerId },
+        metadata: { requestId, clientId, developerId },
       },
     });
     return resolved;

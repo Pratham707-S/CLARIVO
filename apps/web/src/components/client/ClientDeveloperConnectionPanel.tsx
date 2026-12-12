@@ -13,10 +13,12 @@ export function ClientDeveloperConnectionPanel({
   project,
   compact = false,
   collapsed = false,
+  initialOpen = false,
 }: {
   project: ProjectRef;
   compact?: boolean;
   collapsed?: boolean;
+  initialOpen?: boolean;
 }) {
   const [requests, setRequests] = useState<ConnectionRequest[]>([]);
   const [query, setQuery] = useState("");
@@ -30,8 +32,12 @@ export function ClientDeveloperConnectionPanel({
   const [consent, setConsent] = useState(false);
   const [loading, setLoading] = useState(false);
   const [searching, setSearching] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [hasMore, setHasMore] = useState(false);
+  const [page, setPage] = useState(1);
+  const [totalDevelopers, setTotalDevelopers] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(initialOpen);
   const [contactOpen, setContactOpen] = useState(false);
   const [messages, setMessages] = useState<Awaited<ReturnType<typeof clarivoApi.discussion.list>>["messages"]>([]);
   const messagesRef = useRef(messages);
@@ -73,43 +79,76 @@ export function ClientDeveloperConnectionPanel({
   }, [loadRequests, project.id]);
 
   useEffect(() => {
-    const term = query.trim();
-    if (term.length < 2) {
-      setDevelopers([]);
-      setSearching(false);
-      return;
-    }
+    if (!open) return;
     let alive = true;
-    const timer = window.setTimeout(() => {
-      setSearching(true);
-      setError(null);
-      void clarivoApi.connections
-        .searchDevelopers(term)
-        .then((result) => {
-          if (alive) setDevelopers(result.developers);
-        })
-        .catch((err: unknown) => {
-          if (alive) {
-            setDevelopers([]);
-            setError(err instanceof Error ? err.message : "Search failed. Try again.");
-          }
-        })
-        .finally(() => {
-          if (alive) setSearching(false);
-        });
-    }, 250);
+    const term = query.trim();
+    setSearching(true);
+    setLoadingMore(false);
+    const timer = window.setTimeout(
+      () => {
+        setSearching(true);
+        setError(null);
+        void clarivoApi.connections
+          .searchDevelopers(term, 1)
+          .then((result) => {
+            if (alive) {
+              setDevelopers(result.developers);
+              setPage(result.page);
+              setHasMore(result.hasMore);
+              setTotalDevelopers(result.total);
+              setSelected(null);
+            }
+          })
+          .catch((err: unknown) => {
+            if (alive) {
+              setDevelopers([]);
+              setHasMore(false);
+              setError(err instanceof Error ? err.message : "Search failed. Try again.");
+            }
+          })
+          .finally(() => {
+            if (alive) setSearching(false);
+          });
+      },
+      term ? 250 : 0,
+    );
     return () => {
       alive = false;
       window.clearTimeout(timer);
     };
-  }, [query]);
+  }, [open, query]);
+
+  async function loadMoreDevelopers() {
+    if (loadingMore || !hasMore) return;
+    setLoadingMore(true);
+    setError(null);
+    try {
+      const result = await clarivoApi.connections.searchDevelopers(query, page + 1);
+      setDevelopers((current) => [
+        ...current,
+        ...result.developers.filter((item) => !current.some((old) => old.id === item.id)),
+      ]);
+      setPage(result.page);
+      setHasMore(result.hasMore);
+      setTotalDevelopers(result.total);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load more developers.");
+    } finally {
+      setLoadingMore(false);
+    }
+  }
 
   const current = useMemo(
-    () => requests.find((request) => request.status === "PENDING" || request.status === "ACCEPTED") ?? requests[0],
+    () =>
+      requests.find((request) => request.project.origin === "CLIENT" && request.status === "PENDING") ??
+      requests.find((request) => request.status === "ACCEPTED") ??
+      requests.find((request) => request.project.origin === "CLIENT") ??
+      requests[0],
     [requests],
   );
   const accepted = current?.status === "ACCEPTED";
-  const pending = current?.status === "PENDING";
+  const pending = current?.status === "PENDING" && current.project.origin === "CLIENT";
+  const incomingPending = current?.status === "PENDING" && current.project.origin === "DEVELOPER";
 
   useEffect(() => {
     if (!contactOpen || !accepted) return;
@@ -230,6 +269,10 @@ export function ClientDeveloperConnectionPanel({
         Contact Developer
       </button>
     </div>
+  ) : incomingPending ? (
+    <div className="text-sm font-semibold text-indigo-800">
+      A developer requested access. Review it in My Workspace.
+    </div>
   ) : pending ? (
     <div className="flex flex-wrap items-center gap-2 text-sm">
       <span className="font-semibold text-indigo-800">Request sent · Awaiting acceptance</span>
@@ -347,7 +390,9 @@ export function ClientDeveloperConnectionPanel({
                 <h2 id="developer-search-title" className="text-lg font-bold text-slate-900">
                   Add My Developer
                 </h2>
-                <p className="mt-1 text-sm text-slate-600">Search by a developer, workspace or unique handle.</p>
+                <p className="mt-1 text-sm text-slate-600">
+                  Browse available developers, or filter by name or workspace.
+                </p>
               </div>
               <button
                 type="button"
@@ -374,9 +419,11 @@ export function ClientDeveloperConnectionPanel({
             </label>
             {searching ? (
               <p className="py-4 text-sm text-slate-500">Searching public workspaces…</p>
-            ) : query.trim().length >= 2 && developers.length === 0 && !error ? (
+            ) : developers.length === 0 && !error ? (
               <p className="py-4 text-sm text-slate-500">
-                No discoverable workspaces matched. Check the spelling or try a handle.
+                {query.trim()
+                  ? "No available developers matched this filter."
+                  : "No developers are available to connect yet."}
               </p>
             ) : null}
             {query.trim().length < 2 && connectedDevelopers.length > 0 ? (
@@ -400,23 +447,39 @@ export function ClientDeveloperConnectionPanel({
                 ))}
               </div>
             ) : null}
-            <div className="mt-3 max-h-52 space-y-2 overflow-y-auto">
+            <div className="mt-3 max-h-64 space-y-2 overflow-y-auto">
               {developers.map((developer) => (
-                <button
+                <div
                   key={developer.id}
-                  type="button"
-                  onClick={() => setSelected(developer.id)}
-                  className={`w-full rounded-xl border p-3 text-left ${selected === developer.id ? "border-indigo-400 bg-indigo-50" : "border-slate-200 bg-white"}`}
+                  className={`flex items-center justify-between gap-3 rounded-xl border p-3 ${selected === developer.id ? "border-indigo-400 bg-indigo-50" : "border-slate-200 bg-white"}`}
                 >
-                  <span className="block font-semibold text-slate-900">{developer.workspaceName}</span>
-                  <span className="text-xs text-slate-600">
-                    {developer.displayName}
-                    {developer.handle ? ` · @${developer.handle}` : ""}
-                  </span>
-                  {selected === developer.id ? <Check className="float-right -mt-5 h-4 w-4 text-indigo-600" /> : null}
-                </button>
+                  <div className="min-w-0">
+                    <span className="block truncate font-semibold text-slate-900">{developer.workspaceName}</span>
+                    <span className="text-xs text-slate-600">
+                      {developer.displayName}
+                      {developer.handle ? ` · @${developer.handle}` : ""}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelected(developer.id)}
+                    className="shrink-0 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white"
+                  >
+                    {selected === developer.id ? "Selected" : "Connect"}
+                  </button>
+                </div>
               ))}
             </div>
+            {hasMore ? (
+              <button
+                type="button"
+                onClick={() => void loadMoreDevelopers()}
+                disabled={loadingMore || searching}
+                className="mt-2 w-full rounded-lg border border-indigo-200 bg-white px-3 py-2 text-sm font-semibold text-indigo-700 disabled:opacity-50"
+              >
+                {loadingMore ? "Loading…" : `Load more (${developers.length} of ${totalDevelopers})`}
+              </button>
+            ) : null}
             <label className="mt-4 flex items-start gap-2 rounded-xl bg-indigo-50/80 p-3 text-xs leading-relaxed text-slate-700">
               <input
                 type="checkbox"

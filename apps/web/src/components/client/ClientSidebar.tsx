@@ -16,6 +16,7 @@ import {
   PanelLeftOpen,
   ShieldCheck,
   Sparkles,
+  UserRoundPlus,
 } from "lucide-react";
 import { ClarivoLogo } from "@/components/shared/ClarivoLogo";
 import { clarivoApi } from "@/lib/api/endpoints";
@@ -37,6 +38,7 @@ export interface ClientSidebarProps {
 
 const navItems = [
   { href: "/client/home", label: "My Workspace", icon: FolderKanban },
+  { href: "/client/connect-developer", label: "Connect Developer", icon: UserRoundPlus },
   { href: "/client/interview", label: "AI Discovery", icon: Sparkles },
   { href: "/client/dashboard", label: "Project Overview", icon: LayoutDashboard },
   { href: "/client/actions", label: "Your Next Steps", icon: BellDot, showBadge: true },

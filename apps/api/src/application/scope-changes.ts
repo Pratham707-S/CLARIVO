@@ -90,6 +90,12 @@ export async function reviewScopeChangeRequest(
           include: { affectedRequirement: true, sourceMessage: true },
         });
         if (!current) throw new AppError("SCOPE_CHANGE_NOT_FOUND", "The scope change request was not found.", 404);
+        if (input.decision === "ACCEPTED" && !current.impact)
+          throw new AppError(
+            "SCOPE_IMPACT_REQUIRED",
+            "A grounded impact assessment is required before approving this change.",
+            409,
+          );
         const claimed = await tx.scopeChangeRequest.updateMany({
           where: { id: current.id, projectId: input.projectId, status: "PENDING" },
           data: { status: input.decision, reviewedById: input.developerId, reviewedAt: new Date() },

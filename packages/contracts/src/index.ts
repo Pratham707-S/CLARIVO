@@ -44,9 +44,7 @@ export const WorkspaceDiscoverabilitySchema = z
   })
   .refine(
     (value) =>
-      value.discoverable !== undefined ||
-      value.workspaceName !== undefined ||
-      value.workspaceHandle !== undefined,
+      value.discoverable !== undefined || value.workspaceName !== undefined || value.workspaceHandle !== undefined,
     { message: "Provide at least one workspace field to update." },
   );
 export const CreateProjectConnectionRequestSchema = z.object({
@@ -61,6 +59,34 @@ export const CreateScopeChangeRequestSchema = z.object({
   requestedChange: z.string().trim().min(10).max(2000),
   explanation: z.string().trim().max(1000).optional(),
   affectedRequirementId: z.string().min(1).optional(),
+});
+export const ScopeChangeImpactSchema = z.object({
+  sourceMessageId: z.string().min(1),
+  evidenceQuotation: z.string().min(1).max(1000),
+  summary: z.string().min(1).max(1000),
+  affectedRequirementIds: z.array(z.string().min(1)).max(100),
+  affectedModules: z.array(z.string().min(1).max(200)).max(50),
+  affectedTechnicalPlanIds: z.array(z.string().min(1)).max(50),
+  deliveryConstraints: z.array(z.string().min(1).max(500)).max(50),
+});
+export const ScopeChangeRequestViewSchema = z.object({
+  id: z.string(),
+  projectId: z.string(),
+  requestedById: z.string(),
+  requestedChange: z.string(),
+  explanation: z.string().nullable(),
+  status: z.string(),
+  affectedRequirementId: z.string().nullable(),
+  sourceMessageId: z.string().nullable(),
+  reviewedById: z.string().nullable(),
+  createdAt: z.string().or(z.date()),
+  reviewedAt: z.string().or(z.date()).nullable(),
+  updatedAt: z.string().or(z.date()),
+  impact: ScopeChangeImpactSchema.nullable(),
+  affectedRequirement: z.object({ id: z.string(), description: z.string(), version: z.number().int() }).nullable(),
+  sourceMessage: z
+    .object({ id: z.string(), content: z.string(), createdAt: z.string().or(z.date()), channel: z.string() })
+    .nullable(),
 });
 export const ReviewScopeChangeRequestSchema = z.object({ decision: z.enum(["ACCEPTED", "REJECTED"]) });
 export const DemoDeveloperSessionResponseSchema = z.object({
@@ -183,6 +209,54 @@ export const AIRequirementSchema = z.object({
   dependencyCandidates: z.array(DependencyCandidateSchema).default([]),
   contradictionCandidates: z.array(z.string().max(500)).default([]),
 });
+export const RequirementIntelligenceSchema = z.object({
+  contradictions: z
+    .array(
+      z.object({
+        kind: z.enum(["CONTRADICTION", "REVISION"]),
+        requirementId: z.string().min(1),
+        proposedDescription: z.string().max(2000).nullable(),
+        sourceMessageId: z.string().min(1),
+        evidenceQuotation: z.string().min(1).max(1000),
+        rationale: z.string().min(1).max(1000),
+      }),
+    )
+    .max(100)
+    .default([]),
+  dependencies: z
+    .array(
+      z.object({
+        fromRequirementId: z.string().min(1),
+        toRequirementId: z.string().min(1),
+        sourceMessageId: z.string().min(1),
+        evidenceQuotation: z.string().min(1).max(1000),
+        rationale: z.string().min(1).max(1000),
+      }),
+    )
+    .max(200)
+    .default([]),
+  scopeImpacts: z.array(ScopeChangeImpactSchema).max(100).default([]),
+  facts: z
+    .array(
+      z.object({
+        kind: z.enum([
+          "BUDGET",
+          "TIMELINE",
+          "SCALE",
+          "AUDIENCE",
+          "CONSTRAINT",
+          "EXCLUSION",
+          "FUTURE_SCOPE",
+          "BUSINESS_RULE",
+        ]),
+        value: z.string().min(1).max(500),
+        sourceMessageId: z.string().min(1),
+        evidenceQuotation: z.string().min(1).max(1000),
+      }),
+    )
+    .max(200)
+    .default([]),
+});
 export const AnalysisOutputSchema = z.object({
   projectObjective: z.string().max(2000).nullable(),
   requirements: z.array(AIRequirementSchema).max(200),
@@ -196,6 +270,7 @@ export const AnalysisOutputSchema = z.object({
     .max(100),
   clientResponsibilities: z.array(z.string().max(500)).max(100),
   scopeAmbiguities: z.array(z.string().max(500)).max(100),
+  intelligence: RequirementIntelligenceSchema.default({}),
   briefDraft: z.object({
     objective: z.string().max(2000).nullable(),
     scope: z.array(z.string().max(500)).max(100),
@@ -204,6 +279,15 @@ export const AnalysisOutputSchema = z.object({
     clientResponsibilities: z.array(z.string().max(500)).max(100),
     unresolvedDecisions: z.array(z.string().max(500)).max(100),
   }),
+});
+export const ProjectIntelligenceViewSchema = z.object({
+  analysisRunId: z.string(),
+  requestHash: z.string(),
+  sourceMessageCount: z.number().int().nonnegative(),
+  generatedAt: z.string().or(z.date()),
+  result: RequirementIntelligenceSchema,
+  openConflicts: z.number().int().nonnegative(),
+  proposedDependencies: z.number().int().nonnegative(),
 });
 export const RequirementViewSchema = z.object({
   id: z.string(),

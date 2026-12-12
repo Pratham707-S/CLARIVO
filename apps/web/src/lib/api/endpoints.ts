@@ -4,7 +4,10 @@ import type {
   GuestAnalysisRequestSchema,
   GuestAnalysisResponseSchema,
   HealthResponseSchema,
+  ProjectIntelligenceViewSchema,
   ReadinessResponseSchema,
+  ScopeChangeImpactSchema,
+  ScopeChangeRequestViewSchema,
 } from "@clarivo/contracts";
 import { apiRequest } from "./client";
 import { clearStoredIntakeSession } from "@/lib/client/intake-session-store";
@@ -15,6 +18,9 @@ export type GuestAnalysisInput = (typeof GuestAnalysisRequestSchema)["_output"];
 export type GuestAnalysisResult = (typeof GuestAnalysisResponseSchema)["_output"];
 export type HealthStatus = (typeof HealthResponseSchema)["_output"];
 export type ReadinessStatus = (typeof ReadinessResponseSchema)["_output"];
+export type ProjectIntelligence = (typeof ProjectIntelligenceViewSchema)["_output"];
+export type ScopeChangeImpact = (typeof ScopeChangeImpactSchema)["_output"];
+export type ScopeChangeRequestView = (typeof ScopeChangeRequestViewSchema)["_output"];
 
 export interface AuthUser {
   id: string;
@@ -547,33 +553,31 @@ export const clarivoApi = {
   },
   scopeChanges: {
     list: (projectId: string) =>
-      apiRequest<{
-        requests: Array<{
-          id: string;
-          requestedChange: string;
-          explanation: string | null;
-          status: string;
-          createdAt: string;
-          reviewedAt: string | null;
-          affectedRequirement: { id: string; description: string; version: number } | null;
-          sourceMessage: { id: string; content: string; createdAt: string; channel: string } | null;
-        }>;
-      }>(`/api/v1/projects/${encodeURIComponent(projectId)}/scope-changes`),
+      apiRequest<{ requests: ScopeChangeRequestView[] }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/scope-changes`,
+      ),
     create: (
       projectId: string,
       body: { requestedChange: string; explanation?: string; affectedRequirementId?: string },
       idempotencyKey: string,
     ) =>
-      apiRequest<{ request: unknown }>(`/api/v1/projects/${encodeURIComponent(projectId)}/scope-changes`, {
-        method: "POST",
-        body,
-        idempotencyKey,
-      }),
+      apiRequest<{ request: ScopeChangeRequestView }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/scope-changes`,
+        {
+          method: "POST",
+          body,
+          idempotencyKey,
+        },
+      ),
     review: (projectId: string, requestId: string, decision: "ACCEPTED" | "REJECTED") =>
       apiRequest<{ requestId: string; status: string; revisedRequirement: unknown }>(
         `/api/v1/projects/${encodeURIComponent(projectId)}/scope-changes/${encodeURIComponent(requestId)}/review`,
         { method: "POST", body: { decision } },
       ),
+  },
+  intelligence: {
+    get: (projectId: string) =>
+      apiRequest<ProjectIntelligence>(`/api/v1/projects/${encodeURIComponent(projectId)}/intelligence`),
   },
   projects: {
     list: (signal?: AbortSignal, portal: ProjectPortal = "developer") =>

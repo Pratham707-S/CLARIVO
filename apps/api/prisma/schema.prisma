@@ -324,6 +324,7 @@ model ScopeChangeRequest {
   requestedById String
   requestedChange String
   explanation String?
+  impact Json?
   status String @default("PENDING")
   affectedRequirementId String?
   sourceMessageId String? @unique
@@ -409,6 +410,7 @@ model AnalysisRun {
   idempotencyKey  String
   activeProjectId String?       @unique
   errorCode       String?
+  intelligence    Json?
   createdAt       DateTime      @default(now())
   startedAt       DateTime?
   completedAt     DateTime?

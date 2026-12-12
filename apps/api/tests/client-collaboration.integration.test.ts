@@ -6,23 +6,50 @@ import { MockAIProvider } from "../src/integrations/ai/mock.js";
 import { assertSafeDestructiveTestDatabase } from "./test-database-safety.js";
 
 const prisma = createPrismaClient();
+const baseMockProvider = new MockAIProvider({
+  projectObjective: "Private client project",
+  requirements: [],
+  clarificationQuestions: [],
+  clientResponsibilities: [],
+  scopeAmbiguities: [],
+  briefDraft: {
+    objective: "Private client project",
+    scope: [],
+    deliverables: [],
+    nonFunctionalRequirements: [],
+    clientResponsibilities: [],
+    unresolvedDecisions: [],
+  },
+});
 const app = createApp({
   prisma,
-  aiProvider: new MockAIProvider({
-    projectObjective: "Private client project",
-    requirements: [],
-    clarificationQuestions: [],
-    clientResponsibilities: [],
-    scopeAmbiguities: [],
-    briefDraft: {
-      objective: "Private client project",
-      scope: [],
-      deliverables: [],
-      nonFunctionalRequirements: [],
-      clientResponsibilities: [],
-      unresolvedDecisions: [],
+  aiProvider: {
+    async analyze(input) {
+      const output = await baseMockProvider.analyze(input);
+      const scopeMessage = input.messages.find((message) => message.channel === "scope-change");
+      return {
+        ...output,
+        intelligence: {
+          contradictions: [],
+          dependencies: [],
+          facts: [],
+          scopeImpacts: scopeMessage
+            ? [
+                {
+                  sourceMessageId: scopeMessage.id,
+                  evidenceQuotation: scopeMessage.content,
+                  summary: "Test assessment based on the submitted scope-change evidence.",
+                  affectedRequirementIds: input.existingRequirements?.map((item) => item.id) ?? [],
+                  affectedModules: [],
+                  affectedTechnicalPlanIds: [],
+                  deliveryConstraints: [],
+                },
+              ]
+            : [],
+        },
+      };
     },
-  }),
+  },
 });
 
 function cookieHeader(response: request.Response) {
@@ -383,6 +410,11 @@ describe("independent client project collaboration", () => {
       .send({ requestedChange, affectedRequirementId: requirement.id, explanation: "We need weekly bookings." });
     expect(scopeRequest.status, JSON.stringify(scopeRequest.body)).toBe(201);
     expect(scopeRequest.body.request.status).toBe("PENDING");
+    expect(scopeRequest.body.request.impact).toMatchObject({
+      sourceMessageId: scopeRequest.body.request.sourceMessageId,
+      affectedRequirementIds: [requirement.id],
+      summary: expect.any(String),
+    });
     const pendingHistory = await request(app)
       .get(`/api/v1/projects/${projectId}/scope-changes`)
       .set("Cookie", developer.cookies);

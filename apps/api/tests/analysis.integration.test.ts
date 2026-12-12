@@ -57,7 +57,11 @@ const validOutput = (messageId: string, otherMessageId: string, content: string)
 
 class MutableProvider implements AIProvider {
   constructor(public output: AnalysisOutput | unknown) {}
-  async analyze(_input: AIAnalysisInput): Promise<AnalysisOutput> {
+  lastInput: AIAnalysisInput | undefined;
+  beforeReturn?: () => Promise<void>;
+  async analyze(input: AIAnalysisInput): Promise<AnalysisOutput> {
+    this.lastInput = input;
+    await this.beforeReturn?.();
     return this.output as AnalysisOutput;
   }
 }
@@ -192,6 +196,183 @@ describe("AI requirement intelligence", () => {
     expect(preserved.body.brief.manuallyEdited).toBe(true);
   });
 
+  it("validates and persists labelled requirement intelligence against project evidence and IDs", async () => {
+    const provider = new MutableProvider({} as AnalysisOutput);
+    const app = createApp({ prisma, aiProvider: provider });
+    const owner = await register(app, `intelligence-${Date.now()}@example.com`);
+    const initialText = "Customers can sign in. Staff can update inventory.";
+    const project = await projectWithMessage(
+      owner.agent,
+      owner.csrf,
+      "Evidence-backed planning",
+      initialText,
+      "intelligence-1",
+    );
+    const candidate = (description: string, quote: string): AnalysisOutput["requirements"][number] => ({
+      description,
+      category: "FUNCTIONAL",
+      classification: "CONFIRMED",
+      evidence: [
+        {
+          sourceMessageId: project.messageId,
+          quotation: quote,
+          startOffset: initialText.indexOf(quote),
+          endOffset: initialText.indexOf(quote) + quote.length,
+        },
+      ],
+      unresolvedDecisions: [],
+      dependencyCandidates: [],
+      contradictionCandidates: [],
+    });
+    provider.output = {
+      ...validOutput(project.messageId, project.messageId, initialText),
+      requirements: [
+        candidate("Customers can sign in.", "Customers can sign in."),
+        candidate("Staff can update inventory.", "Staff can update inventory."),
+      ],
+    } satisfies AnalysisOutput;
+    const initial = await owner.agent
+      .post(`/api/v1/projects/${project.projectId}/analysis`)
+      .set("x-csrf-token", owner.csrf)
+      .set("idempotency-key", "intelligence-first")
+      .send({});
+    expect(initial.status).toBe(201);
+    const storedRequirements = await prisma.requirement.findMany({
+      where: { projectId: project.projectId },
+      orderBy: { createdAt: "asc" },
+    });
+    const loginRequirement = storedRequirements.find(
+      (requirement) => requirement.description === "Customers can sign in.",
+    )!;
+    const inventoryRequirement = storedRequirements.find(
+      (requirement) => requirement.description === "Staff can update inventory.",
+    )!;
+
+    const changeText =
+      "Remove account login in this release; order fulfilment depends on stock checks. Delivery must launch within 21 days.";
+    const changeMessage = await owner.agent
+      .post(`/api/v1/projects/${project.projectId}/messages`)
+      .set("x-csrf-token", owner.csrf)
+      .set("idempotency-key", "intelligence-change-message")
+      .send({ content: changeText, channel: "website" });
+    expect(changeMessage.status).toBe(201);
+    const sourceMessageId = changeMessage.body.message.id as string;
+    const quote = "Remove account login in this release";
+    await prisma.scopeChangeRequest.create({
+      data: { projectId: project.projectId, requestedById: owner.id, requestedChange: changeText, sourceMessageId },
+    });
+    provider.output = {
+      ...validOutput(project.messageId, project.messageId, initialText),
+      requirements: [
+        {
+          description: "Customers can check out as guests without signing in.",
+          category: "FUNCTIONAL",
+          classification: "CONFIRMED",
+          evidence: [
+            {
+              sourceMessageId,
+              quotation: quote,
+              startOffset: changeText.indexOf(quote),
+              endOffset: changeText.indexOf(quote) + quote.length,
+            },
+          ],
+          unresolvedDecisions: [],
+          dependencyCandidates: [],
+          contradictionCandidates: [],
+        },
+      ],
+      clarificationQuestions: [{ question: "What delivery deadline should apply?", priority: "LOW" }],
+      intelligence: {
+        contradictions: [
+          {
+            kind: "REVISION",
+            requirementId: loginRequirement.id,
+            proposedDescription: "Customers can check out as guests without signing in.",
+            sourceMessageId,
+            evidenceQuotation: quote,
+            rationale: "The client explicitly replaces the earlier login scope for this release.",
+          },
+        ],
+        dependencies: [
+          {
+            fromRequirementId: loginRequirement.id,
+            toRequirementId: inventoryRequirement.id,
+            sourceMessageId,
+            evidenceQuotation: "order fulfilment depends on stock checks",
+            rationale: "The message explicitly describes inventory as a prerequisite.",
+          },
+        ],
+        scopeImpacts: [
+          {
+            sourceMessageId,
+            evidenceQuotation: "Delivery must launch within 21 days",
+            summary: "Removing sign-in and setting a short delivery target may affect the delivery plan.",
+            affectedRequirementIds: [loginRequirement.id, "foreign-requirement-id"],
+            affectedModules: ["Unpersisted Module"],
+            affectedTechnicalPlanIds: ["foreign-plan-id"],
+            deliveryConstraints: ["within 21 days", "within 6 months"],
+          },
+        ],
+        facts: [
+          { kind: "TIMELINE", value: "21 days", sourceMessageId, evidenceQuotation: "within 21 days" },
+          { kind: "BUDGET", value: "₹1,00,000", sourceMessageId, evidenceQuotation: "Budget is ₹1,00,000" },
+        ],
+      },
+    } satisfies AnalysisOutput;
+    const revised = await owner.agent
+      .post(`/api/v1/projects/${project.projectId}/analysis`)
+      .set("x-csrf-token", owner.csrf)
+      .set("idempotency-key", "intelligence-revision")
+      .send({});
+    expect(revised.status).toBe(201);
+    expect(provider.lastInput?.existingRequirements?.map((requirement) => requirement.id)).toContain(
+      loginRequirement.id,
+    );
+
+    const intelligenceRun = await prisma.analysisRun.findUniqueOrThrow({ where: { id: revised.body.analysisRunId } });
+    const intelligence = intelligenceRun.intelligence as AnalysisOutput["intelligence"];
+    expect(intelligence.contradictions).toHaveLength(1);
+    expect(intelligence.contradictions[0]?.proposedDescription).toBe(
+      "Customers can check out as guests without signing in.",
+    );
+    expect(await prisma.requirement.findUniqueOrThrow({ where: { id: loginRequirement.id } })).toMatchObject({
+      description: "Customers can sign in.",
+      version: 1,
+    });
+    expect(intelligence.dependencies).toHaveLength(1);
+    expect(intelligence.scopeImpacts[0]).toMatchObject({
+      affectedRequirementIds: [loginRequirement.id],
+      affectedModules: [],
+      affectedTechnicalPlanIds: [],
+      deliveryConstraints: ["within 21 days"],
+    });
+    expect(intelligence.facts).toHaveLength(1);
+    expect(await prisma.requirementConflict.count({ where: { projectId: project.projectId, status: "OPEN" } })).toBe(0);
+    expect(
+      await prisma.requirementDependency.count({
+        where: {
+          projectId: project.projectId,
+          fromRequirementId: loginRequirement.id,
+          toRequirementId: inventoryRequirement.id,
+          status: "PROPOSED",
+        },
+      }),
+    ).toBe(1);
+    const persistedScopeChange = await prisma.scopeChangeRequest.findUniqueOrThrow({ where: { sourceMessageId } });
+    expect(persistedScopeChange.impact).toMatchObject({
+      summary: "Removing sign-in and setting a short delivery target may affect the delivery plan.",
+    });
+    const intelligenceResponse = await owner.agent.get(`/api/v1/projects/${project.projectId}/intelligence`);
+    expect(intelligenceResponse.status).toBe(200);
+    expect(intelligenceResponse.body.result.facts).toHaveLength(1);
+    const clarification = (
+      await owner.agent.get(`/api/v1/projects/${project.projectId}/clarifications`)
+    ).body.clarifications.find(
+      (item: { question: string }) => item.question === "What delivery deadline should apply?",
+    );
+    expect(clarification.priority).toBe("HIGH");
+  });
+
   it("rejects invalid AI output, provider failures, unauthorized access, and concurrent duplicates", async () => {
     const invalidProvider = new MutableProvider({ invalid: true });
     const app = createApp({ prisma, aiProvider: invalidProvider });
@@ -257,5 +438,36 @@ describe("AI requirement intelligence", () => {
       .send({});
     expect(timeout.status).toBe(503);
     expect(timeout.body.error.code).toBe("AI_TIMEOUT");
+  });
+
+  it("rejects analysis when a requirement revision changes while Gemini is processing", async () => {
+    const provider = new MutableProvider({} as AnalysisOutput);
+    const app = createApp({ prisma, aiProvider: provider });
+    const owner = await register(app, `stale-analysis-${Date.now()}@example.com`);
+    const source = "Customers can reserve a table online.";
+    const project = await projectWithMessage(owner.agent, owner.csrf, "Stale analysis", source, "stale-analysis");
+    provider.output = validOutput(project.messageId, project.messageId, source);
+    const first = await owner.agent
+      .post(`/api/v1/projects/${project.projectId}/analysis`)
+      .set("x-csrf-token", owner.csrf)
+      .set("idempotency-key", "stale-analysis-initial")
+      .send({});
+    expect(first.status).toBe(201);
+
+    const requirement = await prisma.requirement.findFirstOrThrow({ where: { projectId: project.projectId } });
+    provider.beforeReturn = async () => {
+      await prisma.requirement.update({
+        where: { id: requirement.id },
+        data: { version: { increment: 1 } },
+      });
+    };
+    const stale = await owner.agent
+      .post(`/api/v1/projects/${project.projectId}/analysis`)
+      .set("x-csrf-token", owner.csrf)
+      .set("idempotency-key", "stale-analysis-concurrent-revision")
+      .send({});
+    expect(stale.status).toBe(409);
+    expect(stale.body.error.code).toBe("ANALYSIS_STALE");
+    expect(await prisma.analysisRun.count({ where: { projectId: project.projectId, status: "SUCCEEDED" } })).toBe(1);
   });
 });

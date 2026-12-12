@@ -5,6 +5,9 @@ export type AnalysisSourceMessage = { id: string; content: string; channel: stri
 export type AIAnalysisInput = {
   projectId: string;
   messages: AnalysisSourceMessage[];
+  existingRequirements?: Array<{ id: string; version: number; description: string; classification: string }>;
+  technicalPlans?: Array<{ id: string; modules: string[]; requirementIds: string[] }>;
+  openClarifications?: Array<{ question: string; priority: string }>;
 };
 
 export type AIInterviewInput = {

@@ -403,7 +403,7 @@ export async function createDependency(
   return dependency;
 }
 
-export async function recomputeBlockers(prisma: PrismaClient, input: { projectId: string; userId: string }) {
+export async function recomputeBlockers(prisma: PrismaClient, input: { projectId: string; userId?: string }) {
   return prisma.$transaction(async (transaction) => {
     await transaction.projectBlocker.deleteMany({ where: { projectId: input.projectId, status: "OPEN" } });
     const requirements = await transaction.requirement.findMany({ where: { projectId: input.projectId } });
@@ -434,7 +434,7 @@ export async function recomputeBlockers(prisma: PrismaClient, input: { projectId
     await transaction.auditEvent.create({
       data: {
         projectId: input.projectId,
-        actorId: input.userId,
+        actorId: input.userId ?? null,
         action: "BLOCKERS_RECOMPUTED",
         metadata: { count: blockers.length },
       },

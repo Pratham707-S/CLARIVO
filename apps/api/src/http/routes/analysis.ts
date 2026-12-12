@@ -4,7 +4,12 @@ import { z } from "zod";
 import { analyzeGuestRequest, runProjectAnalysis } from "../../application/analysis.js";
 import { ensureCanonicalBriefDraft } from "../../application/brief.js";
 import { reconcileProjectClarifications } from "../../application/clarification-reconciliation.js";
-import { GuestAnalysisRequestSchema, GuestAnalysisResponseSchema } from "@clarivo/contracts";
+import {
+  GuestAnalysisRequestSchema,
+  GuestAnalysisResponseSchema,
+  ProjectIntelligenceViewSchema,
+  RequirementIntelligenceSchema,
+} from "@clarivo/contracts";
 import { projectMembership, requireRole } from "../../application/projects.js";
 import { type AIProvider } from "../../integrations/ai/provider.js";
 import { requireAuth, requireCsrf } from "../auth.js";
@@ -40,6 +45,39 @@ export function analysisRouter(dependencies: { prisma: PrismaClient; provider: A
       if (!key) throw new AppError("IDEMPOTENCY_KEY_REQUIRED", "An Idempotency-Key header is required.", 400);
       const result = await runProjectAnalysis(dependencies, { projectId, idempotencyKey: key });
       response.status(201).json(result);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get("/api/v1/projects/:projectId/intelligence", async (request, response, next) => {
+    try {
+      const projectId = readParam(request.params.projectId);
+      const membership = await projectMembership(dependencies.prisma, projectId, request.user!.id);
+      requireRole(membership.role, ["OWNER", "COLLABORATOR", "CLIENT"]);
+      const latest = await dependencies.prisma.analysisRun.findFirst({
+        where: { projectId, status: "SUCCEEDED" },
+        orderBy: { completedAt: "desc" },
+        select: { id: true, requestHash: true, completedAt: true, createdAt: true, intelligence: true },
+      });
+      if (!latest)
+        throw new AppError("INTELLIGENCE_NOT_AVAILABLE", "Run project analysis before requesting intelligence.", 404);
+      const [sourceMessageCount, openConflicts, proposedDependencies] = await Promise.all([
+        dependencies.prisma.sourceMessage.count({ where: { projectId } }),
+        dependencies.prisma.requirementConflict.count({ where: { projectId, status: "OPEN" } }),
+        dependencies.prisma.requirementDependency.count({ where: { projectId, status: "PROPOSED" } }),
+      ]);
+      response.json(
+        ProjectIntelligenceViewSchema.parse({
+          analysisRunId: latest.id,
+          requestHash: latest.requestHash,
+          sourceMessageCount,
+          generatedAt: latest.completedAt ?? latest.createdAt,
+          result: RequirementIntelligenceSchema.parse(latest.intelligence ?? {}),
+          openConflicts,
+          proposedDependencies,
+        }),
+      );
     } catch (error) {
       next(error);
     }

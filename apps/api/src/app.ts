@@ -44,7 +44,10 @@ export function createApp(
       response.setHeader("Access-Control-Allow-Origin", origin);
       response.setHeader("Access-Control-Allow-Credentials", "true");
       response.setHeader("Vary", "Origin");
-      response.setHeader("Access-Control-Allow-Headers", "Content-Type, X-CSRF-Token, Idempotency-Key, X-Clarivo-Portal");
+      response.setHeader(
+        "Access-Control-Allow-Headers",
+        "Content-Type, X-CSRF-Token, Idempotency-Key, X-Clarivo-Portal",
+      );
       response.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
     }
     if (request.method === "OPTIONS") return response.status(204).send();
@@ -55,7 +58,7 @@ export function createApp(
   app.use(authRouter({ prisma, secureCookies: env.NODE_ENV === "production" }));
   app.use(invitationsRouter({ prisma, secureCookies: env.NODE_ENV === "production" }));
   app.use(connectionsRouter({ prisma, secureCookies: env.NODE_ENV === "production" }));
-  app.use(scopeChangesRouter({ prisma }));
+  app.use(scopeChangesRouter({ prisma, provider }));
   app.use(projectsRouter({ prisma }));
   app.use(analysisRouter({ prisma, provider, model: env.GEMINI_MODEL }));
   app.use(technicalPlanningRouter({ prisma, provider, model: env.GEMINI_MODEL }));

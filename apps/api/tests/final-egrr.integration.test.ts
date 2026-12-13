@@ -106,6 +106,10 @@ beforeAll(async () => {
   await prisma.requirementDependency.deleteMany();
   await prisma.requirementConflict.deleteMany();
   await prisma.requirementVersion.deleteMany();
+  await prisma.executionTaskDependency.deleteMany();
+  await prisma.executionMilestoneRequirement.deleteMany();
+  await prisma.executionTaskRequirement.deleteMany();
+  await prisma.executionPlanRequirement.deleteMany();
   await prisma.requirement.deleteMany();
   await prisma.clarification.deleteMany();
   await prisma.briefDraft.deleteMany();

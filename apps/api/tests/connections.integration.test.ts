@@ -36,6 +36,10 @@ describe("persistent developer-client connections", () => {
     await prisma.interviewResponse.deleteMany();
     await prisma.interviewTurn.deleteMany();
     await prisma.projectMember.deleteMany();
+    await prisma.executionTaskDependency.deleteMany();
+    await prisma.executionMilestoneRequirement.deleteMany();
+    await prisma.executionTaskRequirement.deleteMany();
+    await prisma.executionPlanRequirement.deleteMany();
     await prisma.project.deleteMany();
     await prisma.session.deleteMany();
     await prisma.user.deleteMany();

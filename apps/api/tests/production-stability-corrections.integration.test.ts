@@ -154,6 +154,12 @@ describe("production stability corrections BUG-01, BUG-02, BUG-08", () => {
     });
     const proposed = "Charge a 50% cancellation fee for cancellations within 12 hours.";
     provider.output = outputFor(change.id, changeText, { requirementId: requirement.id, description: proposed });
+    provider.output.clarificationQuestions = [
+      {
+        question: "Does the 50% cancellation fee replace free cancellation anytime?",
+        priority: "HIGH",
+      },
+    ];
     await runProjectAnalysis(
       { prisma, provider, model: "test" },
       {
@@ -181,6 +187,12 @@ describe("production stability corrections BUG-01, BUG-02, BUG-08", () => {
         where: { requirementId: requirement.id, version: 2, sourceMessageId: change.id },
       }),
     ).toBe(1);
+    expect(
+      await prisma.requirementEvidence.count({
+        where: { requirementId: requirement.id, version: 1, sourceMessageId: original.id },
+      }),
+    ).toBe(1);
+    expect(await prisma.clarification.count({ where: { projectId: project.id, status: "OPEN" } })).toBe(0);
     expect(readiness.status).toBe("BLOCKED");
     expect(readiness.checks.some((check) => check.code === `REQUIREMENT_${requirement.id}` && !check.passed)).toBe(
       true,
@@ -224,7 +236,15 @@ describe("production stability corrections BUG-01, BUG-02, BUG-08", () => {
       expectedVersion: 1,
       decision: "APPROVED",
     });
-    const changedText = "Charge a 50% cancellation fee if cancelled within 12 hours.";
+    const changedText = "We should charge a 50% cancellation fee if cancelled within 12 hours.";
+    await prisma.requirementEvidence.updateMany({
+      where: { requirementId: requirement.id, version: 1 },
+      data: {
+        validationStatus: "INVALID",
+        semanticSupport: false,
+        validationReason: "Legacy evidence needs revalidation.",
+      },
+    });
     const changed = await prisma.sourceMessage.create({
       data: { projectId: project.id, channel: "website", content: changedText },
     });
@@ -232,15 +252,10 @@ describe("production stability corrections BUG-01, BUG-02, BUG-08", () => {
       requirementId: requirement.id,
       description: "Charge a 50% cancellation fee for cancellations within 12 hours.",
     });
-    output.requirements[0]!.classification = "UNCLEAR";
-    output.intelligence.contradictions[0]!.kind = "CONTRADICTION";
+    output.requirements = [];
+    output.clarificationQuestions = [];
+    output.intelligence.contradictions[0]!.kind = "REVISION";
     output.intelligence.contradictions[0]!.rationale = "The free-cancellation and cancellation-fee policies conflict.";
-    output.clarificationQuestions = [
-      {
-        question: "Should cancellations within 12 hours be free or incur a 50% fee?",
-        priority: "HIGH",
-      },
-    ];
     provider.output = output;
     await runProjectAnalysis(
       { prisma, provider, model: "test" },
@@ -253,17 +268,29 @@ describe("production stability corrections BUG-01, BUG-02, BUG-08", () => {
     const current = await prisma.requirement.findUniqueOrThrow({ where: { id: requirement.id } });
     expect(current.classification).toBe("UNCLEAR");
     expect(current.version).toBe(1);
-    expect(await prisma.requirementConflict.count({ where: { projectId: project.id, status: "OPEN" } })).toBe(1);
+    expect(current.clarificationStatus).toBe("OPEN");
+    const conflict = await prisma.requirementConflict.findFirstOrThrow({
+      where: { projectId: project.id, requirementId: requirement.id, status: "OPEN" },
+    });
+    expect([conflict.firstMessageId, conflict.secondMessageId]).toEqual(expect.arrayContaining([first.id, changed.id]));
+    const persistedAnalysis = await prisma.analysisRun.findFirstOrThrow({
+      where: { projectId: project.id, status: "SUCCEEDED" },
+      orderBy: { createdAt: "desc" },
+    });
+    expect((persistedAnalysis.intelligence as AnalysisOutput["intelligence"]).contradictions[0]?.kind).toBe(
+      "CONTRADICTION",
+    );
+    const fallbackQuestion = await prisma.clarification.findFirstOrThrow({
+      where: { projectId: project.id, requirementId: requirement.id, status: "OPEN" },
+    });
+    expect(fallbackQuestion.priority).toBe("HIGH");
+    expect(fallbackQuestion.question).toContain("Which rule should the project follow?");
     expect((await evaluateReadiness(prisma, { projectId: project.id, actorId: user.id })).status).toBe("BLOCKED");
     expect(
-      await prisma.clarification.count({
-        where: {
-          projectId: project.id,
-          question: "Should cancellations within 12 hours be free or incur a 50% fee?",
-          status: "OPEN",
-        },
-      }),
-    ).toBe(1);
+      (await evaluateReadiness(prisma, { projectId: project.id, actorId: user.id })).checks.find(
+        (check) => check.code === "CONTRADICTIONS_RESOLVED",
+      )?.passed,
+    ).toBe(false);
     expect(
       await prisma.requirementEvidence.count({
         where: { requirementId: requirement.id, version: 1, sourceMessageId: first.id },
@@ -277,6 +304,17 @@ describe("production stability corrections BUG-01, BUG-02, BUG-08", () => {
     expect(await prisma.sourceMessage.findUniqueOrThrow({ where: { id: changed.id } })).toMatchObject({
       content: changedText,
     });
+
+    await runProjectAnalysis(
+      { prisma, provider, model: "test" },
+      { projectId: project.id, idempotencyKey: `bug01-conflict-repeat-${suffix}`, force: true },
+    );
+    expect(await prisma.requirementConflict.count({ where: { projectId: project.id, status: "OPEN" } })).toBe(1);
+    expect(
+      await prisma.clarification.count({
+        where: { projectId: project.id, requirementId: requirement.id, status: "OPEN" },
+      }),
+    ).toBe(1);
   });
 
   it("BUG-02: rejecting an unclear requirement removes its own blocker immediately but preserves an open conflict", async () => {

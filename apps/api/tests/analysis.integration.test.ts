@@ -375,7 +375,8 @@ describe("AI requirement intelligence", () => {
       clarificationStatus: "RESOLVED",
     });
 
-    const revisionText = "Replace the 24-hour cancellation cutoff with a 36-hour cutoff for all appointments.";
+    const revisionText =
+      "Replace the 24-hour cancellation cutoff. Customers can cancel appointments up to 36 hours before the appointment.";
     const revisionMessage = await owner.agent
       .post(`/api/v1/projects/${project.projectId}/messages`)
       .set("x-csrf-token", owner.csrf)
@@ -855,7 +856,7 @@ describe("AI requirement intelligence", () => {
     )!;
 
     const changeText =
-      "Remove account login in this release; order fulfilment depends on stock checks. Delivery must launch within 21 days.";
+      "Actually, replace the sign-in requirement: customers can check out as guests without signing in. Guest checkout depends on inventory stock checks. Delivery must launch within 21 days.";
     const changeMessage = await owner.agent
       .post(`/api/v1/projects/${project.projectId}/messages`)
       .set("x-csrf-token", owner.csrf)
@@ -863,7 +864,7 @@ describe("AI requirement intelligence", () => {
       .send({ content: changeText, channel: "website" });
     expect(changeMessage.status).toBe(201);
     const sourceMessageId = changeMessage.body.message.id as string;
-    const quote = "Remove account login in this release";
+    const quote = "Actually, replace the sign-in requirement: customers can check out as guests without signing in.";
     await prisma.scopeChangeRequest.create({
       data: { projectId: project.projectId, requestedById: owner.id, requestedChange: changeText, sourceMessageId },
     });
@@ -904,7 +905,7 @@ describe("AI requirement intelligence", () => {
             fromRequirementId: loginRequirement.id,
             toRequirementId: inventoryRequirement.id,
             sourceMessageId,
-            evidenceQuotation: "order fulfilment depends on stock checks",
+            evidenceQuotation: "Guest checkout depends on inventory stock checks",
             rationale: "The message explicitly describes inventory as a prerequisite.",
           },
         ],

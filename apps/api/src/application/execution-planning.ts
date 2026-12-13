@@ -709,7 +709,21 @@ export async function getExecutionPlan(prisma: PrismaClient, projectId: string, 
     });
     row = { ...row, status: "STALE", scopeImpact: impact as Prisma.JsonValue };
   }
-  return toView(await includePlan(prisma, row.id), undefined);
+  const included = await includePlan(prisma, row.id);
+  if (row.status === "DRAFT" || row.status === "DRAFT_INCOMPLETE") {
+    // Coverage JSON is a cached UI projection. The relational task/milestone
+    // links are authoritative, so stale metadata must never block a valid
+    // draft (or conceal requirements that are actually uncovered).
+    const refs = serializeBaseline(current);
+    const persisted = await prisma.executionPlan.findFirst({
+      where: { id: row.id, projectId },
+      include: priorExecutionPlanInclude,
+    });
+    if (!persisted) throw new AppError("EXECUTION_PLAN_NOT_FOUND", "The execution plan was not found.", 404);
+    const uncovered = validateExecutionPlanOutput(toGeneratedShape(persisted, refs), refs, current.exclusions);
+    return toView(included, uncovered);
+  }
+  return toView(included, undefined);
 }
 
 export async function reviewExecutionPlan(
@@ -752,11 +766,28 @@ export async function reviewExecutionPlan(
         409,
         { impact: plan.scopeImpact },
       );
-    if (plan.status !== "DRAFT" || plan.uncoveredRequirements.length)
-      throw new AppError("EXECUTION_PLAN_NOT_REVIEWABLE", "Only a complete current draft can be reviewed.", 409);
+    if (!["DRAFT", "DRAFT_INCOMPLETE"].includes(plan.status))
+      throw new AppError("EXECUTION_PLAN_NOT_REVIEWABLE", "Only a current draft can be reviewed.", 409, {
+        status: plan.status,
+        action: "Open the current draft or generate a new revision.",
+      });
     const context = await sourceContext(prisma, input.projectId);
     if (context.fingerprint !== plan.inputFingerprint)
       throw new AppError("EXECUTION_PLAN_STALE", "The project changed before review.", 409);
+    const refs = serializeBaseline(context);
+    const saved = await prisma.executionPlan.findFirst({
+      where: { id: input.planId, projectId: input.projectId },
+      include: priorExecutionPlanInclude,
+    });
+    if (!saved) throw new AppError("EXECUTION_PLAN_NOT_FOUND", "The execution plan was not found.", 404);
+    const uncovered = validateExecutionPlanOutput(toGeneratedShape(saved, refs), refs, context.exclusions);
+    if (uncovered.length)
+      throw new AppError(
+        "EXECUTION_PLAN_INCOMPLETE",
+        "Cover every currently approved requirement in a milestone or task before reviewing this plan.",
+        409,
+        { uncoveredRequirements: uncovered },
+      );
     if (input.decision === "APPROVE" && blockers(context).length)
       throw new AppError("EXECUTION_PLAN_BLOCKED", "Project reviews must be current before handover approval.", 409, {
         blockers: blockers(context),
@@ -766,12 +797,57 @@ export async function reviewExecutionPlan(
         const transactionContext = await sourceContext(tx, input.projectId);
         if (transactionContext.fingerprint !== plan.inputFingerprint)
           throw new AppError("EXECUTION_PLAN_STALE", "Project data changed before the review was committed.", 409);
+        const transactionPlan = await tx.executionPlan.findFirst({
+          where: { id: input.planId, projectId: input.projectId },
+          include: priorExecutionPlanInclude,
+        });
+        if (!transactionPlan) throw new AppError("EXECUTION_PLAN_NOT_FOUND", "The execution plan was not found.", 404);
+        if (!["DRAFT", "DRAFT_INCOMPLETE"].includes(transactionPlan.status))
+          throw new AppError(
+            "EXECUTION_PLAN_REVIEW_CONFLICT",
+            "The plan changed while the review was being saved.",
+            409,
+          );
+        const transactionRefs = serializeBaseline(transactionContext);
+        const transactionUncovered = validateExecutionPlanOutput(
+          toGeneratedShape(transactionPlan, transactionRefs),
+          transactionRefs,
+          transactionContext.exclusions,
+        );
+        if (transactionUncovered.length)
+          throw new AppError(
+            "EXECUTION_PLAN_INCOMPLETE",
+            "Cover every currently approved requirement in a milestone or task before reviewing this plan.",
+            409,
+            { uncoveredRequirements: transactionUncovered },
+          );
+        let reviewRevision = transactionPlan.revision;
+        if (transactionPlan.status === "DRAFT_INCOMPLETE") {
+          const reconciled = await tx.executionPlan.updateMany({
+            where: {
+              id: input.planId,
+              projectId: input.projectId,
+              status: "DRAFT_INCOMPLETE",
+              revision: transactionPlan.revision,
+              inputFingerprint: transactionContext.fingerprint,
+            },
+            data: { status: "DRAFT", scopeImpact: json({ uncoveredRequirements: [] }), revision: { increment: 1 } },
+          });
+          if (reconciled.count !== 1)
+            throw new AppError(
+              "EXECUTION_PLAN_REVIEW_CONFLICT",
+              "The plan changed while the review was being saved.",
+              409,
+            );
+          reviewRevision += 1;
+        }
         const changed = await tx.executionPlan.updateMany({
-          where: { id: input.planId, projectId: input.projectId, status: "DRAFT", revision: plan.revision },
+          where: { id: input.planId, projectId: input.projectId, status: "DRAFT", revision: reviewRevision },
           data: {
             status: input.decision === "APPROVE" ? "APPROVED" : "REJECTED",
             reviewedByUserId: input.reviewerId,
             approvedAt: input.decision === "APPROVE" ? new Date() : null,
+            scopeImpact: json({ uncoveredRequirements: [] }),
             revision: { increment: 1 },
           },
         });
@@ -834,7 +910,7 @@ export async function editExecutionPlan(
   const context = await sourceContext(prisma, input.projectId);
   const refs = serializeBaseline(context);
   const uncovered = validateExecutionPlanOutput(parsed, refs, context.exclusions);
-  const updated = await prisma.$transaction(
+  const transaction = prisma.$transaction(
     async (tx) => {
       const transactionContext = await sourceContext(tx, input.projectId);
       if (transactionContext.fingerprint !== context.fingerprint)
@@ -926,6 +1002,15 @@ export async function editExecutionPlan(
     },
     { isolationLevel: "Serializable" },
   );
+  const updated = await transaction.catch((error: unknown) => {
+    if (typeof error === "object" && error !== null && "code" in error && error.code === "P2034")
+      throw new AppError(
+        "EXECUTION_PLAN_REVISION_CONFLICT",
+        "The plan or project scope changed while editing. Reload the latest draft and retry.",
+        409,
+      );
+    throw error;
+  });
   return toView(updated, uncovered);
 }
 

@@ -368,7 +368,9 @@ export function ExecutionPlanWorkspaceClient() {
                   </p>
                   <ul className="mt-1.5 list-disc space-y-1 pl-5 text-[12.5px] text-amber-900">
                     {readiness.blockers.map((blocker, idx) => (
-                      <li key={idx}>{blocker}</li>
+                      <li key={idx} className="break-words [overflow-wrap:anywhere]">
+                        {blocker}
+                      </li>
                     ))}
                   </ul>
                   <div className="mt-2.5 flex flex-wrap gap-3 text-[12px] font-semibold">

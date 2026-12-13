@@ -104,6 +104,45 @@ describe("execution-plan-utils", () => {
     expect(edit.tasks[1]?.dependencies[0]?.taskKey).toBe("task-catalog");
   });
 
+  it("maps backend sourceBaseline.requirements without pre-computed reference fields", () => {
+    const backendBaselinePlan: ExecutionPlanView = {
+      ...samplePlan,
+      sourceBaseline: {
+        requirements: [
+          {
+            id: "r-1",
+            version: 1,
+            description: "Catalog",
+            classification: "CONFIRMED",
+            approvalStatus: "APPROVED",
+            validationStatus: "VALID",
+          },
+          {
+            id: "r-2",
+            version: 1,
+            description: "Checkout",
+            classification: "CONFIRMED",
+            approvalStatus: "APPROVED",
+            validationStatus: "VALID",
+          },
+        ],
+      },
+      milestones: [
+        {
+          ...samplePlan.milestones[0]!,
+          tasks: [
+            {
+              ...samplePlan.milestones[0]!.tasks[0]!,
+              requirements: [{ id: "r-2", version: 1, description: "Checkout", evidence: [] }],
+            },
+          ],
+        },
+      ],
+    };
+    const edit = buildEditPayloadFromPlan(backendBaselinePlan);
+    expect(edit.tasks[0]?.requirementReferences).toEqual(["req-2"]);
+  });
+
   it("detects uncovered requirements and task dependency cycles", () => {
     expect(parseUncoveredRequirements(samplePlan)).toEqual([{ id: "r-2", description: "Checkout" }]);
     const tasks = buildEditPayloadFromPlan(samplePlan).tasks;

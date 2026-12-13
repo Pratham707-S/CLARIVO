@@ -164,7 +164,7 @@ export function ProjectSelector({
       aria-label="Select project"
       value={selectedProjectId ?? ""}
       onChange={(event) => onChange(event.target.value)}
-      className="h-10 min-w-0 max-w-full truncate rounded-xl border border-white/90 bg-white/75 px-3 text-sm font-semibold text-[#10152E] outline-none sm:max-w-[220px]"
+      className="h-10 w-full min-w-0 max-w-full truncate rounded-xl border border-white/90 bg-white/75 px-3 text-sm font-semibold text-[#10152E] outline-none sm:w-auto sm:max-w-[220px]"
     >
       {projects.map((project) => (
         <option key={project.id} value={project.id}>

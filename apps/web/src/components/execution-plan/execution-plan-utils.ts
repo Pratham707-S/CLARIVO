@@ -36,7 +36,8 @@ export function parseBaselineRequirements(plan: ExecutionPlanView): BaselineRequ
   if (!raw || typeof raw !== "object" || !("requirements" in raw)) return [];
   const reqs = (raw as { requirements?: unknown }).requirements;
   if (!Array.isArray(reqs)) return [];
-  return reqs.flatMap((item) => {
+
+  const preReferenced = reqs.flatMap((item) => {
     if (!item || typeof item !== "object") return [];
     const obj = item as Record<string, unknown>;
     if (typeof obj.reference !== "string" || typeof obj.requirementId !== "string") return [];
@@ -50,6 +51,26 @@ export function parseBaselineRequirements(plan: ExecutionPlanView): BaselineRequ
       },
     ];
   });
+  if (preReferenced.length > 0) return preReferenced;
+
+  const objects = reqs.filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"));
+  const valid = objects.filter((obj) => {
+    const cls = obj.classification;
+    const app = obj.approvalStatus;
+    const val = obj.validationStatus;
+    if (cls !== undefined && cls !== "CONFIRMED") return false;
+    if (app !== undefined && app !== "APPROVED") return false;
+    if (val !== undefined && val !== "VALID") return false;
+    return typeof obj.id === "string";
+  });
+
+  return valid.map((obj, index) => ({
+    reference: `req-${index + 1}`,
+    requirementId: String(obj.id),
+    version: typeof obj.version === "number" ? obj.version : 1,
+    description: typeof obj.description === "string" ? obj.description : "",
+    category: typeof obj.category === "string" ? obj.category : "FUNCTIONAL",
+  }));
 }
 
 export function parseUncoveredRequirements(plan: ExecutionPlanView): UncoveredRequirementItem[] {

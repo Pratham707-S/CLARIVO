@@ -1161,37 +1161,41 @@ export function BlueprintStudioClient() {
                       AI suggestions are evidence-linked and require developer review.
                     </p>
                   </div>
-                  {!technicalPlan ? (
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       onClick={() => void handleGenerateTechnicalPlan()}
                       disabled={planning || requirements.length === 0}
-                      className="inline-flex items-center gap-2 rounded-xl bg-[linear-gradient(135deg,#2563EB_0%,#7047EB_100%)] px-4 py-2 text-[12.5px] font-semibold text-white disabled:opacity-50"
+                      className={
+                        technicalPlan
+                          ? "inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-[12px] font-semibold text-[#4F46E5] hover:bg-indigo-100 disabled:opacity-50"
+                          : "inline-flex cursor-pointer items-center gap-2 rounded-xl bg-[linear-gradient(135deg,#2563EB_0%,#7047EB_100%)] px-4 py-2 text-[12.5px] font-semibold text-white disabled:opacity-50"
+                      }
                     >
                       {planning ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
-                      Generate plan
+                      {technicalPlan ? "Regenerate plan" : "Generate plan"}
                     </button>
-                  ) : null}
-                  {technicalPlan?.status === "PROPOSED" ? (
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        onClick={() => void handleReviewTechnicalPlan("REJECT")}
-                        disabled={planning}
-                        className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[12px] font-semibold text-rose-700 disabled:opacity-50"
-                      >
-                        Reject
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleReviewTechnicalPlan("APPROVE")}
-                        disabled={planning}
-                        className="rounded-xl bg-emerald-600 px-3 py-2 text-[12px] font-semibold text-white disabled:opacity-50"
-                      >
-                        Approve plan
-                      </button>
-                    </div>
-                  ) : null}
+                    {technicalPlan?.status === "PROPOSED" ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => void handleReviewTechnicalPlan("REJECT")}
+                          disabled={planning}
+                          className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[12px] font-semibold text-rose-700 disabled:opacity-50"
+                        >
+                          Reject
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleReviewTechnicalPlan("APPROVE")}
+                          disabled={planning}
+                          className="rounded-xl bg-emerald-600 px-3 py-2 text-[12px] font-semibold text-white disabled:opacity-50"
+                        >
+                          Approve plan
+                        </button>
+                      </>
+                    ) : null}
+                  </div>
                 </div>
                 {technicalPlan ? (
                   <div className="mt-5 grid gap-3 md:grid-cols-3">

@@ -3,6 +3,8 @@ import request, { type Agent } from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
 import { analyzeScopeChangeImpact } from "../src/application/scope-impact.js";
+import { generateTechnicalPlan } from "../src/application/technical-planning.js";
+import { reconcileProjectClarifications } from "../src/application/clarification-reconciliation.js";
 import { createPrismaClient } from "../src/infrastructure/prisma.js";
 import { assertSafeDestructiveTestDatabase } from "./test-database-safety.js";
 import { AIProviderError, type AIAnalysisInput, type AIProvider } from "../src/integrations/ai/provider.js";
@@ -141,6 +143,104 @@ afterAll(async () => {
 });
 
 describe("AI requirement intelligence", () => {
+  it("reconciles related payment conflicts from a definitive later client answer without closing unrelated decisions", async () => {
+    const app = createApp({ prisma, aiProvider: new MutableProvider(validOutput("x", "y", "z")) });
+    const owner = await register(app, `payment-reconcile-${Date.now()}@example.com`);
+    const { projectId } = await projectWithMessage(
+      owner.agent,
+      owner.csrf,
+      "Payment reconciliation",
+      "We are discussing checkout policies.",
+      `payment-reconcile-${Date.now()}`,
+    );
+    const baseTime = Date.now() - 30_000;
+    const [conflictA, conflictB, answer] = await Promise.all([
+      prisma.sourceMessage.create({
+        data: {
+          projectId,
+          channel: "website",
+          content: "Cash on delivery should be allowed.",
+          createdAt: new Date(baseTime),
+        },
+      }),
+      prisma.sourceMessage.create({
+        data: {
+          projectId,
+          channel: "website",
+          content: "Online payment only was also requested.",
+          createdAt: new Date(baseTime + 1_000),
+        },
+      }),
+      prisma.sourceMessage.create({
+        data: {
+          projectId,
+          channel: "website",
+          content:
+            "Only online prepaid payments through UPI and debit or credit cards are allowed. Cash on Delivery is not supported. This is my final decision.",
+          createdAt: new Date(baseTime + 2_000),
+        },
+      }),
+    ]);
+    const run = await prisma.analysisRun.create({
+      data: {
+        projectId,
+        status: "SUCCEEDED",
+        model: "test",
+        requestHash: `payment-reconcile-${Date.now()}`,
+        idempotencyKey: `payment-reconcile-${Date.now()}`,
+        completedAt: new Date(),
+      },
+    });
+    await prisma.clarification.create({
+      data: {
+        projectId,
+        analysisRunId: run.id,
+        question: "Which payment methods are allowed?",
+        priority: "HIGH",
+        status: "RESOLVED",
+      },
+    });
+    const related = await prisma.requirementConflict.createMany({
+      data: [
+        {
+          projectId,
+          firstMessageId: conflictA.id,
+          secondMessageId: conflictB.id,
+          description: "Payment methods conflict: COD versus online prepaid payments.",
+        },
+        {
+          projectId,
+          firstMessageId: conflictA.id,
+          secondMessageId: conflictB.id,
+          description: "The payment policy still conflicts with the COD request.",
+        },
+        {
+          projectId,
+          firstMessageId: conflictA.id,
+          secondMessageId: conflictB.id,
+          description: "Which shipping provider should deliver customer orders?",
+        },
+      ],
+    });
+    expect(related.count).toBe(3);
+
+    await reconcileProjectClarifications(prisma, { projectId, actorId: owner.id });
+    const conflicts = await prisma.requirementConflict.findMany({
+      where: { projectId },
+      orderBy: { description: "asc" },
+    });
+    expect(conflicts.filter((item) => item.description.includes("payment")).map((item) => item.status)).toEqual([
+      "RESOLVED",
+      "RESOLVED",
+    ]);
+    expect(conflicts.find((item) => item.description.includes("shipping"))?.status).toBe("OPEN");
+    expect(
+      conflicts
+        .filter((item) => item.status === "RESOLVED")
+        .every((item) => item.resolvedAt?.getTime() === answer.createdAt.getTime()),
+    ).toBe(true);
+  });
+
   it("keeps exact but semantically insufficient or absent evidence unconfirmed at persistence", async () => {
     const provider = new MutableProvider({} as AnalysisOutput);
     const app = createApp({ prisma, aiProvider: provider });
@@ -636,6 +736,84 @@ describe("AI requirement intelligence", () => {
     expect(edges).toHaveLength(1);
     expect(edges[0]?.status).toBe("PROPOSED");
     expect(edges[0]?.source).toBe("AI");
+    const endpoints = await prisma.requirementDependency.findFirstOrThrow({
+      where: { id: edges[0]!.id },
+      include: { fromRequirement: true, toRequirement: true },
+    });
+    expect(endpoints.description).toContain(endpoints.fromRequirement.description);
+    expect(endpoints.description).toContain(endpoints.toRequirement.description);
+  });
+
+  it("marks technical integrations conditional when their project requirement is unresolved", async () => {
+    const owner = await register(
+      createApp({ prisma, aiProvider: new MutableProvider({} as AnalysisOutput) }),
+      `conditional-plan-${Date.now()}@example.com`,
+    );
+    const project = await projectWithMessage(
+      owner.agent,
+      owner.csrf,
+      "Marketplace payouts",
+      "Seller payout timing and verification rules are still undecided.",
+      `conditional-plan-${Date.now()}`,
+    );
+    const run = await prisma.analysisRun.create({
+      data: {
+        projectId: project.projectId,
+        status: "SUCCEEDED",
+        model: "test",
+        requestHash: `conditional-plan-${Date.now()}`,
+        idempotencyKey: `conditional-plan-${Date.now()}`,
+        completedAt: new Date(),
+      },
+    });
+    await prisma.requirement.create({
+      data: {
+        projectId: project.projectId,
+        analysisRunId: run.id,
+        description: "Seller payout timing and verification rules remain undecided.",
+        category: "FUNCTIONAL",
+        classification: "UNCLEAR",
+        approvalStatus: "PENDING",
+      },
+    });
+    const recommendation = {
+      recommendation: "Keep seller settlements behind a provider adapter.",
+      reasoning: "Provider selection depends on the unresolved seller payout policy.",
+      alternatives: ["Manual settlement"],
+      unresolvedDecisions: [],
+      requirementReferences: ["req-1"],
+    };
+    const plan = await generateTechnicalPlan(
+      {
+        prisma,
+        model: "test",
+        provider: {
+          async analyze() {
+            return validOutput(project.messageId, project.messageId, "");
+          },
+          async technicalPlan() {
+            return {
+              frontend: { ...recommendation, recommendation: "Web interface for sellers." },
+              backend: recommendation,
+              database: { ...recommendation, recommendation: "Persist seller settlement records." },
+              integrations: [{ name: "Seller settlement provider", ...recommendation }],
+              architecture: {
+                ...recommendation,
+                recommendation: "Client interface → project API → settlement adapter.",
+              },
+              modules: [{ name: "Seller Settlement", description: "Tracks seller payouts.", ...recommendation }],
+              technicalDependencies: [],
+              unresolvedTechnicalDecisions: [],
+            };
+          },
+        },
+      },
+      { projectId: project.projectId, actorId: owner.id },
+    );
+    const result = plan.recommendations as { integrations: Array<{ unresolvedDecisions: string[] }> };
+    expect(result.integrations[0]?.unresolvedDecisions).toContain(
+      "Conditional on reviewing: Seller payout timing and verification rules remain undecided.",
+    );
   });
 
   it("grounds multi-vendor scope-change impact against requirements even without technical plans", async () => {
@@ -722,6 +900,7 @@ describe("AI requirement intelligence", () => {
             summary: "Multi-vendor marketplace changes product browsing, order checkout, and online payment payouts.",
             affectedRequirementIds: [],
             affectedModules: ["Vendor Management", "Payments"],
+            proposedModules: ["Vendor Management", "Seller Payments"],
             affectedTechnicalPlanIds: [],
             deliveryConstraints: ["Review catalog, checkout, and payment split logic."],
           },
@@ -733,9 +912,10 @@ describe("AI requirement intelligence", () => {
       projectId: project.projectId,
       requestId: scopeChange.id,
       provider,
-    })) as { affectedRequirementIds: string[]; affectedModules: string[] };
+    })) as { affectedRequirementIds: string[]; affectedModules: string[]; proposedModules: string[] };
     const reqs = await prisma.requirement.findMany({ where: { projectId: project.projectId } });
     expect(impact.affectedRequirementIds).toEqual(expect.arrayContaining(reqs.map((r) => r.id)));
-    expect(impact.affectedModules).toEqual(["Vendor Management", "Payments"]);
+    expect(impact.affectedModules).toEqual(["Payments"]);
+    expect(impact.proposedModules).toEqual(["Vendor Management", "Seller Payments"]);
   });
 });

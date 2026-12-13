@@ -2,6 +2,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { AnalysisOutputSchema, ScopeChangeImpactSchema } from "@clarivo/contracts";
 import { AppError } from "../http/errors.js";
 import { AIProviderError, type AIProvider } from "../integrations/ai/provider.js";
+import { evidenceAdjustedClassification, resolveEvidenceOffsets, validateEvidence } from "./evidence.js";
 
 export async function analyzeScopeChangeImpact(
   prisma: PrismaClient,
@@ -19,6 +20,7 @@ export async function analyzeScopeChangeImpact(
       "A pending change with its original client evidence is required.",
       409,
     );
+  const sourceMessage = change.sourceMessage;
 
   const [messages, requirements, plans, clarifications] = await Promise.all([
     prisma.sourceMessage.findMany({ where: { projectId: input.projectId }, orderBy: { createdAt: "asc" } }),
@@ -95,28 +97,74 @@ export async function analyzeScopeChangeImpact(
     .map((r) => `${r.classification} ${r.description}`)
     .join(" ")}`;
   const groundingTokens = tokenizeImpactText(groundingCorpus);
+  const persistedModules = plans.flatMap((plan) => readModules(plan.recommendations));
+  const moduleDescriptions = requirements.map((requirement) => requirement.description);
+  const groundedModuleCandidates = [...new Set([...candidate.affectedModules, ...candidate.proposedModules])]
+    .map((name) => name.trim())
+    .filter((name) => {
+      const tokens = tokenizeImpactText(name);
+      return tokens.size > 0 && [...tokens].some((token) => groundingTokens.has(token));
+    });
   const groundedModules =
     validPlanIds.length > 0
       ? [...new Set(candidate.affectedModules.filter((name) => validModules.has(name.toLocaleLowerCase())))]
-      : [
-          ...new Set(
-            candidate.affectedModules
-              .map((name) => name.trim())
-              .filter((name) => {
-                if (!name) return false;
-                const tokens = tokenizeImpactText(name);
-                for (const token of tokens) {
-                  if (groundingTokens.has(token)) return true;
-                }
-                return false;
-              }),
-          ),
-        ].slice(0, 20);
+      : groundedModuleCandidates
+          .filter(
+            (name) =>
+              persistedModules.some((existing) => existing.toLocaleLowerCase() === name.toLocaleLowerCase()) ||
+              isSupportedByExistingRequirements(name, moduleDescriptions),
+          )
+          .slice(0, 20);
+  const proposedModules = [
+    ...new Set([
+      ...candidate.proposedModules,
+      ...groundedModuleCandidates.filter(
+        (name) => !groundedModules.some((existing) => existing.toLocaleLowerCase() === name.toLocaleLowerCase()),
+      ),
+    ]),
+  ].slice(0, 50);
+
+  const revisionTargets = new Map(
+    output.data.intelligence.contradictions
+      .filter((relation) => relation.kind === "REVISION" && relation.sourceMessageId === change.sourceMessageId)
+      .map((relation) => [relation.proposedDescription?.trim().toLocaleLowerCase(), relation.requirementId]),
+  );
+  const requirementVersionById = new Map(requirements.map((requirement) => [requirement.id, requirement.version]));
+  const proposedRequirements = output.data.requirements.flatMap((requirement) => {
+    const evidence = requirement.evidence
+      .filter((item) => item.sourceMessageId === change.sourceMessageId)
+      .map((item) => resolveEvidenceOffsets(item, sourceMessage))
+      .filter((item) => {
+        const validation = validateEvidence(item, sourceMessage, requirement.description);
+        return validation.status === "VALID" && validation.semanticSupport;
+      });
+    if (evidence.length === 0) return [];
+    const targetRequirementId = revisionTargets.get(requirement.description.trim().toLocaleLowerCase()) ?? null;
+    return [
+      {
+        kind: targetRequirementId ? ("REVISION" as const) : ("NEW" as const),
+        targetRequirementId,
+        targetRequirementVersion: targetRequirementId
+          ? (requirementVersionById.get(targetRequirementId) ?? null)
+          : null,
+        description: requirement.description,
+        category: requirement.category,
+        classification: evidenceAdjustedClassification(
+          requirement.classification,
+          evidence.map((item) => validateEvidence(item, sourceMessage, requirement.description)),
+        ),
+        evidence,
+        unresolvedDecisions: requirement.unresolvedDecisions,
+      },
+    ];
+  });
 
   const impact = ScopeChangeImpactSchema.parse({
     ...candidate,
     affectedRequirementIds: groundedRequirementIds,
     affectedModules: groundedModules,
+    proposedModules,
+    proposedRequirements,
     affectedTechnicalPlanIds: [...new Set(validPlanIds)],
     deliveryConstraints: [
       ...new Set(
@@ -177,6 +225,13 @@ export async function analyzeScopeChangeImpact(
   });
   if (current?.impact) return current.impact;
   throw new AppError("SCOPE_CHANGE_RESOLVED", "The scope change was updated while impact analysis was running.", 409);
+}
+
+function isSupportedByExistingRequirements(moduleName: string, descriptions: string[]): boolean {
+  const moduleTokens = tokenizeImpactText(moduleName);
+  if (moduleTokens.size === 0) return false;
+  const existingTokens = new Set(descriptions.flatMap((description) => [...tokenizeImpactText(description)]));
+  return [...moduleTokens].filter((token) => existingTokens.has(token)).length / moduleTokens.size >= 0.7;
 }
 
 function readModules(value: unknown): string[] {

@@ -1,7 +1,9 @@
 import type { PrismaClient } from "@prisma/client";
+import { ScopeChangeImpactSchema } from "@clarivo/contracts";
 import { AppError } from "../http/errors.js";
-import { reviseRequirement, recomputeBlockers } from "./egrr.js";
+import { reviseRequirement, recomputeBlockers, writeEvidence, writeVersion } from "./egrr.js";
 import { projectMembership } from "./projects.js";
+import { evidenceAdjustedClassification, validateEvidence } from "./evidence.js";
 
 export async function createScopeChangeRequest(
   prisma: PrismaClient,
@@ -96,6 +98,17 @@ export async function reviewScopeChangeRequest(
             "A grounded impact assessment is required before approving this change.",
             409,
           );
+        const impact = current.impact ? ScopeChangeImpactSchema.parse(current.impact) : null;
+        if (
+          input.decision === "ACCEPTED" &&
+          !current.affectedRequirement &&
+          (!current.sourceMessage || !impact?.proposedRequirements.length)
+        )
+          throw new AppError(
+            "SCOPE_REQUIREMENT_RECONCILIATION_REQUIRED",
+            "This change needs evidence-backed requirement proposals before it can be accepted.",
+            409,
+          );
         const claimed = await tx.scopeChangeRequest.updateMany({
           where: { id: current.id, projectId: input.projectId, status: "PENDING" },
           data: { status: input.decision, reviewedById: input.developerId, reviewedAt: new Date() },
@@ -104,7 +117,97 @@ export async function reviewScopeChangeRequest(
           throw new AppError("SCOPE_CHANGE_RESOLVED", "This scope change has already been reviewed.", 409);
 
         let revisedRequirement = null;
-        if (input.decision === "ACCEPTED" && current.affectedRequirement && current.sourceMessage) {
+        let structuredChangeApplied = false;
+        if (input.decision === "ACCEPTED" && current.sourceMessage && impact?.proposedRequirements.length) {
+          const sourceIds = [
+            ...new Set(
+              impact.proposedRequirements.flatMap((proposal) => proposal.evidence.map((e) => e.sourceMessageId)),
+            ),
+          ];
+          const sourceMessages = await tx.sourceMessage.findMany({
+            where: { projectId: input.projectId, id: { in: sourceIds } },
+          });
+          const sourceById = new Map(sourceMessages.map((message) => [message.id, message]));
+          const analysisRun = await tx.analysisRun.create({
+            data: {
+              projectId: input.projectId,
+              status: "SUCCEEDED",
+              model: "scope-change-review",
+              requestHash: current.sourceMessage.id,
+              idempotencyKey: `scope-change-${current.id}`,
+              completedAt: new Date(),
+            },
+          });
+          for (const proposal of impact.proposedRequirements) {
+            const evidence = proposal.evidence.filter((item) => item.sourceMessageId === current.sourceMessageId);
+            const validations = evidence.map((item) =>
+              validateEvidence(item, sourceById.get(item.sourceMessageId), proposal.description),
+            );
+            if (evidence.length === 0 || validations.some((item) => item.status !== "VALID" || !item.semanticSupport))
+              continue;
+            const classification = evidenceAdjustedClassification(proposal.classification, validations);
+            if (proposal.kind === "REVISION" && proposal.targetRequirementId) {
+              const targetRequirementId = proposal.targetRequirementId;
+              const target = await tx.requirement.findFirst({
+                where: { id: targetRequirementId, projectId: input.projectId },
+                select: { version: true },
+              });
+              if (!target || target.version !== proposal.targetRequirementVersion)
+                throw new AppError(
+                  "SCOPE_PROPOSAL_STALE",
+                  "A requirement changed after the impact assessment. Reassess the change before accepting it.",
+                  409,
+                );
+              const revised = await reviseRequirement(prisma, {
+                projectId: input.projectId,
+                requirementId: targetRequirementId,
+                userId: input.developerId,
+                transaction: tx,
+                revision: {
+                  description: proposal.description,
+                  classification,
+                  evidence,
+                  unresolvedDecisions: proposal.unresolvedDecisions,
+                  changeReason: current.explanation?.trim() || "Client scope change reviewed by the developer.",
+                  expectedVersion: target.version,
+                },
+              });
+              revisedRequirement = revised.requirement;
+              structuredChangeApplied = true;
+              continue;
+            }
+            const requirement = await tx.requirement.create({
+              data: {
+                projectId: input.projectId,
+                analysisRunId: analysisRun.id,
+                description: proposal.description,
+                category: proposal.category,
+                classification,
+                approvalStatus: "PENDING",
+                validationStatus: validations.every((item) => item.status === "VALID") ? "VALID" : "INVALID",
+                clarificationStatus: proposal.unresolvedDecisions.length ? "OPEN" : "DISMISSED",
+                unresolvedDecisions: proposal.unresolvedDecisions,
+              },
+            });
+            const savedEvidence = await writeEvidence(tx, requirement.id, 1, evidence, validations);
+            await writeVersion(
+              tx,
+              requirement,
+              savedEvidence,
+              input.developerId,
+              "PENDING",
+              "Accepted scope-change proposal; requirement awaits developer review.",
+            );
+            revisedRequirement ??= requirement;
+            structuredChangeApplied = true;
+          }
+          if (!structuredChangeApplied)
+            throw new AppError(
+              "SCOPE_PROPOSAL_EVIDENCE_INVALID",
+              "The proposed requirements could not be validated against the original client message.",
+              409,
+            );
+        } else if (input.decision === "ACCEPTED" && current.affectedRequirement && current.sourceMessage) {
           const text = current.requestedChange;
           const endOffset = Array.from(text).length;
           const unresolved = Array.isArray(current.affectedRequirement.unresolvedDecisions)
@@ -127,6 +230,17 @@ export async function reviewScopeChangeRequest(
             },
           });
           revisedRequirement = revised.requirement;
+          structuredChangeApplied = true;
+        }
+        if (input.decision === "ACCEPTED" && structuredChangeApplied && impact?.proposedRequirements.length) {
+          await tx.projectAgreement.updateMany({
+            where: { projectId: input.projectId, status: { in: ["APPROVED", "PARTIALLY_APPROVED"] } },
+            data: { status: "INVALIDATED" },
+          });
+          await tx.technicalPlan.updateMany({
+            where: { projectId: input.projectId, status: "APPROVED" },
+            data: { status: "PROPOSED" },
+          });
         }
         await tx.auditEvent.create({
           data: {

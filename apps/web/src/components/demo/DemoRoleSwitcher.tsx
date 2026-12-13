@@ -69,6 +69,7 @@ export function DemoRoleSwitcher() {
   if (!state) return null;
 
   const isDeveloper = state.role === "DEVELOPER";
+  const hasExistingProject = Boolean(state.projectId);
   const targetRole = isDeveloper ? "CLIENT" : "DEVELOPER";
   const pairedLabel = isDeveloper ? "Open Paired Client" : "Open Paired Developer";
 
@@ -79,7 +80,9 @@ export function DemoRoleSwitcher() {
       const entered = await clarivoApi.demo.enterSandbox(targetRole);
       const dest =
         targetRole === "CLIENT"
-          ? `/client/intake?projectId=${encodeURIComponent(entered.project.id)}`
+          ? hasExistingProject
+            ? `/client/dashboard?projectId=${encodeURIComponent(entered.project.id)}`
+            : `/client/intake?projectId=${encodeURIComponent(entered.project.id)}`
           : "/dashboard";
       router.push(dest);
       router.refresh();

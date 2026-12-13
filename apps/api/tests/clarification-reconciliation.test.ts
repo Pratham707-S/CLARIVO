@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { isCompoundRedundantCandidate } from "../src/application/analysis.js";
 import {
   filterNewClarifications,
   hasSubstantiveAnswer,
@@ -8,6 +9,33 @@ import {
 } from "../src/application/clarification-reconciliation.js";
 
 describe("clarification reconciliation & deduplication", () => {
+  it("deduplicates a compound payment requirement covered by individual requirements across messages", () => {
+    const existing = [
+      {
+        id: "cod",
+        description: "Customers can pay by Cash on Delivery for orders.",
+        evidence: [{ sourceMessageId: "message-cod" }],
+      },
+      {
+        id: "online",
+        description: "Customers can pay online by UPI or card at checkout.",
+        evidence: [{ sourceMessageId: "message-online" }],
+      },
+    ];
+    expect(
+      isCompoundRedundantCandidate(
+        "Customers must be able to pay by Cash on Delivery and online by UPI or card at checkout.",
+        existing,
+      ),
+    ).toBe(true);
+    expect(
+      isCompoundRedundantCandidate(
+        "Customers must be able to pay by Cash on Delivery, online by UPI or card, and cryptocurrency at checkout.",
+        existing,
+      ),
+    ).toBe(false);
+  });
+
   it("prevents semantically duplicate questions from being added", () => {
     const existing = [
       {
@@ -38,6 +66,22 @@ describe("clarification reconciliation & deduplication", () => {
     );
     expect(result.answered).toBe(true);
     expect(result.excerpt).toContain("Razorpay");
+  });
+
+  it("treats payment-method questions as one topic and suppresses semantic repeats", () => {
+    expect(
+      isSemanticallySimilarQuestion(
+        "Which payment method should customers use?",
+        "Should orders use COD or online payment?",
+      ),
+    ).toBe(true);
+    expect(
+      filterNewClarifications(
+        [{ question: "Should checkout use COD or online payment?", priority: "HIGH" as const }],
+        [{ id: "resolved-pay", question: "Which payment method should customers use?", status: "RESOLVED" }],
+        [],
+      ),
+    ).toHaveLength(0);
   });
 
   it("keeps uncertain or partial answers open instead of resolving prematurely", () => {
@@ -93,7 +137,8 @@ describe("clarification reconciliation & deduplication", () => {
     const gatewayQuestion = "What specific payment gateway providers should be integrated for online payments?";
 
     expect(
-      hasSubstantiveAnswer(gatewayQuestion, "We'll use Razorpay for online payments supporting UPI and cards.").answered,
+      hasSubstantiveAnswer(gatewayQuestion, "We'll use Razorpay for online payments supporting UPI and cards.")
+        .answered,
     ).toBe(true);
 
     expect(hasSubstantiveAnswer(gatewayQuestion, "We need online payments.").answered).toBe(false);

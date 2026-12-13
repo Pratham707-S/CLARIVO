@@ -164,7 +164,14 @@ export async function reviewTechnicalPlan(
 
 function adaptTechnicalPlan(
   output: TechnicalPlanOutput,
-  requirements: Array<{ reference: string; id: string; version: number }>,
+  requirements: Array<{
+    reference: string;
+    id: string;
+    version: number;
+    classification: string;
+    approvalStatus: string;
+    description: string;
+  }>,
 ) {
   const references = new Map(
     requirements.map((requirement) => [
@@ -183,17 +190,31 @@ function adaptTechnicalPlan(
         );
       return resolved;
     });
-  const recommendation = (item: TechnicalPlanOutput["frontend"]) => ({
-    ...item,
-    requirementReferences: resolve(item.requirementReferences),
-  });
+  const recommendation = (item: TechnicalPlanOutput["frontend"], conditional = false) => {
+    const referenced = item.requirementReferences.flatMap((reference) => {
+      const matched = requirements.find((requirement) => requirement.reference === reference);
+      return matched ? [matched] : [];
+    });
+    const unresolved = conditional
+      ? referenced
+          .filter(
+            (requirement) => requirement.classification !== "CONFIRMED" || requirement.approvalStatus !== "APPROVED",
+          )
+          .map((requirement) => `Conditional on reviewing: ${requirement.description}`)
+      : [];
+    return {
+      ...item,
+      unresolvedDecisions: [...new Set([...item.unresolvedDecisions, ...unresolved])],
+      requirementReferences: resolve(item.requirementReferences),
+    };
+  };
   return {
     frontend: recommendation(output.frontend),
     backend: recommendation(output.backend),
     database: recommendation(output.database),
-    integrations: output.integrations.map((item) => ({ name: item.name, ...recommendation(item) })),
+    integrations: output.integrations.map((item) => ({ name: item.name, ...recommendation(item, true) })),
     architecture: recommendation(output.architecture),
-    modules: output.modules.map((item) => ({ ...item, requirementReferences: resolve(item.requirementReferences) })),
+    modules: output.modules.map((item) => ({ ...item, ...recommendation(item, true) })),
     technicalDependencies: output.technicalDependencies.map((item) => ({
       ...item,
       status: "PROPOSED",

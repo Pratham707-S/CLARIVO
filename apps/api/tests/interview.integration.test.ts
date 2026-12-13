@@ -3,6 +3,7 @@ import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
 import { createPrismaClient } from "../src/infrastructure/prisma.js";
+import { assertSafeDestructiveTestDatabase } from "./test-database-safety.js";
 import type { AIAnalysisInput, AIInterviewInput, AIProvider } from "../src/integrations/ai/provider.js";
 import type { AnalysisOutput, InterviewInterpretation } from "@clarivo/contracts";
 
@@ -122,7 +123,8 @@ class ConversationExtractionProvider implements AIProvider {
               sourceMessageId: source.id,
               quotation: "Customers can reserve a recurring session.",
               startOffset: source.content.indexOf("Customers can reserve a recurring session."),
-              endOffset: source.content.indexOf("Customers can reserve a recurring session.") +
+              endOffset:
+                source.content.indexOf("Customers can reserve a recurring session.") +
                 Array.from("Customers can reserve a recurring session.").length,
             },
           ],
@@ -166,7 +168,9 @@ async function register(app: ReturnType<typeof createApp>, email: string) {
 
 describe("adaptive client interview", () => {
   beforeAll(async () => {
+    assertSafeDestructiveTestDatabase();
     await prisma.$connect();
+    await prisma.idempotencyRecord.deleteMany();
   });
 
   afterAll(async () => {
@@ -284,24 +288,25 @@ describe("adaptive client interview", () => {
 
   it("accepts client clarification while a conflict is waiting for human review", async () => {
     const app = createApp({ prisma, aiProvider: new ReviewThenContinueProvider() });
-    const owner = await register(app, `interview-review-${Date.now()}@example.com`);
+    const reviewKey = `review-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const owner = await register(app, `interview-${reviewKey}@example.com`);
     const project = await owner.agent
       .post("/api/v1/projects")
       .set("x-csrf-token", owner.csrf)
-      .set("idempotency-key", "review-project")
+      .set("idempotency-key", `${reviewKey}-project`)
       .send({ name: "Conflict clarification" });
     const projectId = project.body.project.id as string;
     const created = await owner.agent
       .post(`/api/v1/projects/${projectId}/interviews`)
       .set("x-csrf-token", owner.csrf)
-      .set("idempotency-key", "review-session")
+      .set("idempotency-key", `${reviewKey}-session`)
       .send({});
     const sessionId = created.body.session.id as string;
 
     const conflict = await owner.agent
       .post(`/api/v1/projects/${projectId}/interviews/${sessionId}/responses`)
       .set("x-csrf-token", owner.csrf)
-      .set("idempotency-key", "review-conflict")
+      .set("idempotency-key", `${reviewKey}-conflict`)
       .send({
         content: "I need a website, Android and iOS apps within INR 50,000 and 15 days.",
         expectedStateVersion: created.body.session.stateVersion,
@@ -312,7 +317,7 @@ describe("adaptive client interview", () => {
     const clarification = await owner.agent
       .post(`/api/v1/projects/${projectId}/interviews/${sessionId}/responses`)
       .set("x-csrf-token", owner.csrf)
-      .set("idempotency-key", "review-clarification")
+      .set("idempotency-key", `${reviewKey}-clarification`)
       .send({
         content: "Please continue with a mobile-friendly website and a 45-day deadline.",
         expectedStateVersion: conflict.body.session.stateVersion,
@@ -532,9 +537,9 @@ describe("adaptive client interview", () => {
     const openClarifications = await prisma.clarification.findMany({ where: { projectId, status: "OPEN" } });
     expect(openClarifications).toHaveLength(1);
     const paymentClar = openClarifications[0]!;
-    expect(
-      (await prisma.interviewQuestion.findUniqueOrThrow({ where: { id: q.id } })).clarificationId,
-    ).toBe(paymentClar.id);
+    expect((await prisma.interviewQuestion.findUniqueOrThrow({ where: { id: q.id } })).clarificationId).toBe(
+      paymentClar.id,
+    );
 
     // Also add an unrelated Auth clarification -> submitting Razorpay into it must keep Auth OPEN while extracting Razorpay
     const authClar = await prisma.clarification.create({
@@ -633,7 +638,8 @@ describe("adaptive client interview", () => {
                   evidence: [
                     {
                       sourceMessageId: rbacMsg.id,
-                      quotation: "Clinic administrators can manage only their own clinic, doctor profiles, schedules and appointments.",
+                      quotation:
+                        "Clinic administrators can manage only their own clinic, doctor profiles, schedules and appointments.",
                       startOffset: 0,
                       endOffset: 97,
                     },
@@ -919,10 +925,13 @@ describe("adaptive client interview", () => {
                 {
                   sourceMessageId: input.messages[0]!.id,
                   quotation: "budget of ₹80,000",
-                  startOffset: Array.from(input.messages[0]!.content.slice(0, input.messages[0]!.content.indexOf("budget of ₹80,000"))).length,
+                  startOffset: Array.from(
+                    input.messages[0]!.content.slice(0, input.messages[0]!.content.indexOf("budget of ₹80,000")),
+                  ).length,
                   endOffset:
-                    Array.from(input.messages[0]!.content.slice(0, input.messages[0]!.content.indexOf("budget of ₹80,000"))).length +
-                    Array.from("budget of ₹80,000").length,
+                    Array.from(
+                      input.messages[0]!.content.slice(0, input.messages[0]!.content.indexOf("budget of ₹80,000")),
+                    ).length + Array.from("budget of ₹80,000").length,
                 },
               ],
               unresolvedDecisions: [],
@@ -1007,16 +1016,15 @@ describe("adaptive client interview", () => {
       .set("Idempotency-Key", `${suffix}-proj`)
       .send({ name: "QA-LIVE-01 Regression" });
     const projectId = projectRes.body.project.id as string;
-    const ownerUserId = (
-      await prisma.user.findUniqueOrThrow({ where: { email: `qa-live-01-${suffix}@example.com` } })
-    ).id;
+    const ownerUserId = (await prisma.user.findUniqueOrThrow({ where: { email: `qa-live-01-${suffix}@example.com` } }))
+      .id;
 
     await prisma.sourceMessage.create({
       data: {
         projectId,
         channel: "website-intake",
         content:
-          'CLARIVO successfully received your initial request. Provide only your next natural response as the workshop owner.',
+          "CLARIVO successfully received your initial request. Provide only your next natural response as the workshop owner.",
       },
     });
     const existingReq = await prisma.requirement.create({
@@ -1079,7 +1087,8 @@ describe("adaptive client interview", () => {
         return {
           intent: "ANSWER",
           summary: "Defined four user roles across two workshops.",
-          assistantMessage: "Got it — customers, reception staff, mechanics, and workshop owners. What payment methods should reception support?",
+          assistantMessage:
+            "Got it — customers, reception staff, mechanics, and workshop owners. What payment methods should reception support?",
           requirementProposals: [
             {
               requirementId: existingReq.id,

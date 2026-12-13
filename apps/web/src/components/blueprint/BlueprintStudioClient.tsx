@@ -167,18 +167,23 @@ function ModuleNode({ data }: NodeProps<Node<ModuleNodeData>>) {
 const nodeTypes = { module: ModuleNode };
 
 function getModules(requirements: ProjectRequirementItem[]): ModuleData[] {
-  const grouped = new Map<string, ProjectRequirementItem[]>();
-  for (const requirement of requirements) {
-    const current = grouped.get(requirement.category) ?? [];
-    current.push(requirement);
-    grouped.set(requirement.category, current);
-  }
-  return [...grouped.entries()].map(([category, items]) => ({
-    category,
-    label: prettyLabel(category),
-    requirements: items,
-    status: moduleStatus(items),
-  }));
+  return requirements.map((requirement) => {
+    const category = `requirement-${requirement.id}`;
+    const label = requirement.description
+      .replace(/^\s*(?:the\s+)?(?:system|application|app|platform)\s+(?:must|should|shall|can)\s+/i, "")
+      .replace(
+        /^\s*(?:customers?|users?|clients?|admins?|staff)\s+(?:must be able to|need to|must|should|shall|can)\s+/i,
+        "",
+      )
+      .replace(/[.!?]+$/, "")
+      .trim();
+    return {
+      category,
+      label: label.length > 48 ? `${label.slice(0, 45).trimEnd()}…` : label || prettyLabel(requirement.category),
+      requirements: [requirement],
+      status: moduleStatus([requirement]),
+    };
+  });
 }
 
 function buildGraph(
@@ -188,7 +193,7 @@ function buildGraph(
   technicalPlan: TechnicalPlanView | null,
 ) {
   const modules = getModules(requirements);
-  const requirementModule = new Map(requirements.map((item) => [item.id, item.category]));
+  const requirementModule = new Map(requirements.map((item) => [item.id, `requirement-${item.id}`]));
   const columns = Math.min(3, Math.max(1, modules.length));
   const totalWidth = (columns - 1) * 300;
   const nodes: Node<ModuleNodeData>[] = [
@@ -207,7 +212,7 @@ function buildGraph(
       id,
       type: "module",
       position: { x: (index % 3) * 300, y: 170 + Math.floor(index / 3) * 145 },
-      data: { ...module, kindLabel: "Requirement Category" },
+      data: { ...module, kindLabel: "Requirement Module" },
     });
   });
 

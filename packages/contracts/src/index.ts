@@ -66,6 +66,31 @@ export const ScopeChangeImpactSchema = z.object({
   summary: z.string().min(1).max(1000),
   affectedRequirementIds: z.array(z.string().min(1)).max(100),
   affectedModules: z.array(z.string().min(1).max(200)).max(50),
+  proposedModules: z.array(z.string().min(1).max(200)).max(50).default([]),
+  proposedRequirements: z
+    .array(
+      z.object({
+        kind: z.enum(["NEW", "REVISION"]),
+        targetRequirementId: z.string().min(1).nullable(),
+        targetRequirementVersion: z.number().int().positive().nullable().default(null),
+        description: z.string().min(1).max(2000),
+        category: z.enum(["FUNCTIONAL", "NON_FUNCTIONAL", "DELIVERABLE"]),
+        classification: z.enum(["CONFIRMED", "UNCLEAR", "MISSING", "SUGGESTED"]),
+        evidence: z
+          .array(
+            z.object({
+              sourceMessageId: z.string().min(1),
+              quotation: z.string().min(1),
+              startOffset: z.number().int().nonnegative(),
+              endOffset: z.number().int().nonnegative(),
+            }),
+          )
+          .max(20),
+        unresolvedDecisions: z.array(z.string().max(500)).max(30).default([]),
+      }),
+    )
+    .max(100)
+    .default([]),
   affectedTechnicalPlanIds: z.array(z.string().min(1)).max(50),
   deliveryConstraints: z.array(z.string().min(1).max(500)).max(50),
 });

@@ -228,7 +228,10 @@ describe("readiness and agreement engine", () => {
       .post(`/api/v1/projects/${projectId}/messages`)
       .set("x-csrf-token", owner.csrf)
       .set("idempotency-key", `${suffix}-msg`)
-      .send({ content: "The website must include a contact form.", channel: "website" });
+      .send({
+        content: "The website must include a contact form and a multi-step quote request form.",
+        channel: "website",
+      });
     expect(msgRes.status).toBe(201);
 
     const analysisRes = await owner.agent
@@ -271,9 +274,10 @@ describe("readiness and agreement engine", () => {
         evidence: {
           create: {
             sourceMessage: { connect: { id: msgRes.body.message.id } },
-            quotation: "The website must include a contact form.",
+            quotation: "The website must include a contact form and a multi-step quote request form.",
             startOffset: 0,
-            endOffset: Array.from("The website must include a contact form.").length,
+            endOffset: Array.from("The website must include a contact form and a multi-step quote request form.")
+              .length,
             sourceContentHash: "test-hash",
             validationStatus: "VALID",
             semanticSupport: true,
@@ -357,14 +361,15 @@ describe("readiness and agreement engine", () => {
       .set("x-csrf-token", owner.csrf)
       .send({
         expectedVersion: approve2.body.requirement.version,
-        description: "The website must include a multi-step contact and quote request form.",
+        description: "The website must include a contact form and a multi-step quote request form.",
         classification: "CONFIRMED",
         evidence: [
           {
             sourceMessageId: msgRes.body.message.id,
-            quotation: "The website must include a contact form.",
+            quotation: "The website must include a contact form and a multi-step quote request form.",
             startOffset: 0,
-            endOffset: Array.from("The website must include a contact form.").length,
+            endOffset: Array.from("The website must include a contact form and a multi-step quote request form.")
+              .length,
           },
         ],
         changeReason: "Expanded scope to include quote request.",

@@ -118,6 +118,16 @@ const TOPIC_SYNONYMS: Record<string, string> = {
   password: "authentication",
   oauth: "authentication",
   sso: "authentication",
+  cod: "payment",
+  cash: "payment",
+  prepaid: "payment",
+  prepayment: "payment",
+  payments: "payment",
+  payment: "payment",
+  upi: "payment",
+  card: "payment",
+  cards: "payment",
+  gateway: "payment",
 };
 
 const UNCERTAINTY_PATTERN =
@@ -135,6 +145,20 @@ function tokenize(text: string): Set<string> {
 
 export function isSemanticallySimilarQuestion(first: string, second: string): boolean {
   if (first.trim().toLowerCase() === second.trim().toLowerCase()) return true;
+  const gatewayDecision = /\b(gateway|provider|processor|razorpay|stripe|paypal)\b/i;
+  const paymentMethods = /\b(payment|pay|cod|cash|upi|card|prepaid|prepayment)\b/i;
+  if (
+    gatewayDecision.test(first) &&
+    gatewayDecision.test(second) &&
+    paymentMethods.test(first) &&
+    paymentMethods.test(second)
+  )
+    return true;
+  const methodsDecision = (value: string) =>
+    paymentMethods.test(value) &&
+    /\b(methods?|cod|cash|upi|cards?|prepaid|prepayment)\b/i.test(value) &&
+    !gatewayDecision.test(value);
+  if (methodsDecision(first) && methodsDecision(second)) return true;
   const a = tokenize(first);
   const b = tokenize(second);
   if (a.size === 0 || b.size === 0) return false;
@@ -186,10 +210,7 @@ export function hasSubstantiveAnswer(
         newConcreteTokens += 1;
       }
     }
-    if (
-      nonGenericOverlap >= 1 &&
-      ((overlap >= 2 && newConcreteTokens >= 1) || newConcreteTokens >= 2)
-    ) {
+    if (nonGenericOverlap >= 1 && ((overlap >= 2 && newConcreteTokens >= 1) || newConcreteTokens >= 2)) {
       return { answered: true, excerpt: sentence };
     }
   }
@@ -275,36 +296,45 @@ export async function reconcileProjectClarifications(
     openQuestionsFromAnalysis?: Array<{ question: string }>;
   },
 ): Promise<{ deduplicated: number; resolved: number; resolvedSkippedQuestions: number }> {
-  const [clarifications, messages, answeredInterviewQuestions, skippedInterviewQuestions, openConflicts, confirmedRequirements] =
-    await Promise.all([
-      prisma.clarification.findMany({
-        where: { projectId: input.projectId },
-        orderBy: { createdAt: "asc" },
-      }),
-      input.messages
-        ? Promise.resolve(input.messages)
-        : prisma.sourceMessage.findMany({
-            where: { projectId: input.projectId },
-            orderBy: { createdAt: "asc" },
-            select: { id: true, content: true, createdAt: true },
-          }),
-      prisma.interviewQuestion.findMany({
-        where: { session: { projectId: input.projectId }, status: "ANSWERED", clarificationId: { not: null } },
-        select: { id: true, clarificationId: true, question: true, answeredAt: true },
-      }),
-      prisma.interviewQuestion.findMany({
-        where: { session: { projectId: input.projectId }, status: "SKIPPED" },
-        select: { id: true, question: true, createdAt: true },
-      }),
-      prisma.requirementConflict.findMany({
-        where: { projectId: input.projectId, status: "OPEN" },
-        select: { description: true },
-      }),
-      prisma.requirement.findMany({
-        where: { projectId: input.projectId, classification: "CONFIRMED", validationStatus: "VALID" },
-        include: { evidence: { include: { sourceMessage: { select: { id: true, content: true, createdAt: true } } } } },
-      }),
-    ]);
+  const [
+    clarifications,
+    messages,
+    answeredInterviewQuestions,
+    skippedInterviewQuestions,
+    openConflicts,
+    confirmedRequirements,
+  ] = await Promise.all([
+    prisma.clarification.findMany({
+      where: { projectId: input.projectId },
+      orderBy: { createdAt: "asc" },
+    }),
+    input.messages
+      ? Promise.resolve(input.messages)
+      : prisma.sourceMessage.findMany({
+          where: { projectId: input.projectId },
+          orderBy: { createdAt: "asc" },
+          select: { id: true, content: true, createdAt: true },
+        }),
+    prisma.interviewQuestion.findMany({
+      where: { session: { projectId: input.projectId }, status: "ANSWERED", clarificationId: { not: null } },
+      select: { id: true, clarificationId: true, question: true, answeredAt: true },
+    }),
+    prisma.interviewQuestion.findMany({
+      where: { session: { projectId: input.projectId }, status: "SKIPPED" },
+      select: { id: true, question: true, createdAt: true },
+    }),
+    prisma.requirementConflict.findMany({
+      where: { projectId: input.projectId, status: "OPEN" },
+      include: {
+        firstMessage: { select: { createdAt: true } },
+        secondMessage: { select: { createdAt: true } },
+      },
+    }),
+    prisma.requirement.findMany({
+      where: { projectId: input.projectId, classification: "CONFIRMED", validationStatus: "VALID" },
+      include: { evidence: { include: { sourceMessage: { select: { id: true, content: true, createdAt: true } } } } },
+    }),
+  ]);
 
   let deduplicated = 0;
   let resolved = 0;
@@ -344,6 +374,36 @@ export async function reconcileProjectClarifications(
 
   // 2. Reconcile remaining OPEN clarifications against already-RESOLVED clarifications, linked answered interview questions, and later messages.
   const resolvedTopics = clarifications.filter((c) => c.status === "RESOLVED");
+  // A later, substantive answer to a resolved clarification also closes older
+  // conflicts on that same topic. Keep conflicts open when no answer supports it.
+  for (const conflict of openConflicts) {
+    const afterConflict = new Date(
+      Math.max(conflict.firstMessage.createdAt.getTime(), conflict.secondMessage.createdAt.getTime()),
+    );
+    const relatedQuestion = clarifications.find((topic) =>
+      isSemanticallySimilarQuestion(topic.question, conflict.description),
+    );
+    const questionToAnswer = relatedQuestion?.question ?? conflict.description;
+    const answer = messages.find(
+      (message) =>
+        message.createdAt > afterConflict &&
+        (hasSubstantiveAnswer(questionToAnswer, message.content).answered ||
+          hasSubstantiveAnswer(conflict.description, message.content).answered),
+    );
+    if (!answer) continue;
+    await prisma.requirementConflict.updateMany({
+      where: { id: conflict.id, projectId: input.projectId, status: "OPEN" },
+      data: { status: "RESOLVED", resolvedAt: answer.createdAt },
+    });
+  }
+  const unresolvedConflictDescriptions = new Set(
+    (
+      await prisma.requirementConflict.findMany({
+        where: { projectId: input.projectId, status: "OPEN" },
+        select: { description: true },
+      })
+    ).map((conflict) => conflict.description),
+  );
   const clearLinkedRequirementIfResolved = async (requirementId: string | null) => {
     if (!requirementId) return;
     const remainingOpen = await prisma.clarification.count({
@@ -370,10 +430,15 @@ export async function reconcileProjectClarifications(
   };
 
   for (const item of canonicalOpen) {
-    const hasOpenConflict = openConflicts.some((c) => isSemanticallySimilarQuestion(c.description, item.question));
+    const hasOpenConflict = [...unresolvedConflictDescriptions].some((description) =>
+      isSemanticallySimilarQuestion(description, item.question),
+    );
     if (hasOpenConflict) continue;
 
-    if (answeredClarificationIds.has(item.id) || resolvedTopics.some((r) => isSemanticallySimilarQuestion(r.question, item.question))) {
+    if (
+      answeredClarificationIds.has(item.id) ||
+      resolvedTopics.some((r) => isSemanticallySimilarQuestion(r.question, item.question))
+    ) {
       const latestMsg = messages[messages.length - 1];
       await prisma.clarification.update({ where: { id: item.id }, data: { status: "RESOLVED" } });
       await clearLinkedRequirementIfResolved(item.requirementId);

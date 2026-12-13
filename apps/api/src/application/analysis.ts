@@ -348,11 +348,14 @@ async function persistAnalysis(
           },
           include: { evidence: true },
         });
+        const projectRequirements = await transaction.requirement.findMany({
+          where: { projectId },
+          include: { evidence: true },
+        });
+        if (!existingRequirement && isCompoundRedundantCandidate(candidate.description, projectRequirements)) {
+          continue;
+        }
         if (!existingRequirement) {
-          const projectRequirements = await transaction.requirement.findMany({
-            where: { projectId },
-            include: { evidence: true },
-          });
           existingRequirement =
             projectRequirements.find((item) => isSemanticallySimilar(item.description, candidate.description)) ?? null;
         }
@@ -465,6 +468,10 @@ async function persistAnalysis(
                 where: { projectId, status: { in: ["APPROVED", "PARTIALLY_APPROVED"] } },
                 data: { status: "INVALIDATED" },
               });
+              await transaction.technicalPlan.updateMany({
+                where: { projectId, status: "APPROVED" },
+                data: { status: "PROPOSED" },
+              });
             }
             const carryOver = priorValidEvidence.map((ev) => ({
               requirementId: existingRequirement.id,
@@ -500,13 +507,6 @@ async function persistAnalysis(
               });
             if (newEvidence.length > 0) await transaction.requirementEvidence.createMany({ data: newEvidence });
           }
-          continue;
-        }
-        const existingProjectReqs = await transaction.requirement.findMany({
-          where: { projectId },
-          select: { id: true, description: true, evidence: { select: { sourceMessageId: true } } },
-        });
-        if (isCompoundRedundantCandidate(candidate.description, normalizedEvidence, existingProjectReqs)) {
           continue;
         }
         const requirement = await transaction.requirement.create({
@@ -820,18 +820,22 @@ async function validateAndPersistIntelligence(
       ([fromId, toId]) => fromId === relation.fromRequirementId && toId === relation.toRequirementId,
     );
     if (duplicate) continue;
+    const from = requirementById.get(relation.fromRequirementId)!;
+    const to = requirementById.get(relation.toRequirementId)!;
+    const rationale = `${from.description} depends on ${to.description}. ${relation.rationale}`;
+    const acceptedRelation = { ...relation, rationale };
     await transaction.requirementDependency.create({
       data: {
         projectId,
         fromRequirementId: relation.fromRequirementId,
         toRequirementId: relation.toRequirementId,
-        description: relation.rationale,
+        description: rationale,
         status: "PROPOSED",
         source: "AI",
       },
     });
     graph.push([relation.fromRequirementId, relation.toRequirementId]);
-    acceptedDependencies.push(relation);
+    acceptedDependencies.push(acceptedRelation);
   }
 
   const scopeImpacts = proposed.scopeImpacts.flatMap((impact) => {
@@ -949,18 +953,21 @@ async function materializeRequirementDependencies(
     );
     if (duplicate) continue;
 
+    const fromRequirement = requirementById.get(relation.fromRequirementId)!;
+    const toRequirement = requirementById.get(relation.toRequirementId)!;
+    const rationale = `${fromRequirement.description} depends on ${toRequirement.description}. ${relation.rationale}`;
     await transaction.requirementDependency.create({
       data: {
         projectId,
         fromRequirementId: relation.fromRequirementId,
         toRequirementId: relation.toRequirementId,
-        description: relation.rationale,
+        description: rationale,
         status: "PROPOSED",
         source: "AI",
       },
     });
     graph.push([relation.fromRequirementId, relation.toRequirementId]);
-    intelligence.dependencies.push(relation);
+    intelligence.dependencies.push({ ...relation, rationale });
     added = true;
   }
 
@@ -1121,6 +1128,7 @@ function tokenizeDescription(value: string): Set<string> {
     "not",
     "captured",
     "confirmed",
+    "time",
   ]);
   const synonyms: Record<string, string> = { payment: "pay", paid: "pay", orders: "order", ordering: "order" };
   return new Set(
@@ -1131,9 +1139,8 @@ function tokenizeDescription(value: string): Set<string> {
   );
 }
 
-function isCompoundRedundantCandidate(
+export function isCompoundRedundantCandidate(
   candidateDescription: string,
-  candidateEvidence: Array<{ sourceMessageId: string }>,
   existingRequirements: Array<{ id: string; description: string; evidence: Array<{ sourceMessageId: string }> }>,
 ): boolean {
   if (existingRequirements.length < 2) return false;
@@ -1145,21 +1152,33 @@ function isCompoundRedundantCandidate(
     slots: "avail",
     available: "avail",
     availability: "avail",
-    online: "web",
+    online: "paymt",
     website: "web",
+    cod: "paymt",
+    cash: "paymt",
+    prepaid: "paymt",
+    payment: "paymt",
+    payments: "paymt",
+    pay: "paymt",
+    upi: "paymt",
+    card: "paymt",
+    cards: "paymt",
+    razorpay: "paymt",
+    stripe: "paymt",
+    checkout: "order",
   };
   const rootOf = (t: string) => (synonyms[t] ?? t).slice(0, 5);
-  const candidateRoots = Array.from(tokenizeDescription(candidateDescription)).map(rootOf);
+  const candidateRoots = Array.from(new Set(Array.from(tokenizeDescription(candidateDescription)).map(rootOf)));
   if (candidateRoots.length < 4) return false;
 
-  const sourceIds = new Set(candidateEvidence.map((e) => e.sourceMessageId));
   const coveredRoots = new Set<string>();
   let matchedReqCount = 0;
 
   for (const req of existingRequirements) {
     const reqRoots = new Set(Array.from(tokenizeDescription(req.description)).map(rootOf));
-    const sharesSource = sourceIds.size === 0 || req.evidence.some((e) => sourceIds.has(e.sourceMessageId));
-    if (!sharesSource) continue;
+    // A compound candidate may paraphrase requirements extracted from
+    // different messages. Evidence validates the candidate separately; duplicate
+    // detection compares the complete project requirement set.
     let hits = 0;
     for (const root of candidateRoots) {
       if (reqRoots.has(root)) {
@@ -1170,7 +1189,7 @@ function isCompoundRedundantCandidate(
     if (hits >= 2) matchedReqCount += 1;
   }
 
-  return matchedReqCount >= 2 && coveredRoots.size / candidateRoots.length >= 0.85;
+  return matchedReqCount >= 2 && coveredRoots.size / candidateRoots.length >= 0.9;
 }
 
 function isDeveloperOwnedTechnicalDecision(text: string): boolean {

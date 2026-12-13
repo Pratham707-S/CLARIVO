@@ -29,6 +29,26 @@ const app = createApp({
       const scopeMessage = input.messages.find((message) => message.channel === "scope-change");
       return {
         ...output,
+        requirements: scopeMessage?.content.includes("wishlist")
+          ? [
+              {
+                description: "Customers can save favorite products to a wishlist.",
+                category: "FUNCTIONAL" as const,
+                classification: "CONFIRMED" as const,
+                evidence: [
+                  {
+                    sourceMessageId: scopeMessage.id,
+                    quotation: scopeMessage.content,
+                    startOffset: 0,
+                    endOffset: Array.from(scopeMessage.content).length,
+                  },
+                ],
+                unresolvedDecisions: [],
+                dependencyCandidates: [],
+                contradictionCandidates: [],
+              },
+            ]
+          : output.requirements,
         intelligence: {
           contradictions: [],
           dependencies: [],
@@ -448,6 +468,100 @@ describe("independent client project collaboration", () => {
       .set("X-CSRF-Token", developer.csrf)
       .send({ decision: "ACCEPTED" });
     expect(duplicateReview.status).toBe(409);
+  });
+
+  it("persists evidence-backed new requirements from an accepted general scope change as review-pending", async () => {
+    const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const developer = await register(`scope-proposal-dev-${suffix}@test.invalid`, "DEVELOPER");
+    const client = await register(`scope-proposal-client-${suffix}@test.invalid`, "CLIENT");
+    await request(app)
+      .patch("/api/v1/developer/workspace/discoverability")
+      .set("Cookie", developer.cookies)
+      .set("X-CSRF-Token", developer.csrf)
+      .send({ discoverable: true });
+    const project = await request(app)
+      .post("/api/v1/client/projects")
+      .set("Cookie", client.cookies)
+      .set("X-CSRF-Token", client.csrf)
+      .set("Idempotency-Key", `scope-proposal-project-${suffix}`)
+      .send({ name: "Scope proposal project" });
+    const projectId = project.body.project.id as string;
+    const connect = await request(app)
+      .post(`/api/v1/client/projects/${projectId}/connection-requests`)
+      .set("Cookie", client.cookies)
+      .set("X-CSRF-Token", client.csrf)
+      .set("Idempotency-Key", `scope-proposal-connect-${suffix}`)
+      .send({ developerId: developer.user.id, consent: true });
+    await request(app)
+      .post(`/api/v1/developer/connection-requests/${connect.body.request.id}/decision`)
+      .set("Cookie", developer.cookies)
+      .set("X-CSRF-Token", developer.csrf)
+      .set("Idempotency-Key", `scope-proposal-accept-${suffix}`)
+      .send({ decision: "ACCEPTED" });
+
+    const snapshot = await prisma.briefSnapshot.create({
+      data: {
+        projectId,
+        version: 1,
+        content: { objective: "Original agreed scope" },
+        contentHash: `scope-proposal-${suffix}`,
+        createdByUserId: developer.user.id,
+      },
+    });
+    await prisma.projectAgreement.create({
+      data: {
+        projectId,
+        snapshotId: snapshot.id,
+        status: "APPROVED",
+        clientUserId: client.user.id,
+        developerUserId: developer.user.id,
+      },
+    });
+    const approvedPlan = await prisma.technicalPlan.create({
+      data: {
+        projectId,
+        inputHash: `scope-proposal-${suffix}`,
+        model: "test",
+        status: "APPROVED",
+        recommendations: {},
+      },
+    });
+
+    const requestedChange = "Add customer wishlist capability for saving favorite products.";
+    const scopeChange = await request(app)
+      .post(`/api/v1/projects/${projectId}/scope-changes`)
+      .set("Cookie", client.cookies)
+      .set("X-CSRF-Token", client.csrf)
+      .set("Idempotency-Key", `scope-proposal-request-${suffix}`)
+      .send({ requestedChange });
+    expect(scopeChange.status, JSON.stringify(scopeChange.body)).toBe(201);
+    expect(scopeChange.body.request.impact.proposedRequirements).toEqual([
+      expect.objectContaining({
+        kind: "NEW",
+        description: "Customers can save favorite products to a wishlist.",
+        evidence: [expect.objectContaining({ sourceMessageId: scopeChange.body.request.sourceMessageId })],
+      }),
+    ]);
+
+    const accepted = await request(app)
+      .post(`/api/v1/projects/${projectId}/scope-changes/${scopeChange.body.request.id}/review`)
+      .set("Cookie", developer.cookies)
+      .set("X-CSRF-Token", developer.csrf)
+      .send({ decision: "ACCEPTED" });
+    expect(accepted.status, JSON.stringify(accepted.body)).toBe(200);
+    const saved = await prisma.requirement.findFirstOrThrow({
+      where: { projectId, description: "Customers can save favorite products to a wishlist." },
+      include: { evidence: true, versions: true },
+    });
+    expect(saved.classification).toBe("CONFIRMED");
+    expect(saved.approvalStatus).toBe("PENDING");
+    expect(saved.evidence[0]?.sourceMessageId).toBe(scopeChange.body.request.sourceMessageId);
+    expect(saved.evidence[0]?.validationStatus).toBe("VALID");
+    expect(saved.versions).toHaveLength(1);
+    expect((await prisma.projectAgreement.findFirstOrThrow({ where: { snapshotId: snapshot.id } })).status).toBe(
+      "INVALIDATED",
+    );
+    expect((await prisma.technicalPlan.findUniqueOrThrow({ where: { id: approvedPlan.id } })).status).toBe("PROPOSED");
   });
 
   it("supports authenticated Developer-to-Client project requests without copying project data", async () => {

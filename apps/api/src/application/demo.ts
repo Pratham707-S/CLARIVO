@@ -463,11 +463,23 @@ export async function enterDemoSandbox(
 
     if (targetUser && clientUser) {
       const project = await prisma.project.findFirst({
-        where: targetProjectId ? { id: targetProjectId } : { clientOwnerId: clientUser.id },
+        where: targetProjectId
+          ? { id: targetProjectId, clientOwnerId: clientUser.id }
+          : { clientOwnerId: clientUser.id },
         orderBy: { createdAt: "desc" },
         select: { id: true, name: true },
       });
       if (project) {
+        // Older paired Judge Demo sandboxes predate the developer membership
+        // added at sandbox creation. Repair only this exact synthetic pair and
+        // its client-owned project; never alter a real account or project.
+        if (input.role === "DEVELOPER" && targetUser.role === "DEVELOPER") {
+          await prisma.projectMember.upsert({
+            where: { projectId_userId: { projectId: project.id, userId: targetUser.id } },
+            update: {},
+            create: { projectId: project.id, userId: targetUser.id, role: "COLLABORATOR" },
+          });
+        }
         const sessionToken = randomBytes(32).toString("base64url");
         const sessionExpiresAt = new Date(Date.now() + sessionLifetimeMs);
         await prisma.session.create({

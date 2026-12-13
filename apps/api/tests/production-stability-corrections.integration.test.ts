@@ -495,6 +495,28 @@ describe("production stability corrections BUG-01, BUG-02, BUG-08", () => {
     expect(developerProjects.body.projects.map((project: { id: string }) => project.id)).toContain(
       developer.body.project.id,
     );
+    // Simulate a sandbox created before the paired developer membership was
+    // added, then verify authenticated demo entry restores only that pairing.
+    await prisma.projectMember.deleteMany({
+      where: { projectId: developer.body.project.id, userId: developer.body.user.id },
+    });
+    const recoveredDeveloper = await request(app)
+      .post("/api/v1/demo/sandbox/enter")
+      .set("Cookie", devCookies.map((cookie) => cookie.split(";")[0]).join("; "))
+      .send({ role: "DEVELOPER" });
+    expect(recoveredDeveloper.status).toBe(200);
+    expect(recoveredDeveloper.body.project.id).toBe(developer.body.project.id);
+    const recoveredCookies = (recoveredDeveloper.headers["set-cookie"] as string[]).filter(
+      (cookie) => cookie.startsWith("clarivo_demo_dev_session=") || cookie.startsWith("clarivo_demo_dev_csrf="),
+    );
+    const recoveredProjects = await request(app)
+      .get("/api/v1/projects?portal=developer")
+      .set("Cookie", recoveredCookies.map((cookie) => cookie.split(";")[0]).join("; "))
+      .set("x-clarivo-portal", "developer");
+    expect(recoveredProjects.status).toBe(200);
+    expect(recoveredProjects.body.projects.map((project: { id: string }) => project.id)).toContain(
+      developer.body.project.id,
+    );
     const client = await request(app)
       .post("/api/v1/demo/sandbox/enter")
       .set("Cookie", devCookies.map((cookie) => cookie.split(";")[0]).join("; "))

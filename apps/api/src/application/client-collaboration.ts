@@ -397,12 +397,13 @@ export async function listDirectMessages(prisma: PrismaClient, projectId: string
   const membership = await projectMembership(prisma, projectId, userId);
   if (!["OWNER", "COLLABORATOR", "CLIENT"].includes(membership.role))
     throw new AppError("FORBIDDEN", "You are not authorized to view this project discussion.", 403);
-  return prisma.directProjectMessage.findMany({
+  const messages = await prisma.directProjectMessage.findMany({
     where: { projectId },
-    orderBy: { createdAt: "asc" },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     take: 100,
     include: { sender: { select: { id: true, name: true, role: true } } },
   });
+  return messages.reverse();
 }
 
 export async function sendDirectMessage(
@@ -412,14 +413,24 @@ export async function sendDirectMessage(
   const membership = await projectMembership(prisma, input.projectId, input.senderId);
   if (!["OWNER", "COLLABORATOR", "CLIENT"].includes(membership.role))
     throw new AppError("FORBIDDEN", "You are not authorized to send messages in this project.", 403);
-  return prisma.directProjectMessage.upsert({
-    where: {
-      projectId_senderId_idempotencyKey: {
-        projectId: input.projectId,
-        senderId: input.senderId,
-        idempotencyKey: input.idempotencyKey,
-      },
+  const where = {
+    projectId_senderId_idempotencyKey: {
+      projectId: input.projectId,
+      senderId: input.senderId,
+      idempotencyKey: input.idempotencyKey,
     },
+  } as const;
+  const existing = await prisma.directProjectMessage.findUnique({
+    where,
+    include: { sender: { select: { id: true, name: true, role: true } } },
+  });
+  if (existing) {
+    if (existing.content !== input.content)
+      throw new AppError("IDEMPOTENCY_KEY_REUSED", "This message retry key was already used for different text.", 409);
+    return existing;
+  }
+  const message = await prisma.directProjectMessage.upsert({
+    where,
     update: {},
     create: {
       projectId: input.projectId,
@@ -429,4 +440,7 @@ export async function sendDirectMessage(
     },
     include: { sender: { select: { id: true, name: true, role: true } } },
   });
+  if (message.content !== input.content)
+    throw new AppError("IDEMPOTENCY_KEY_REUSED", "This message retry key was already used for different text.", 409);
+  return message;
 }

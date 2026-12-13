@@ -1,4 +1,5 @@
 import type { BriefDraft, Prisma, PrismaClient } from "@prisma/client";
+import { objectiveGroundedInEvidence } from "./project-facts.js";
 
 /**
  * Returns the canonical BriefDraft for a project, or deterministically
@@ -21,8 +22,13 @@ export async function ensureCanonicalBriefDraft(prisma: PrismaClient, projectId:
   const unclear = requirements.filter((r) => r.classification === "UNCLEAR").map((r) => r.description);
   const missing = requirements.filter((r) => r.classification === "MISSING").map((r) => r.description);
 
+  const messages = await prisma.sourceMessage.findMany({
+    where: { projectId },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    select: { content: true },
+  });
   const content = {
-    objective: `Deliver ${project.name} according to the ${requirements.length} captured project requirement${requirements.length === 1 ? "" : "s"}.`,
+    objective: objectiveGroundedInEvidence(null, messages),
     scope: confirmed.length > 0 ? confirmed : requirements.map((r) => r.description),
     scopeAmbiguities: [...unclear, ...missing],
     deliverables: confirmed.length > 0 ? confirmed : requirements.map((r) => r.description),

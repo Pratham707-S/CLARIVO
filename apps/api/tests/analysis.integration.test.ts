@@ -332,12 +332,42 @@ describe("AI requirement intelligence", () => {
         channel: "website",
       });
     expect(answer.status).toBe(201);
+    const finalAnswer =
+      "Our final rule is a 24-hour cutoff: customers may cancel up to 24 hours before the appointment.";
+    provider.output = {
+      ...validOutput(answer.body.message.id, answer.body.message.id, finalAnswer),
+      requirements: [
+        {
+          description: "Customers may cancel appointments up to 24 hours before the appointment.",
+          category: "FUNCTIONAL",
+          classification: "CONFIRMED",
+          evidence: [
+            {
+              sourceMessageId: answer.body.message.id,
+              quotation: finalAnswer,
+              startOffset: 0,
+              endOffset: finalAnswer.length,
+            },
+          ],
+          unresolvedDecisions: [],
+          dependencyCandidates: [],
+          contradictionCandidates: [],
+        },
+      ],
+      clarificationQuestions: [],
+      scopeAmbiguities: [],
+      briefDraft: {
+        ...validOutput(answer.body.message.id, answer.body.message.id, finalAnswer).briefDraft,
+        unresolvedDecisions: [],
+      },
+      intelligence: { contradictions: [], dependencies: [], facts: [], scopeImpacts: [] },
+    };
     const resolvedResponse = await owner.agent
       .patch(`/api/v1/projects/${project.projectId}/clarifications/${actionableClarification!.id}`)
       .set("x-csrf-token", owner.csrf)
       .send({
         status: "RESOLVED",
-        answer: "Our final rule is a 24-hour cutoff: customers may cancel up to 24 hours before the appointment.",
+        answer: finalAnswer,
         sourceMessageId: answer.body.message.id,
       });
     expect(resolvedResponse.status).toBe(200);
@@ -727,6 +757,100 @@ describe("AI requirement intelligence", () => {
       });
     expect(revision.status).toBe(422);
     expect(revision.body.error.code).toBe("EVIDENCE_REQUIRED");
+  });
+
+  it("reconciles cross-channel overlapping requirements while preserving evidence and approved history", async () => {
+    const suffix = `cross-channel-dedup-${Date.now()}`;
+    const owner = await register(
+      createApp({ prisma, aiProvider: new MutableProvider(validOutput("x", "y", "z")) }),
+      `${suffix}@example.com`,
+    );
+    const originalText = "I need an interactive cake catalog with flavor and size customization.";
+    const project = await projectWithMessage(owner.agent, owner.csrf, "Bakery catalog", originalText, suffix);
+    const provider = new MutableProvider(validOutput(project.messageId, project.messageId, originalText));
+    const deps = { prisma, provider, model: "test-model" };
+
+    const firstOutput = validOutput(project.messageId, project.messageId, originalText);
+    provider.output = {
+      ...firstOutput,
+      requirements: [
+        {
+          description: "Interactive cake catalog with flavor and size customization.",
+          category: "FUNCTIONAL",
+          classification: "CONFIRMED",
+          evidence: [
+            {
+              sourceMessageId: project.messageId,
+              quotation: originalText,
+              startOffset: 0,
+              endOffset: originalText.length,
+            },
+          ],
+          unresolvedDecisions: [],
+          dependencyCandidates: [],
+          contradictionCandidates: [],
+        },
+      ],
+      clarificationQuestions: [],
+    };
+    await runProjectAnalysis(deps, { projectId: project.projectId, idempotencyKey: `${suffix}-first` });
+    const original = await prisma.requirement.findFirstOrThrow({ where: { projectId: project.projectId } });
+    await prisma.requirement.update({ where: { id: original.id }, data: { approvalStatus: "APPROVED" } });
+    await prisma.requirementVersion.updateMany({
+      where: { requirementId: original.id, version: 1 },
+      data: { approvalStatus: "APPROVED" },
+    });
+
+    const telegramText = "Interactive cake catalog allowing customers to browse daily cakes.";
+    const telegramMessage = await prisma.sourceMessage.create({
+      data: { projectId: project.projectId, channel: "telegram", content: telegramText },
+    });
+    const candidateFor = (messageId: string, text: string) => ({
+      description: telegramText,
+      category: "FUNCTIONAL" as const,
+      classification: "CONFIRMED" as const,
+      evidence: [{ sourceMessageId: messageId, quotation: text, startOffset: 0, endOffset: text.length }],
+      unresolvedDecisions: [],
+      dependencyCandidates: [],
+      contradictionCandidates: [],
+    });
+    provider.output = {
+      ...firstOutput,
+      requirements: [candidateFor(telegramMessage.id, telegramText)],
+      clarificationQuestions: [],
+    };
+    await runProjectAnalysis(deps, { projectId: project.projectId, idempotencyKey: `${suffix}-telegram` });
+
+    const afterExtension = await prisma.requirement.findMany({
+      where: { projectId: project.projectId },
+      include: { evidence: true, versions: { orderBy: { version: "asc" } } },
+    });
+    expect(afterExtension).toHaveLength(1);
+    expect(afterExtension[0]).toMatchObject({ id: original.id, version: 2, approvalStatus: "PENDING" });
+    expect(afterExtension[0]!.versions.map((version) => version.version)).toEqual([1, 2]);
+    expect(afterExtension[0]!.versions[0]!.approvalStatus).toBe("APPROVED");
+    expect(afterExtension[0]!.evidence.map((item) => item.sourceMessageId)).toEqual(
+      expect.arrayContaining([project.messageId, telegramMessage.id]),
+    );
+
+    const followupText = "The catalog should let customers browse today's cake selection.";
+    const followup = await prisma.sourceMessage.create({
+      data: { projectId: project.projectId, channel: "telegram", content: followupText },
+    });
+    provider.output = {
+      ...firstOutput,
+      requirements: [candidateFor(followup.id, followupText)],
+      clarificationQuestions: [],
+    };
+    await runProjectAnalysis(deps, { projectId: project.projectId, idempotencyKey: `${suffix}-repeat` });
+    const afterRepeat = await prisma.requirement.findMany({
+      where: { projectId: project.projectId },
+      include: { evidence: true, versions: true },
+    });
+    expect(afterRepeat).toHaveLength(1);
+    expect(afterRepeat[0]!.id).toBe(original.id);
+    expect(afterRepeat[0]!.versions).toHaveLength(2);
+    expect(afterRepeat[0]!.evidence.map((item) => item.sourceMessageId)).toContain(followup.id);
   });
 
   it("persists validated evidence, demotes unsupported confirmations, and preserves edited briefs", async () => {

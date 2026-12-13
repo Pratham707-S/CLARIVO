@@ -1,5 +1,6 @@
 import { beforeAll, afterAll, describe, expect, it } from "vitest";
 import request from "supertest";
+import { DirectProjectDiscussionResponseSchema, DirectProjectMessageResponseSchema } from "@clarivo/contracts";
 import { createApp } from "../src/app.js";
 import { createPrismaClient } from "../src/infrastructure/prisma.js";
 import { MockAIProvider } from "../src/integrations/ai/mock.js";
@@ -347,6 +348,7 @@ describe("independent client project collaboration", () => {
       .set("Idempotency-Key", `message-${suffix}`)
       .send({ content: "Please include appointment reminders." });
     expect(message.status).toBe(201);
+    expect(DirectProjectMessageResponseSchema.safeParse(message.body).success).toBe(true);
     const duplicate = await request(app)
       .post(`/api/v1/projects/${projectId}/discussion`)
       .set("Cookie", client.cookies)
@@ -354,10 +356,45 @@ describe("independent client project collaboration", () => {
       .set("Idempotency-Key", `message-${suffix}`)
       .send({ content: "Please include appointment reminders." });
     expect(duplicate.status).toBe(201);
+    expect(duplicate.body.message.id).toBe(message.body.message.id);
+    const changedRetry = await request(app)
+      .post(`/api/v1/projects/${projectId}/discussion`)
+      .set("Cookie", client.cookies)
+      .set("X-CSRF-Token", client.csrf)
+      .set("Idempotency-Key", `message-${suffix}`)
+      .send({ content: "Changed text with the same retry key." });
+    expect(changedRetry.status).toBe(409);
+    expect(changedRetry.body.error.code).toBe("IDEMPOTENCY_KEY_REUSED");
+
+    const developerReply = await request(app)
+      .post(`/api/v1/projects/${projectId}/discussion`)
+      .set("Cookie", developer.cookies)
+      .set("X-CSRF-Token", developer.csrf)
+      .set("Idempotency-Key", `developer-message-${suffix}`)
+      .send({ content: "I will include appointment reminders in the reviewed scope." });
+    expect(developerReply.status).toBe(201);
+    const clientConversation = await request(app)
+      .get(`/api/v1/projects/${projectId}/discussion`)
+      .set("Cookie", client.cookies);
+    expect(clientConversation.status).toBe(200);
+    expect(DirectProjectDiscussionResponseSchema.safeParse(clientConversation.body).success).toBe(true);
+    expect(clientConversation.body.messages).toHaveLength(2);
+    expect(clientConversation.body.messages.map((item: { content: string }) => item.content)).toEqual([
+      "Please include appointment reminders.",
+      "I will include appointment reminders in the reviewed scope.",
+    ]);
+    expect(clientConversation.body.messages[1].sender).toMatchObject({ id: developer.user.id, role: "DEVELOPER" });
+    expect(new Date(clientConversation.body.messages[0].createdAt).getTime()).toBeLessThanOrEqual(
+      new Date(clientConversation.body.messages[1].createdAt).getTime(),
+    );
     expect(
       (await request(app).get(`/api/v1/projects/${projectId}/discussion`).set("Cookie", developer.cookies)).body
         .messages,
-    ).toHaveLength(1);
+    ).toHaveLength(2);
+    expect(
+      (await request(app).get(`/api/v1/projects/${projectId}/discussion`).set("Cookie", searchOnlyDeveloper.cookies))
+        .status,
+    ).toBe(404);
 
     await prisma.developerClientConnection.update({
       where: { developerId_clientId: { developerId: developer.user.id, clientId: client.user.id } },

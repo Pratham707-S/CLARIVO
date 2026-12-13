@@ -9,6 +9,40 @@ export type StructuredProjectFacts = {
   futureScope: string[];
 };
 
+export function objectiveFromClientEvidence(messages: Array<{ content: string }>): string | null {
+  const source = messages.find((message) => {
+    const value = message.content.trim();
+    return value.length >= 20 && !/^(?:yes|no|okay|ok|sure|thanks|thank you)[.!\s]*$/i.test(value);
+  });
+  if (!source) return null;
+  const firstSentence = source.content
+    .trim()
+    .split(/(?<=[.!?])\s+|\n+/)[0]
+    ?.trim();
+  const objective = firstSentence || source.content.trim();
+  return objective.length > 320 ? `${objective.slice(0, 317).trimEnd()}...` : objective;
+}
+
+export function isGenericProjectObjective(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    /^deliver\s+.+\s+according to the\s+\d+\s+captured project requirements?\.?$/i.test(value.trim())
+  );
+}
+
+export function objectiveGroundedInEvidence(candidate: unknown, messages: Array<{ content: string }>): string | null {
+  const candidateText = typeof candidate === "string" ? candidate.trim() : "";
+  const evidenceObjective = objectiveFromClientEvidence(messages);
+  if (!evidenceObjective) return null;
+  if (
+    candidateText &&
+    !isGenericProjectObjective(candidateText) &&
+    messages.some((message) => message.content.includes(candidateText))
+  )
+    return candidateText;
+  return evidenceObjective;
+}
+
 const BUDGET_PATTERN =
   /(?:₹|\$|€|\b(?:rs\.?|inr|usd|eur)\b)\s*\d+(?:,\d+)*(?:\.\d{1,2})?(?:\s*(?:k|lakh|lakhs|cr|crore|m|million)\b)?/gi;
 const TIMELINE_PATTERN = /\b(\d+\s+(?:days?|weeks?|months?))\b/gi;

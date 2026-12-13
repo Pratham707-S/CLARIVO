@@ -55,6 +55,32 @@ export const CreateDeveloperProjectRequestSchema = z.object({ clientId: z.string
 export const DeveloperClientLookupSchema = z.object({ email: z.string().trim().email().max(320) });
 export const ProjectConnectionDecisionSchema = z.object({ decision: z.enum(["ACCEPTED", "DECLINED"]) });
 export const DirectProjectMessageSchema = z.object({ content: z.string().trim().min(1).max(5000) });
+export const DirectProjectDiscussionMessageSchema = z.object({
+  id: z.string().min(1),
+  projectId: z.string().min(1),
+  senderId: z.string().min(1),
+  content: z.string(),
+  createdAt: z.string(),
+  sender: z.object({ id: z.string().min(1), name: z.string(), role: z.string() }),
+});
+export const DirectProjectDiscussionResponseSchema = z.object({
+  messages: z.array(DirectProjectDiscussionMessageSchema),
+});
+export const DirectProjectMessageResponseSchema = z.object({
+  message: DirectProjectDiscussionMessageSchema,
+});
+export const ClientClarificationHistoryEntrySchema = z.object({
+  id: z.string().min(1),
+  projectId: z.string().min(1),
+  requirementId: z.string().nullable(),
+  question: z.string(),
+  priority: z.enum(["HIGH", "MEDIUM", "LOW"]),
+  status: z.enum(["OPEN", "RESOLVED", "DISMISSED"]),
+  createdAt: z.string(),
+  answer: z.string().nullable(),
+  resolvedAt: z.string().nullable(),
+  evidence: z.object({ sourceMessageId: z.string().min(1), channel: z.string(), createdAt: z.string() }).nullable(),
+});
 export const CreateScopeChangeRequestSchema = z.object({
   requestedChange: z.string().trim().min(10).max(2000),
   explanation: z.string().trim().max(1000).optional(),
@@ -907,6 +933,10 @@ export type RequirementView = z.infer<typeof RequirementViewSchema>;
 export type RequirementRevision = z.infer<typeof RequirementRevisionSchema>;
 export type RequirementReview = z.infer<typeof RequirementReviewSchema>;
 export type ClarificationUpdate = z.infer<typeof ClarificationUpdateSchema>;
+export type DirectProjectDiscussionMessage = z.infer<typeof DirectProjectDiscussionMessageSchema>;
+export type DirectProjectDiscussionResponse = z.infer<typeof DirectProjectDiscussionResponseSchema>;
+export type DirectProjectMessageResponse = z.infer<typeof DirectProjectMessageResponseSchema>;
+export type ClientClarificationHistoryEntry = z.infer<typeof ClientClarificationHistoryEntrySchema>;
 export type DependencyCreate = z.infer<typeof DependencyCreateSchema>;
 export type DependencyEdge = z.infer<typeof DependencyEdgeSchema>;
 export type ConflictIndicator = z.infer<typeof ConflictIndicatorSchema>;

@@ -3,6 +3,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { buildProjectBriefPdf } from "@clarivo/contracts";
 import { AppError } from "../http/errors.js";
 import { evaluateReadiness } from "./readiness.js";
+import { objectiveGroundedInEvidence } from "./project-facts.js";
 
 type ApprovalInput = {
   projectId: string;
@@ -23,6 +24,7 @@ export async function generateBriefSnapshot(prisma: PrismaClient, input: { proje
           include: {
             requirements: { include: { evidence: true, versions: { orderBy: { version: "desc" }, take: 1 } } },
             dependencies: true,
+            messages: { orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { content: true } },
             briefDraft: true,
             members: { where: { role: "CLIENT" }, orderBy: { userId: "asc" }, take: 1 },
           },
@@ -32,8 +34,8 @@ export async function generateBriefSnapshot(prisma: PrismaClient, input: { proje
         const draft = asRecord(project.briefDraft?.content);
         const content = {
           projectName: project.name,
-          summary: draft.projectSummary ?? draft.objective ?? null,
-          objective: draft.objective ?? null,
+          summary: objectiveGroundedInEvidence(draft.projectSummary ?? draft.objective, project.messages),
+          objective: objectiveGroundedInEvidence(draft.objective, project.messages),
           targetUsers: arrayValue(draft.targetUsers ?? draft.targetAudience),
           budget: typeof draft.budget === "string" ? draft.budget : null,
           timeline: typeof draft.timeline === "string" ? draft.timeline : null,

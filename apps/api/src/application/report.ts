@@ -1,5 +1,5 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
-import { extractStructuredProjectFacts } from "./project-facts.js";
+import { extractStructuredProjectFacts, objectiveGroundedInEvidence } from "./project-facts.js";
 import { AppError } from "../http/errors.js";
 
 export async function enqueueReportRefresh(prisma: PrismaClient, projectId: string, sourceVersion: number) {
@@ -122,8 +122,8 @@ export async function refreshDraftReport(prisma: PrismaClient, projectId: string
   const content = {
     ...previous,
     projectTitle: project.name,
-    objective: previous.objective ?? previous.projectSummary ?? null,
-    projectSummary: previous.projectSummary ?? previous.objective ?? null,
+    objective: objectiveGroundedInEvidence(previous.objective ?? previous.projectSummary, project.messages),
+    projectSummary: objectiveGroundedInEvidence(previous.projectSummary ?? previous.objective, project.messages),
     budget: structuredFacts.budget,
     timeline: structuredFacts.timeline,
     targetUsers: structuredFacts.targetUsers,

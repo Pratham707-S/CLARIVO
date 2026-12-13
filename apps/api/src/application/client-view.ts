@@ -81,6 +81,8 @@ export async function getProjectClientView(
     requirementVersions,
     activity,
     readiness,
+    clarificationHistory,
+    clarificationResolutionEvents,
   ] = await Promise.all([
     prisma.project.findUnique({
       where: { id: input.projectId },
@@ -161,7 +163,57 @@ export async function getProjectClientView(
     evaluateReadiness(prisma, { projectId: input.projectId, actorId: input.clientUserId ?? input.projectId }).catch(
       () => null,
     ),
+    prisma.clarification.findMany({
+      where: { projectId: input.projectId },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: 50,
+      select: {
+        id: true,
+        projectId: true,
+        requirementId: true,
+        question: true,
+        priority: true,
+        status: true,
+        createdAt: true,
+      },
+    }),
+    prisma.auditEvent.findMany({
+      where: { projectId: input.projectId, action: "CLARIFICATION_RESOLVED" },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: 100,
+      select: { metadata: true, createdAt: true },
+    }),
   ]);
+
+  const resolutionByClarificationId = new Map<
+    string,
+    { sourceMessageId: string | null; answer: string | null; resolvedAt: Date }
+  >();
+  for (const event of clarificationResolutionEvents) {
+    const metadata =
+      event.metadata && typeof event.metadata === "object" && !Array.isArray(event.metadata)
+        ? (event.metadata as Record<string, unknown>)
+        : {};
+    if (typeof metadata.clarificationId !== "string" || resolutionByClarificationId.has(metadata.clarificationId))
+      continue;
+    resolutionByClarificationId.set(metadata.clarificationId, {
+      sourceMessageId: typeof metadata.sourceMessageId === "string" ? metadata.sourceMessageId : null,
+      answer: typeof metadata.answer === "string" ? metadata.answer : null,
+      resolvedAt: event.createdAt,
+    });
+  }
+  const clarificationSourceIds = [
+    ...new Set(
+      [...resolutionByClarificationId.values()].flatMap((item) => (item.sourceMessageId ? [item.sourceMessageId] : [])),
+    ),
+  ];
+  const clarificationSources = clarificationSourceIds.length
+    ? await prisma.sourceMessage.findMany({
+        where: { projectId: input.projectId, id: { in: clarificationSourceIds } },
+        select: { id: true, content: true, channel: true, createdAt: true },
+      })
+    : [];
+  const clarificationSourceById = new Map(clarificationSources.map((source) => [source.id, source]));
 
   const previousByReqVersion = new Map<string, string>();
   for (const v of requirementVersions) {
@@ -182,6 +234,19 @@ export async function getProjectClientView(
       evidence: requirement.evidence.filter((item) => item.version === requirement.version),
     })),
     clarifications,
+    clarificationHistory: clarificationHistory.map((item) => {
+      const resolution = resolutionByClarificationId.get(item.id);
+      const source = resolution?.sourceMessageId ? clarificationSourceById.get(resolution.sourceMessageId) : undefined;
+      return {
+        ...item,
+        createdAt: item.createdAt.toISOString(),
+        answer: source?.content ?? resolution?.answer ?? null,
+        resolvedAt: resolution?.resolvedAt.toISOString() ?? null,
+        evidence: source
+          ? { sourceMessageId: source.id, channel: source.channel, createdAt: source.createdAt.toISOString() }
+          : null,
+      };
+    }),
     brief: normalizeBriefDraft(briefDraft),
     latestSharedSnapshot: snapshot,
     agreement,
@@ -194,7 +259,8 @@ export async function getProjectClientView(
           status: readiness.status,
           blockingCount: readiness.checks.filter((c) => !c.passed && c.blocking).length,
           pendingApprovalCount: requirements.filter(
-            (r) => r.classification !== "SUGGESTED" && r.approvalStatus !== "APPROVED" && r.approvalStatus !== "REJECTED",
+            (r) =>
+              r.classification !== "SUGGESTED" && r.approvalStatus !== "APPROVED" && r.approvalStatus !== "REJECTED",
           ).length,
           blockingChecks: readiness.checks
             .filter((c) => !c.passed && c.blocking)

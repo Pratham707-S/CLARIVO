@@ -12,7 +12,11 @@ import { evidenceAdjustedClassification, resolveEvidenceOffsets, validateEvidenc
 import { reviseRequirement } from "./egrr.js";
 import { AIProviderError, type AIProvider } from "../integrations/ai/provider.js";
 import { recomputeBlockers, writeVersion } from "./egrr.js";
-import { extractStructuredProjectFacts, isExplicitExclusionEvidence } from "./project-facts.js";
+import {
+  extractStructuredProjectFacts,
+  isExplicitExclusionEvidence,
+  objectiveGroundedInEvidence,
+} from "./project-facts.js";
 
 type Dependencies = { prisma: PrismaClient; provider: AIProvider; model: string };
 
@@ -503,7 +507,8 @@ async function persistAnalysis(
                 unresolvedDecisions: clientUnresolvedDecisions,
                 dependencyCandidates: candidate.dependencyCandidates,
                 contradictionCandidates: candidate.contradictionCandidates,
-                clarificationStatus: clientUnresolvedDecisions.length > 0 ? "OPEN" : "DISMISSED",
+                clarificationStatus:
+                  clientUnresolvedDecisions.length > 0 ? "OPEN" : existingRequirement.clarificationStatus,
               },
             });
             await transaction.requirementVersion.create({
@@ -560,7 +565,8 @@ async function persistAnalysis(
                   unresolvedDecisions: clientUnresolvedDecisions,
                   dependencyCandidates: candidate.dependencyCandidates,
                   contradictionCandidates: candidate.contradictionCandidates,
-                  clarificationStatus: clientUnresolvedDecisions.length > 0 ? "OPEN" : "DISMISSED",
+                  clarificationStatus:
+                    clientUnresolvedDecisions.length > 0 ? "OPEN" : existingRequirement.clarificationStatus,
                 },
               });
             if (newEvidence.length > 0) await transaction.requirementEvidence.createMany({ data: newEvidence });
@@ -796,8 +802,8 @@ async function persistAnalysis(
       };
       const briefContent = {
         ...output.briefDraft,
-        objective: output.briefDraft.objective ?? output.projectObjective,
-        projectObjective: output.projectObjective,
+        objective: objectiveGroundedInEvidence(output.briefDraft.objective ?? output.projectObjective, messages),
+        projectObjective: objectiveGroundedInEvidence(output.projectObjective, messages),
         scopeAmbiguities: output.scopeAmbiguities,
         budget: structuredFacts.budget,
         timeline: structuredFacts.timeline,
@@ -1471,7 +1477,10 @@ function isDeferredScopeDescription(description: string): boolean {
   return /\b(phase\s*2|future\s+release|later\s+phase|post-launch)\b/i.test(description);
 }
 
-function isSemanticallySimilar(first: string, second: string): boolean {
+export function isSemanticallySimilar(first: string, second: string): boolean {
+  const negative = (value: string) =>
+    /\b(?:no|not|never|without|unsupported|excluded|out of scope|do not|don't|cannot)\b/i.test(value);
+  if (negative(first) !== negative(second)) return false;
   const a = new Set(Array.from(tokenizeDescription(first)).map(normalizeComparisonToken));
   const b = new Set(Array.from(tokenizeDescription(second)).map(normalizeComparisonToken));
   if (a.size === 0 || b.size === 0) return first.trim().toLowerCase() === second.trim().toLowerCase();
@@ -1480,7 +1489,35 @@ function isSemanticallySimilar(first: string, second: string): boolean {
   const minSize = Math.min(a.size, b.size);
   const maxSize = Math.max(a.size, b.size);
   const unionSize = a.size + b.size - overlap;
-  return (minSize >= 2 && overlap === minSize && maxSize - minSize <= 3) || overlap / unionSize >= 0.62;
+  // Cross-channel analyses often add surrounding prose while repeating the same
+  // concrete feature phrase (for example, "interactive cake catalog" plus a
+  // channel-specific paraphrase). Preserve those as evidence on the existing
+  // requirement. Keep distinct capability nouns such as "checkout" and
+  // "payment processing" separate, and never merge positive and negative scope.
+  const contextWords = new Set([
+    "customer",
+    "order",
+    "online",
+    "product",
+    "user",
+    "system",
+    "project",
+    "business",
+    "support",
+    "allow",
+    "provide",
+    "manage",
+    "capability",
+    "feature",
+  ]);
+  const featureA = [...a].filter((token) => !contextWords.has(token));
+  const featureB = [...b].filter((token) => !contextWords.has(token));
+  const featureOverlap = featureA.filter((token) => featureB.includes(token)).length;
+  const minFeatureSize = Math.min(featureA.length, featureB.length);
+  const sharedFeatureCore = minFeatureSize >= 3 && featureOverlap >= 3 && featureOverlap / minFeatureSize >= 0.45;
+  return (
+    (minSize >= 2 && overlap === minSize && maxSize - minSize <= 3) || overlap / unionSize >= 0.62 || sharedFeatureCore
+  );
 }
 
 function isUniqueConstraint(error: unknown): boolean {

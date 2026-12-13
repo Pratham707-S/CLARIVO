@@ -3,9 +3,10 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { runProjectAnalysis } from "../src/application/analysis.js";
 import { evaluateReadiness } from "../src/application/readiness.js";
 import { updateClarification } from "../src/application/egrr.js";
+import { getProjectClientView } from "../src/application/client-view.js";
 import { reconcileProjectClarifications } from "../src/application/clarification-reconciliation.js";
 import { createPrismaClient } from "../src/infrastructure/prisma.js";
-import type { AnalysisOutput } from "@clarivo/contracts";
+import { ClientClarificationHistoryEntrySchema, type AnalysisOutput } from "@clarivo/contracts";
 import type { AIAnalysisInput, AIProvider } from "../src/integrations/ai/provider.js";
 import { assertSafeDestructiveTestDatabase } from "./test-database-safety.js";
 
@@ -221,5 +222,19 @@ describe("clarification answer to evidence-backed requirement lifecycle", () => 
     expect(current.versions.map((version) => version.version)).toEqual([1, 2]);
     expect(current.versions[0]?.description).toBe(requirement.description);
     expect((await evaluateReadiness(prisma, { projectId: project.id, actorId: user.id })).status).toBe("BLOCKED");
+    const view = await getProjectClientView(prisma, { projectId: project.id, clientUserId: user.id });
+    expect(view.clarifications).toHaveLength(0);
+    expect(view.clarificationHistory).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: clarification.id,
+          status: "RESOLVED",
+          answer: completeAnswer,
+          evidence: expect.objectContaining({ channel: "client-portal" }),
+        }),
+      ]),
+    );
+    const resolvedHistory = view.clarificationHistory.find((item) => item.id === clarification.id);
+    expect(ClientClarificationHistoryEntrySchema.safeParse(resolvedHistory).success).toBe(true);
   });
 });

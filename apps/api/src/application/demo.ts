@@ -187,7 +187,12 @@ export async function createDemoSandbox(prisma: PrismaClient) {
         name: "Smart Bakery Storefront",
         origin: "CLIENT",
         clientOwnerId: client.id,
-        members: { create: { userId: client.id, role: "CLIENT" } },
+        members: {
+          create: [
+            { userId: client.id, role: "CLIENT" },
+            { userId: developer.id, role: "COLLABORATOR" },
+          ],
+        },
       },
       select: { id: true, name: true },
     });

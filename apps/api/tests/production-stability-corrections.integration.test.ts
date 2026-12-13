@@ -487,12 +487,21 @@ describe("production stability corrections BUG-01, BUG-02, BUG-08", () => {
     const devCookies = (developer.headers["set-cookie"] as string[]).filter(
       (cookie) => cookie.startsWith("clarivo_demo_dev_session=") || cookie.startsWith("clarivo_demo_dev_csrf="),
     );
+    const developerProjects = await request(app)
+      .get("/api/v1/projects?portal=developer")
+      .set("Cookie", devCookies.map((cookie) => cookie.split(";")[0]).join("; "))
+      .set("x-clarivo-portal", "developer");
+    expect(developerProjects.status).toBe(200);
+    expect(developerProjects.body.projects.map((project: { id: string }) => project.id)).toContain(
+      developer.body.project.id,
+    );
     const client = await request(app)
       .post("/api/v1/demo/sandbox/enter")
       .set("Cookie", devCookies.map((cookie) => cookie.split(";")[0]).join("; "))
       .set("x-clarivo-portal", "developer")
       .send({ role: "CLIENT" });
     expect(client.status).toBe(200);
+    expect(client.body.project.id).toBe(developer.body.project.id);
     const clientSetCookies = client.headers["set-cookie"] as string[];
     expect(clientSetCookies.some((cookie) => cookie.startsWith("clarivo_demo_dev_session=;"))).toBe(false);
     expect(clientSetCookies.some((cookie) => cookie.startsWith("clarivo_session=;"))).toBe(false);
@@ -510,6 +519,14 @@ describe("production stability corrections BUG-01, BUG-02, BUG-08", () => {
       .set("x-clarivo-portal", "client");
     expect(devMe.body.user.role).toBe("DEVELOPER");
     expect(clientMe.body.user.role).toBe("CLIENT");
+    const clientProjects = await request(app)
+      .get("/api/v1/projects?portal=client")
+      .set("Cookie", allCookies)
+      .set("x-clarivo-portal", "client");
+    expect(clientProjects.status).toBe(200);
+    expect(clientProjects.body.projects.map((project: { id: string }) => project.id)).toContain(
+      developer.body.project.id,
+    );
   });
 
   it("BUG-12: stale or invalid clarivo_session cookie falls through to valid demo session cookies", async () => {

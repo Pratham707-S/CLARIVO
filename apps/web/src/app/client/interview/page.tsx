@@ -1112,7 +1112,7 @@ export default function ClientInterviewPage() {
             }
             secondaryAction={
               demoCtx.isDemo && demoCtx.pairedPath
-                ? { href: demoCtx.pairedPath, label: "Open Paired Developer", externalTab: true }
+                ? { href: demoCtx.pairedPath.replace("/dashboard?", "/dashboard/interviews?"), label: "Open Paired Client Interviews", externalTab: true }
                 : null
             }
           />

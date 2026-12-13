@@ -447,7 +447,7 @@ export function ClientInterviewsClient() {
           }
           secondaryAction={
             demoCtx.isDemo && demoCtx.pairedPath
-              ? { href: demoCtx.pairedPath, label: "Open Paired Client", externalTab: true }
+              ? { href: demoCtx.pairedPath.replace("/client/intake?", "/client/interview?"), label: "Open Paired Client Interview", externalTab: true }
               : null
           }
         />

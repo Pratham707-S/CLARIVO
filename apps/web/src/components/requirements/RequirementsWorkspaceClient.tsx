@@ -31,6 +31,7 @@ import {
 } from "lucide-react";
 import { DEMO_SESSION_STORAGE_KEY } from "@/components/onboarding/DemoAccess";
 import { PageGuidance, PageGuidanceTrigger } from "@/components/shared/PageGuidance";
+import { useDemoGuidanceContext } from "@/lib/demo/use-demo-guidance";
 import { DashboardBackground } from "@/components/dashboard/DashboardBackground";
 import { DashboardShell } from "@/components/dashboard/DashboardShell";
 import { DASHBOARD_NAV_ITEMS, type DashboardNavId } from "@/components/dashboard/DashboardSidebar";
@@ -134,6 +135,7 @@ export function RequirementsWorkspaceClient() {
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("overview");
   const [search, setSearch] = useState("");
   const [guidanceOpen, setGuidanceOpen] = useState(false);
+  const demoCtx = useDemoGuidanceContext();
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("ALL");
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>("ALL");
   const [priorityFilter, setPriorityFilter] = useState<Priority | "ALL">("ALL");
@@ -450,9 +452,11 @@ export function RequirementsWorkspaceClient() {
               : { href: "/dashboard", label: "Go to Overview" }
           }
           secondaryAction={
-            selectedProjectId
-              ? { href: `/dashboard/readiness?projectId=${encodeURIComponent(selectedProjectId)}`, label: "Check Project Readiness" }
-              : null
+            demoCtx.isDemo && demoCtx.pairedPath && clarifications.some((c) => c.status === "OPEN")
+              ? { href: demoCtx.pairedPath.replace("/client/intake?", "/client/actions?"), label: "Open Paired Client Next Steps", externalTab: true }
+              : selectedProjectId
+                ? { href: `/dashboard/readiness?projectId=${encodeURIComponent(selectedProjectId)}`, label: "Check Project Readiness" }
+                : null
           }
         />
 
@@ -954,7 +958,7 @@ function RequirementInspectorPanel(props: {
       </div>
 
       {!props.editing ? (
-        <div className="flex items-center gap-1 overflow-x-auto border-b border-slate-200/70 bg-white/50 px-3 py-2">
+        <div className="flex flex-wrap items-center gap-1 border-b border-slate-200/70 bg-white/50 px-3 py-2">
           {tabs.map((tab) => {
             const Icon = tab.icon;
             const active = props.activeTab === tab.id;
@@ -964,7 +968,7 @@ function RequirementInspectorPanel(props: {
                 type="button"
                 data-tour-target={tab.id === "clarifications" ? "dev-requirement-clarify-tab" : undefined}
                 onClick={() => props.onSelectTab(tab.id)}
-                className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition ${
+                className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold transition ${
                   active ? "bg-[#4F46E5] text-white" : "text-[#64748B] hover:bg-white hover:text-[#0F172A]"
                 }`}
               >
@@ -1182,9 +1186,61 @@ function RequirementInspectorPanel(props: {
         )}
 
         {props.actionError ? (
-          <p className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-[12px] text-rose-700">
-            {props.actionError}
-          </p>
+          <div role="alert" className="space-y-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-[12px] text-rose-800">
+            <p className="font-semibold">{props.actionError}</p>
+            {(() => {
+              const hasConflict = Boolean(
+                props.intelligence?.result.contradictions.some((c) => c.requirementId === requirement.id),
+              );
+              const hasOpenClarification = related.some((item) => item.status === "OPEN");
+              const missingEvidence = requirement.evidence.length === 0;
+              const needsConfirmation =
+                requirement.classification === "SUGGESTED" ||
+                requirement.classification === "UNCLEAR" ||
+                requirement.classification === "MISSING";
+
+              return (
+                <div className="flex flex-wrap gap-2">
+                  {hasConflict ? (
+                    <button
+                      type="button"
+                      onClick={() => props.onSelectTab("clarifications")}
+                      className="cursor-pointer rounded-lg border border-rose-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-rose-800 hover:bg-rose-100"
+                    >
+                      Review Conflicting Requirements
+                    </button>
+                  ) : null}
+                  {hasOpenClarification ? (
+                    <button
+                      type="button"
+                      onClick={() => props.onSelectTab("clarifications")}
+                      className="cursor-pointer rounded-lg border border-rose-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-rose-800 hover:bg-rose-100"
+                    >
+                      Resolve Clarification
+                    </button>
+                  ) : null}
+                  {missingEvidence ? (
+                    <button
+                      type="button"
+                      onClick={() => props.onSelectTab("evidence")}
+                      className="cursor-pointer rounded-lg border border-rose-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-rose-800 hover:bg-rose-100"
+                    >
+                      Review Missing Evidence
+                    </button>
+                  ) : null}
+                  {needsConfirmation ? (
+                    <button
+                      type="button"
+                      onClick={props.onEdit}
+                      className="cursor-pointer rounded-lg border border-rose-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-rose-800 hover:bg-rose-100"
+                    >
+                      Edit &amp; Confirm
+                    </button>
+                  ) : null}
+                </div>
+              );
+            })()}
+          </div>
         ) : null}
       </div>
 

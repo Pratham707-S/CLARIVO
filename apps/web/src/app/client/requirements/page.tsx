@@ -53,6 +53,10 @@ function isExcludedOrFuture(description: string): boolean {
   return /\b(exclude|excluded|out of scope|not needed now|future phase|phase 2|later phase)\b/i.test(description);
 }
 
+function formatClientVersion(version: number): string {
+  return version <= 1 ? "Original requirement" : `Revision ${version - 1}`;
+}
+
 export default function ClientRequirementsPage() {
   const {
     loading,
@@ -395,7 +399,7 @@ export default function ClientRequirementsPage() {
                                       {approvalLabel(req.approvalStatus)}
                                     </span>
                                     <span className="rounded-full bg-slate-100 px-2 py-0.5 font-medium text-[#64748b]">
-                                      v{req.version}
+                                      {formatClientVersion(req.version)}
                                     </span>
                                   </div>
                                 </div>
@@ -530,7 +534,7 @@ function ClientRequirementInspector({
       <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-3">
         <div>
           <span className="text-[11px] font-bold tracking-wider text-[#4F46E5] uppercase">
-            {categoryLabel(requirement.category)} · v{requirement.version}
+            {categoryLabel(requirement.category)} · {formatClientVersion(requirement.version)}
           </span>
           <h2 className="mt-1 text-[15px] font-bold text-[#0F172A]">Requirement Details</h2>
         </div>

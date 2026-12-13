@@ -369,7 +369,7 @@ export function VersionHistoryWorkspaceClient() {
                               <div className="flex items-center gap-2">
                                 <GitCommitHorizontal className="h-4 w-4 shrink-0 text-[#4F46E5]" />
                                 <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10.5px] font-bold text-[#0F172A]">
-                                  v{row.version}
+                                  Version {row.version}
                                 </span>
                                 <span className="text-[11px] font-semibold text-[#64748B]">{row.source}</span>
                               </div>

@@ -12,6 +12,7 @@ import {
   type StoredIntakeSession,
 } from "@/lib/client/intake-session-store";
 import { requestedClientProjectId } from "@/lib/client/select-client-project";
+import { redeemDemoPairFromCurrentUrl } from "@/lib/demo/pair-session";
 
 export interface ClientPortalState {
   loading: boolean;
@@ -143,6 +144,8 @@ export function useClientPortalData(): ClientPortalState {
           return;
         }
       }
+
+      await redeemDemoPairFromCurrentUrl("CLIENT");
 
       // Parallelize auth check, client project list, and preferred project data to eliminate sequential waterfalls.
       const [meResult, listResult, prefViewResult, prefActionsResult] = await Promise.allSettled([

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { ArrowLeftRight, Code2, ExternalLink, RotateCcw, User } from "lucide-react";
 import { clarivoApi } from "@/lib/api/endpoints";
+import { redeemDemoPairFromCurrentUrl } from "@/lib/demo/pair-session";
 import { getStoredDeveloperProjectId } from "@/lib/developer/selected-project";
 import { useJudgeGuide } from "@/components/judge-guide/JudgeGuideProvider";
 
@@ -25,23 +26,14 @@ export function DemoRoleSwitcher() {
     let alive = true;
     async function sync() {
       if (typeof window === "undefined") return;
-      const params = new URLSearchParams(window.location.search);
-      const demoPair = params.get("demoPair")?.trim();
-      const rawRole = params.get("demoRole")?.trim().toUpperCase();
-
-      if (demoPair && (rawRole === "DEVELOPER" || rawRole === "CLIENT")) {
-        try {
-          await clarivoApi.demo.enterSandbox(rawRole, demoPair);
-          if (!alive) return;
-          params.delete("demoPair");
-          params.delete("demoRole");
-          const rest = params.toString();
-          const nextUrl = rest ? `${window.location.pathname}?${rest}` : window.location.pathname;
-          window.location.replace(nextUrl);
-          return;
-        } catch {
-          // Fall through to normal active check
+      try {
+        const redeemed = await redeemDemoPairFromCurrentUrl();
+        if (!alive) return;
+        if (redeemed) {
+          router.refresh();
         }
+      } catch {
+        // Fall through to normal active check
       }
 
       try {
@@ -112,7 +104,6 @@ export function DemoRoleSwitcher() {
             : `/client/intake?projectId=${encodeURIComponent(targetProjectId)}`
           : `/dashboard${targetProjectId ? `?projectId=${encodeURIComponent(targetProjectId)}` : ""}`;
       router.push(dest);
-      router.refresh();
     } finally {
       setBusy(false);
     }

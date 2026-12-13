@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { clarivoApi, type AuthUser, type ProjectSummary } from "@/lib/api/endpoints";
 import { ClarivoApiError } from "@/lib/api/errors";
+import { redeemDemoPairFromCurrentUrl } from "@/lib/demo/pair-session";
 import { getStoredDeveloperProjectId, setStoredDeveloperProjectId } from "@/lib/developer/selected-project";
 import { projectPortalApi, type ProjectOverviewResponse } from "@/lib/api/portal-endpoints";
 import { DEMO_SESSION_STORAGE_KEY } from "@/components/onboarding/DemoAccess";
@@ -149,7 +150,9 @@ export function DashboardWorkspaceClient() {
   }, []);
 
   const verifySession = useCallback(async (signal?: AbortSignal) => {
+    let redeemedDemoPair = false;
     try {
+      redeemedDemoPair = await redeemDemoPairFromCurrentUrl("DEVELOPER");
       if (typeof window !== "undefined") {
         const params = new URLSearchParams(window.location.search);
         const paramProjectId = params.get("projectId");
@@ -178,8 +181,10 @@ export function DashboardWorkspaceClient() {
       setUser(null);
       const isUnauthorized = err instanceof ClarivoApiError && (err.status === 401 || err.status === 403);
       const hasDemoHint =
+        redeemedDemoPair ||
         Boolean(guideState?.active) ||
-        (typeof document !== "undefined" && document.cookie.includes("clarivo_demo_dev_csrf="));
+        (typeof document !== "undefined" &&
+          (document.cookie.includes("clarivo_demo_dev_csrf=") || window.location.search.includes("demoPair=")));
       if (!isUnauthorized) {
         setAuthFailureKind("transient");
         setAuthErrorMessage(

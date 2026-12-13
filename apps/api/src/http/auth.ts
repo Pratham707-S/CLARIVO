@@ -32,11 +32,14 @@ async function resolveAuthenticatedUser(
   const prisma = request.app.locals.prisma;
   const portal = request.header(PORTAL_HEADER)?.trim().toLowerCase();
 
-  // A registered session is authoritative even when a demo portal hint is present.
+  // A valid registered session is authoritative even when a demo portal hint is present.
+  // If the real-session cookie is expired/revoked, fall through to valid demo cookies.
   const realToken = readCookie(cookieHeader, sessionCookieName);
   if (realToken) {
     const realUser = await getUserBySession(prisma, realToken);
-    return realUser ? { user: realUser, csrfName: csrfCookieName, sessionName: sessionCookieName } : null;
+    if (realUser) {
+      return { user: realUser, csrfName: csrfCookieName, sessionName: sessionCookieName };
+    }
   }
 
   if (portal === "developer") {

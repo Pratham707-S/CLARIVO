@@ -28,11 +28,14 @@ function makeIdempotencyKey(prefix: string): string {
 
 export function DashboardWorkspaceClient() {
   const router = useRouter();
-  const { reportProjectContext, markActionCorroborated } = useJudgeGuide();
+  const { state: guideState, reportProjectContext, markActionCorroborated } = useJudgeGuide();
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const [authChecked, setAuthChecked] = useState(false);
   const [user, setUser] = useState<AuthUser | null>(null);
+  const [authFailureKind, setAuthFailureKind] = useState<"none" | "unauthenticated" | "transient" | "demo_failed">("none");
+  const [authErrorMessage, setAuthErrorMessage] = useState<string | null>(null);
+  const [retryingAuth, setRetryingAuth] = useState(false);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [overviewsByProject, setOverviewsByProject] = useState<Record<string, ProjectOverviewResponse>>({});
   const [telegramConnectionsByProject, setTelegramConnectionsByProject] = useState<Record<string, number>>({});
@@ -145,42 +148,79 @@ export function DashboardWorkspaceClient() {
     }
   }, []);
 
+  const verifySession = useCallback(async (signal?: AbortSignal) => {
+    try {
+      if (typeof window !== "undefined") {
+        const params = new URLSearchParams(window.location.search);
+        const paramProjectId = params.get("projectId");
+        const actionParam = params.get("action");
+        if (paramProjectId) {
+          setSelectedProjectId(paramProjectId);
+        }
+        if (actionParam === "analyze") {
+          setWorkspaceTab("paste");
+          setWorkspaceExpanded(true);
+        } else if (actionParam === "interview") {
+          setWorkspaceTab("interview");
+          setWorkspaceExpanded(true);
+        }
+      }
+      const [meResult] = await Promise.all([
+        clarivoApi.auth.me(signal),
+        loadWorkspaceData(signal),
+      ]);
+      setUser(meResult.user);
+      setAuthFailureKind("none");
+      setAuthErrorMessage(null);
+      setAuthChecked(true);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      setUser(null);
+      const isUnauthorized = err instanceof ClarivoApiError && (err.status === 401 || err.status === 403);
+      const hasDemoHint =
+        Boolean(guideState?.active) ||
+        (typeof document !== "undefined" && document.cookie.includes("clarivo_demo_dev_csrf="));
+      if (!isUnauthorized) {
+        setAuthFailureKind("transient");
+        setAuthErrorMessage(
+          err instanceof ClarivoApiError || err instanceof Error
+            ? err.message
+            : "Unable to reach CLARIVO backend to verify your session. Please retry.",
+        );
+      } else if (hasDemoHint) {
+        setAuthFailureKind("demo_failed");
+        setAuthErrorMessage("Your demo developer session could not be verified. Retry to restore your demo workspace.");
+      } else {
+        setAuthFailureKind("unauthenticated");
+        setAuthErrorMessage(null);
+      }
+      setAuthChecked(true);
+    }
+  }, [guideState?.active, loadWorkspaceData]);
+
   useEffect(() => {
     const controller = new AbortController();
-
-    async function init() {
-      try {
-        if (typeof window !== "undefined") {
-          const params = new URLSearchParams(window.location.search);
-          const paramProjectId = params.get("projectId");
-          const actionParam = params.get("action");
-          if (paramProjectId) {
-            setSelectedProjectId(paramProjectId);
-          }
-          if (actionParam === "analyze") {
-            setWorkspaceTab("paste");
-            setWorkspaceExpanded(true);
-          } else if (actionParam === "interview") {
-            setWorkspaceTab("interview");
-            setWorkspaceExpanded(true);
-          }
-        }
-        const [meResult] = await Promise.all([
-          clarivoApi.auth.me(controller.signal),
-          loadWorkspaceData(controller.signal),
-        ]);
-        setUser(meResult.user);
-        setAuthChecked(true);
-      } catch (err) {
-        if (err instanceof DOMException && err.name === "AbortError") return;
-        setUser(null);
-        setAuthChecked(true);
-      }
-    }
-
-    void init();
+    void verifySession(controller.signal);
     return () => controller.abort();
-  }, [loadWorkspaceData]);
+  }, [verifySession]);
+
+  const handleRetryAuth = async () => {
+    setRetryingAuth(true);
+    try {
+      if (authFailureKind === "demo_failed") {
+        await clarivoApi.demo.enterSandbox("DEVELOPER");
+      }
+      await verifySession();
+    } catch (err) {
+      setAuthErrorMessage(
+        err instanceof ClarivoApiError || err instanceof Error
+          ? err.message
+          : "Unable to restore your session. Please retry.",
+      );
+    } finally {
+      setRetryingAuth(false);
+    }
+  };
 
   // Fetch revised requirement history details for the selected project
   useEffect(() => {
@@ -341,31 +381,58 @@ export function DashboardWorkspaceClient() {
   }
 
   if (!user) {
+    const showRetryRecovery = authFailureKind === "transient" || authFailureKind === "demo_failed";
     return (
       <div className="clarivo-dashboard-scope relative flex min-h-dvh items-center justify-center p-4">
         <DashboardBackground />
         <GlassCard strong className="w-full max-w-md p-7 text-center">
           <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-[#2563EB] to-[#7047EB] text-white shadow-md">
-            <Lock className="h-5 w-5" />
+            {showRetryRecovery ? <AlertCircle className="h-5 w-5" /> : <Lock className="h-5 w-5" />}
           </span>
-          <h1 className="mt-4 text-xl font-bold text-[#10152E]">Sign in to access your workspace</h1>
+          <h1 className="mt-4 text-xl font-bold text-[#10152E]">
+            {showRetryRecovery ? "Unable to verify workspace session" : "Sign in to access your workspace"}
+          </h1>
           <p className="mt-2 text-[13.5px] leading-relaxed text-[#526080]">
-            The CLARIVO Developer Portal requires an authenticated session to view and manage your projects.
+            {showRetryRecovery
+              ? (authErrorMessage ?? "The backend may be waking up or your demo session expired. Retry to continue.")
+              : "The CLARIVO Developer Portal requires an authenticated session to view and manage your projects."}
           </p>
           <div className="mt-6 flex flex-col gap-2.5 sm:flex-row sm:justify-center">
-            <Link
-              href="/login?next=/dashboard"
-              className="inline-flex items-center justify-center gap-2 rounded-xl bg-[linear-gradient(135deg,#2563EB_0%,#7047EB_100%)] px-5 py-2.5 text-[13.5px] font-semibold text-white shadow-[0_10px_24px_-6px_rgba(37,99,235,0.45)] hover:brightness-105"
-            >
-              <LogIn className="h-4 w-4" />
-              <span>Sign In</span>
-            </Link>
-            <Link
-              href="/signup?next=/dashboard"
-              className="inline-flex items-center justify-center rounded-xl border border-white/90 bg-white/75 px-4 py-2.5 text-[13.5px] font-semibold text-[#10152E] hover:bg-white"
-            >
-              Create Account
-            </Link>
+            {showRetryRecovery ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void handleRetryAuth()}
+                  disabled={retryingAuth}
+                  className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl bg-[linear-gradient(135deg,#2563EB_0%,#7047EB_100%)] px-5 py-2.5 text-[13.5px] font-semibold text-white shadow-[0_10px_24px_-6px_rgba(37,99,235,0.45)] hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-65"
+                >
+                  {retryingAuth ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
+                  <span>{authFailureKind === "demo_failed" ? "Retry Demo Session" : "Retry Connection"}</span>
+                </button>
+                <Link
+                  href="/get-started"
+                  className="inline-flex items-center justify-center rounded-xl border border-white/90 bg-white/75 px-4 py-2.5 text-[13.5px] font-semibold text-[#10152E] hover:bg-white"
+                >
+                  Back to Get Started
+                </Link>
+              </>
+            ) : (
+              <>
+                <Link
+                  href="/login?next=/dashboard"
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-[linear-gradient(135deg,#2563EB_0%,#7047EB_100%)] px-5 py-2.5 text-[13.5px] font-semibold text-white shadow-[0_10px_24px_-6px_rgba(37,99,235,0.45)] hover:brightness-105"
+                >
+                  <LogIn className="h-4 w-4" />
+                  <span>Sign In</span>
+                </Link>
+                <Link
+                  href="/signup?next=/dashboard"
+                  className="inline-flex items-center justify-center rounded-xl border border-white/90 bg-white/75 px-4 py-2.5 text-[13.5px] font-semibold text-[#10152E] hover:bg-white"
+                >
+                  Create Account
+                </Link>
+              </>
+            )}
           </div>
         </GlassCard>
       </div>

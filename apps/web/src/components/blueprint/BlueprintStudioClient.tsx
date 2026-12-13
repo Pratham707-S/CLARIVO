@@ -35,6 +35,7 @@ import {
   type ReactFlowInstance,
 } from "@xyflow/react";
 import { DEMO_SESSION_STORAGE_KEY } from "@/components/onboarding/DemoAccess";
+import { PageGuidance, PageGuidanceTrigger } from "@/components/shared/PageGuidance";
 import { DashboardBackground } from "@/components/dashboard/DashboardBackground";
 import { DashboardShell } from "@/components/dashboard/DashboardShell";
 import { DASHBOARD_NAV_ITEMS, type DashboardNavId } from "@/components/dashboard/DashboardSidebar";
@@ -290,6 +291,7 @@ function StatusIcon({ status }: { status: string }) {
 
 export function BlueprintStudioClient() {
   const router = useRouter();
+  const [guidanceOpen, setGuidanceOpen] = useState(false);
   const searchParams = useSearchParams();
   const queryProjectId = searchParams.get("projectId");
   const [authChecked, setAuthChecked] = useState(false);
@@ -568,27 +570,55 @@ export function BlueprintStudioClient() {
               </p>
             </div>
           </div>
-          {selectedProject ? (
-            <div className="flex items-center gap-2 rounded-xl border border-white bg-white/80 px-3 py-2">
-              <FolderKanban className="h-4 w-4 text-[#2563EB]" />
-              <select
-                aria-label="Select project"
-                value={selectedProject.id}
-                onChange={(event) => handleSelectProject(event.target.value)}
-                className="max-w-[230px] bg-transparent text-[13px] font-semibold text-[#10152E] outline-none"
-              >
-                {projects.map((project) => (
-                  <option key={project.id} value={project.id}>
-                    {project.name}
-                  </option>
-                ))}
-              </select>
-              <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
-                Active
-              </span>
-            </div>
-          ) : null}
+          <div className="flex flex-wrap items-center gap-2">
+            <PageGuidanceTrigger open={guidanceOpen} onToggle={() => setGuidanceOpen((prev) => !prev)} />
+            {selectedProject ? (
+              <div className="flex items-center gap-2 rounded-xl border border-white bg-white/80 px-3 py-2">
+                <FolderKanban className="h-4 w-4 text-[#2563EB]" />
+                <select
+                  aria-label="Select project"
+                  value={selectedProject.id}
+                  onChange={(event) => handleSelectProject(event.target.value)}
+                  className="max-w-[230px] bg-transparent text-[13px] font-semibold text-[#10152E] outline-none"
+                >
+                  {projects.map((project) => (
+                    <option key={project.id} value={project.id}>
+                      {project.name}
+                    </option>
+                  ))}
+                </select>
+                <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                  Active
+                </span>
+              </div>
+            ) : null}
+          </div>
         </GlassCard>
+
+        <PageGuidance
+          controlledOpen={guidanceOpen}
+          onControlledToggle={() => setGuidanceOpen((prev) => !prev)}
+          hideTrigger
+          pageTitle="Living Blueprint & System Design"
+          purpose="Inspect how validated requirements map into system modules, dependency relationships, and project-specific technical architecture."
+          connectionHeading="How it connects to the project"
+          connectionDetail="Approved requirements drive the blueprint graph and technical plan. Approving the technical plan unlocks Execution Plan generation."
+          nextStep={
+            selectedProject
+              ? "Generate or approve the Technical Architecture plan, then proceed to Execution Plan & Handover."
+              : "Select a project to inspect its Living Blueprint and Technical Architecture."
+          }
+          primaryAction={
+            selectedProject
+              ? { href: `/dashboard/execution-plan?projectId=${encodeURIComponent(selectedProject.id)}`, label: "Open Execution Plan" }
+              : { href: "/dashboard", label: "Go to Overview" }
+          }
+          secondaryAction={
+            selectedProject
+              ? { href: `/dashboard/requirements?projectId=${encodeURIComponent(selectedProject.id)}`, label: "Review Requirements" }
+              : null
+          }
+        />
 
         <div className="grid grid-cols-2 gap-2 rounded-[18px] border border-white/90 bg-white/60 p-2 shadow-sm md:grid-cols-5">
           {(["blueprint", "decisions", "dependencies", "tech-stack", "system-design"] as BlueprintTab[]).map((tab) => {

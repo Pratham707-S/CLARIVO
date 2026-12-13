@@ -30,6 +30,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { DEMO_SESSION_STORAGE_KEY } from "@/components/onboarding/DemoAccess";
+import { PageGuidance, PageGuidanceTrigger } from "@/components/shared/PageGuidance";
 import { DashboardBackground } from "@/components/dashboard/DashboardBackground";
 import { DashboardShell } from "@/components/dashboard/DashboardShell";
 import { DASHBOARD_NAV_ITEMS, type DashboardNavId } from "@/components/dashboard/DashboardSidebar";
@@ -132,6 +133,7 @@ export function RequirementsWorkspaceClient() {
   const [selectedRequirementId, setSelectedRequirementId] = useState<string | null>(queryRequirementId);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("overview");
   const [search, setSearch] = useState("");
+  const [guidanceOpen, setGuidanceOpen] = useState(false);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("ALL");
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>("ALL");
   const [priorityFilter, setPriorityFilter] = useState<Priority | "ALL">("ALL");
@@ -405,22 +407,54 @@ export function RequirementsWorkspaceClient() {
               </p>
             </div>
           </div>
-          <label className="flex min-w-[230px] items-center gap-2 rounded-xl border border-white/95 bg-white/80 px-3 py-2 text-[12px] font-semibold text-[#0F172A] shadow-2xs">
-            <Layers3 className="h-4 w-4 text-[#4F46E5]" />
-            <select
-              aria-label="Select project"
-              value={selectedProjectId ?? ""}
-              onChange={(event) => navigateTo(event.target.value)}
-              className="min-w-0 flex-1 bg-transparent outline-none"
-            >
-              {projects.map((project) => (
-                <option key={project.id} value={project.id}>
-                  {project.name}
-                </option>
-              ))}
-            </select>
-          </label>
+          <div className="flex flex-wrap items-center gap-2">
+            <PageGuidanceTrigger open={guidanceOpen} onToggle={() => setGuidanceOpen((prev) => !prev)} />
+            <label className="flex min-w-[230px] items-center gap-2 rounded-xl border border-white/95 bg-white/80 px-3 py-2 text-[12px] font-semibold text-[#0F172A] shadow-2xs">
+              <Layers3 className="h-4 w-4 text-[#4F46E5]" />
+              <select
+                aria-label="Select project"
+                value={selectedProjectId ?? ""}
+                onChange={(event) => navigateTo(event.target.value)}
+                className="min-w-0 flex-1 bg-transparent outline-none"
+              >
+                {projects.map((project) => (
+                  <option key={project.id} value={project.id}>
+                    {project.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
         </GlassCard>
+
+        <PageGuidance
+          controlledOpen={guidanceOpen}
+          onControlledToggle={() => setGuidanceOpen((prev) => !prev)}
+          hideTrigger
+          pageTitle="Requirements"
+          purpose="Review extracted requirements, original client source evidence, missing details, contradictions, and approval states."
+          connectionHeading="Why this matters"
+          connectionDetail="Verified, approved requirements establish a reliable project scope and unlock technical planning, readiness, and agreement approval."
+          nextStep={
+            !selectedProjectId
+              ? "Select a project in Overview first."
+              : (intelligence?.openConflicts ?? 0) > 0
+                ? "Resolve open contradictions and answer or send clarifications before approving requirements."
+                : requirements.some((r) => r.approvalStatus === "PENDING")
+                  ? "Approve or reject pending requirements after checking their source evidence, then continue to Living Blueprint."
+                  : "Requirements are reviewed. Continue to Living Blueprint & System Design."
+          }
+          primaryAction={
+            selectedProjectId
+              ? { href: `/dashboard/blueprint?projectId=${encodeURIComponent(selectedProjectId)}`, label: "Open Living Blueprint" }
+              : { href: "/dashboard", label: "Go to Overview" }
+          }
+          secondaryAction={
+            selectedProjectId
+              ? { href: `/dashboard/readiness?projectId=${encodeURIComponent(selectedProjectId)}`, label: "Check Project Readiness" }
+              : null
+          }
+        />
 
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           {(Object.keys(CLASSIFICATION_META) as StatusFilter[])

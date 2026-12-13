@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowRight, ExternalLink, Globe, LayoutDashboard, Loader2, MessageCircle, Sparkles } from "lucide-react";
 import { DashboardBackground } from "@/components/dashboard/DashboardBackground";
+import { PageGuidance, PageGuidanceTrigger } from "@/components/shared/PageGuidance";
 import { clarivoApi, type ProjectSummary } from "@/lib/api/endpoints";
 import { ClarivoApiError } from "@/lib/api/errors";
 
@@ -31,6 +32,7 @@ export function ClientEntryClient() {
   const [activeProject, setActiveProject] = useState<string | null>(null);
   const [telegramLinks, setTelegramLinks] = useState<Record<string, string>>({});
   const [preferences, setPreferences] = useState<Record<string, ChannelPreference>>({});
+  const [guidanceOpen, setGuidanceOpen] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -117,14 +119,36 @@ export function ClientEntryClient() {
     <main className="relative min-h-dvh overflow-hidden bg-[#f6f8ff] px-5 py-10 text-[#10152E] sm:px-8">
       <DashboardBackground />
       <div className="relative z-10 mx-auto max-w-4xl">
-        <p className="text-xs font-bold tracking-[0.18em] text-[#2563EB] uppercase">Client Entry</p>
-        <h1 className="mt-3 text-3xl font-bold tracking-tight sm:text-4xl">
-          Choose how to continue your project conversation.
-        </h1>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <p className="text-xs font-bold tracking-[0.18em] text-[#2563EB] uppercase">Client Entry</p>
+            <h1 className="mt-3 text-3xl font-bold tracking-tight sm:text-4xl">
+              Choose how to continue your project conversation.
+            </h1>
+          </div>
+          <PageGuidanceTrigger open={guidanceOpen} onToggle={() => setGuidanceOpen((prev) => !prev)} />
+        </div>
         <p className="mt-3 max-w-2xl text-sm leading-6 text-[#526080]">
           Your assigned project and existing interview history stay synchronized across the Website Browser and
           Telegram. You can switch channels anytime.
         </p>
+
+        <PageGuidance
+          controlledOpen={guidanceOpen}
+          onControlledToggle={() => setGuidanceOpen((prev) => !prev)}
+          hideTrigger
+          className="mt-4"
+          pageTitle="Channel Selection"
+          purpose="Choose whether to run your AI Discovery interview in the Website Browser or via Telegram."
+          connectionHeading="What reaches your developer"
+          connectionDetail="Both channels write to the exact same project transcript, extracted requirements, and clarification list."
+          nextStep="Open Website Interview or Telegram Bot to share your business idea and answer AI questions."
+          primaryAction={
+            orderedProjects[0]
+              ? { href: `/client/interview?projectId=${encodeURIComponent(orderedProjects[0].id)}`, label: "Continue on Website" }
+              : { href: "/client/intake", label: "Open AI Discovery" }
+          }
+        />
 
         {error ? (
           <p role="alert" className="mt-6 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">

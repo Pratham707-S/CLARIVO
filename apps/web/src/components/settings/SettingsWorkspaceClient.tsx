@@ -23,6 +23,7 @@ import {
   ProjectSelector,
   useDeveloperProjectData,
 } from "@/components/developer/DeveloperProjectPage";
+import { PageGuidance, PageGuidanceTrigger } from "@/components/shared/PageGuidance";
 import { GlassCard, GradientButton } from "@/components/dashboard/glass-primitives";
 import { clarivoApi } from "@/lib/api/endpoints";
 
@@ -30,6 +31,7 @@ type SettingsSection = "general" | "team" | "integrations" | "notifications" | "
 
 export function SettingsWorkspaceClient() {
   const data = useDeveloperProjectData();
+  const [guidanceOpen, setGuidanceOpen] = useState(false);
   const [activeSection, setActiveSection] = useState<SettingsSection>("general");
   const [telegram, setTelegram] = useState<{
     configured: boolean;
@@ -218,6 +220,7 @@ export function SettingsWorkspaceClient() {
           subtitle="Manage workspace access, client invitations, integrations, and security."
           actions={
             <>
+              <PageGuidanceTrigger open={guidanceOpen} onToggle={() => setGuidanceOpen((prev) => !prev)} />
               <ProjectSelector
                 projects={data.projects}
                 selectedProjectId={data.selectedProjectId}
@@ -233,6 +236,21 @@ export function SettingsWorkspaceClient() {
               </button>
             </>
           }
+        />
+
+        <PageGuidance
+          controlledOpen={guidanceOpen}
+          onControlledToggle={() => setGuidanceOpen((prev) => !prev)}
+          hideTrigger
+          pageTitle="Settings"
+          purpose="Manage your developer workspace name, unique handle, client-directory discoverability, invitations, and integrations."
+          connectionHeading="How it connects to the project"
+          connectionDetail="When workspace discoverability is enabled, clients can find your studio in Connect Developer and send project connection requests."
+          nextStep="Save your workspace profile or return to Overview to review incoming client requests and active projects."
+          primaryAction={{
+            href: data.selectedProjectId ? `/dashboard?projectId=${encodeURIComponent(data.selectedProjectId)}` : "/dashboard",
+            label: "Back to Overview",
+          }}
         />
 
         {!data.selectedProjectId && activeSection !== "general" ? (

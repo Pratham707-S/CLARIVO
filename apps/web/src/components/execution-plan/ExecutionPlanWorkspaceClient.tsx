@@ -29,6 +29,7 @@ import {
   ProjectSelector,
   useDeveloperProjectData,
 } from "@/components/developer/DeveloperProjectPage";
+import { PageGuidance, PageGuidanceTrigger } from "@/components/shared/PageGuidance";
 import { GlassCard, GradientButton } from "@/components/dashboard/glass-primitives";
 import {
   clarivoApi,
@@ -53,6 +54,7 @@ export function ExecutionPlanWorkspaceClient() {
   const searchParams = useSearchParams();
   const requestedPlanId = searchParams.get("planId")?.trim() || null;
   const data = useDeveloperProjectData();
+  const [guidanceOpen, setGuidanceOpen] = useState(false);
   const { loading, error: projectError, projects, selectedProjectId, selectProject } = data;
   const selectedProject = useMemo(
     () => projects.find((project) => project.id === selectedProjectId) ?? null,
@@ -273,6 +275,7 @@ export function ExecutionPlanWorkspaceClient() {
                   selectProject(id);
                 }}
               />
+              <PageGuidanceTrigger open={guidanceOpen} onToggle={() => setGuidanceOpen((prev) => !prev)} />
               {selectedProjectId ? (
                 <button
                   type="button"
@@ -285,6 +288,38 @@ export function ExecutionPlanWorkspaceClient() {
                 </button>
               ) : null}
             </div>
+          }
+        />
+
+        <PageGuidance
+          controlledOpen={guidanceOpen}
+          onControlledToggle={() => setGuidanceOpen((prev) => !prev)}
+          hideTrigger
+          pageTitle="Execution Plan & Handover"
+          purpose="Convert approved requirements and technical architecture into development-ready milestones, tasks, dependencies, and acceptance criteria."
+          connectionHeading="Why this matters"
+          connectionDetail="Each task links directly to its underlying requirement and technical architecture so nothing is missed during implementation."
+          nextStep={
+            !selectedProjectId
+              ? "Select or create a project in Overview first."
+              : plan?.status === "STALE"
+                ? "A scope or architecture change made this plan outdated. Review Technical Architecture or regenerate Execution Plan V2."
+                : plan?.status === "APPROVED"
+                  ? "Plan is approved and ready. Export your Markdown/JSON handover or visit AI Reports."
+                  : plan?.status === "DRAFT"
+                    ? "Review or edit draft milestones and tasks, then approve the execution plan."
+                    : readiness && !readiness.ready
+                      ? "Resolve remaining requirement or technical-plan blockers before generating the execution plan."
+                      : "Click Generate Execution Plan to create your development-ready milestones and tasks."
+          }
+          primaryAction={
+            !selectedProjectId
+              ? { href: "/dashboard", label: "Go to Overview" }
+              : plan?.status === "APPROVED"
+                ? { href: `/dashboard/reports?projectId=${encodeURIComponent(selectedProjectId)}`, label: "Open AI Reports" }
+                : plan?.status === "STALE" || (readiness && !readiness.ready)
+                  ? { href: `/dashboard/blueprint?projectId=${encodeURIComponent(selectedProjectId)}`, label: "Review Blueprint & Architecture" }
+                  : null
           }
         />
 

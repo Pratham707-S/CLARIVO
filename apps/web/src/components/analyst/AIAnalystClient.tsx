@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { DashboardBackground } from "@/components/dashboard/DashboardBackground";
 import { DashboardShell } from "@/components/dashboard/DashboardShell";
+import { PageGuidance, PageGuidanceTrigger } from "@/components/shared/PageGuidance";
 import { GlassCard } from "@/components/dashboard/glass-primitives";
 import { DASHBOARD_NAV_ITEMS, type DashboardNavId } from "@/components/dashboard/DashboardSidebar";
 import { PortalMarkdown } from "@/components/portal/PortalMarkdown";
@@ -78,6 +79,7 @@ export function AIAnalystClient() {
   const [error, setError] = useState<string | null>(null);
   const [contextOpen, setContextOpen] = useState(true);
   const [mobileContextOpen, setMobileContextOpen] = useState(false);
+  const [guidanceOpen, setGuidanceOpen] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [expandedCitations, setExpandedCitations] = useState<Record<string, boolean>>({});
   const [hasNewMessages, setHasNewMessages] = useState(false);
@@ -384,6 +386,7 @@ export function AIAnalystClient() {
             </div>
 
             <div className="flex shrink-0 items-center gap-2">
+              <PageGuidanceTrigger open={guidanceOpen} onToggle={() => setGuidanceOpen((prev) => !prev)} />
               <select
                 aria-label="Select project"
                 value={projectId ?? ""}
@@ -425,6 +428,28 @@ export function AIAnalystClient() {
                 <span>Context</span>
               </button>
             </div>
+          </div>
+
+          <div className="px-4 pt-3 sm:px-5">
+            <PageGuidance
+              controlledOpen={guidanceOpen}
+              onControlledToggle={() => setGuidanceOpen((prev) => !prev)}
+              hideTrigger
+              pageTitle="AI Analyst"
+              purpose="Ask questions about your project's requirements, contradictions, prioritized clarifications, and missing information."
+              connectionHeading="How it connects to the project"
+              connectionDetail="Answers are grounded in your project's persisted source evidence, requirement versions, and EGRR intelligence findings."
+              nextStep={
+                projectId
+                  ? "Use findings from AI Analyst to resolve open clarifications or approve reviewed requirements."
+                  : "Select a project to inspect its AI Analyst findings."
+              }
+              primaryAction={
+                projectId
+                  ? { href: `/dashboard/requirements?projectId=${encodeURIComponent(projectId)}`, label: "Open Requirements" }
+                  : { href: "/dashboard", label: "Go to Overview" }
+              }
+            />
           </div>
 
           {/* Independently Scrollable Conversation */}

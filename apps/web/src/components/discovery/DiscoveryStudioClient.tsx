@@ -22,6 +22,7 @@ import {
   X,
 } from "lucide-react";
 import { DEMO_SESSION_STORAGE_KEY } from "@/components/onboarding/DemoAccess";
+import { PageGuidance, PageGuidanceTrigger } from "@/components/shared/PageGuidance";
 import { DashboardBackground } from "@/components/dashboard/DashboardBackground";
 import { DashboardShell } from "@/components/dashboard/DashboardShell";
 import { DASHBOARD_NAV_ITEMS, type DashboardNavId } from "@/components/dashboard/DashboardSidebar";
@@ -58,6 +59,7 @@ function makeIdempotencyKey(prefix: string): string {
 
 export function DiscoveryStudioClient() {
   const router = useRouter();
+  const [guidanceOpen, setGuidanceOpen] = useState(false);
   const searchParams = useSearchParams();
   const queryProjectId = searchParams.get("projectId");
   const initialQueryProjectIdRef = useRef<string | null>(queryProjectId);
@@ -430,38 +432,61 @@ export function DiscoveryStudioClient() {
               </div>
             </div>
 
-            {projects.length > 0 ? (
-              <div className="flex items-center gap-2.5 self-start sm:self-center">
-                <span className="flex h-9 items-center gap-2 rounded-xl border border-white/95 bg-white/80 px-3 shadow-2xs">
-                  <FolderKanban className="h-4 w-4 shrink-0 text-[#2563EB]" />
-                  <select
-                    aria-label="Select project"
-                    value={activeProject?.id ?? ""}
-                    onChange={(e) => handleSelectProject(e.target.value)}
-                    className="max-w-[230px] cursor-pointer bg-transparent text-[13px] font-semibold text-[#10152E] focus:outline-none"
-                  >
-                    {projects.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </select>
-                  <span className="rounded-full bg-emerald-100/85 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-700">
-                    Active
+            <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-center">
+              <PageGuidanceTrigger open={guidanceOpen} onToggle={() => setGuidanceOpen((prev) => !prev)} />
+              {projects.length > 0 ? (
+                <>
+                  <span className="flex h-9 items-center gap-2 rounded-xl border border-white/95 bg-white/80 px-3 shadow-2xs">
+                    <FolderKanban className="h-4 w-4 shrink-0 text-[#2563EB]" />
+                    <select
+                      aria-label="Select project"
+                      value={activeProject?.id ?? ""}
+                      onChange={(e) => handleSelectProject(e.target.value)}
+                      className="max-w-[230px] cursor-pointer bg-transparent text-[13px] font-semibold text-[#10152E] focus:outline-none"
+                    >
+                      {projects.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </select>
+                    <span className="rounded-full bg-emerald-100/85 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-700">
+                      Active
+                    </span>
                   </span>
-                </span>
 
-                <button
-                  type="button"
-                  onClick={() => activeProject && void loadProjectDiscovery(activeProject.id, activeProject.name)}
-                  aria-label="Refresh discovery data"
-                  className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl border border-white/95 bg-white/80 text-[#526080] hover:bg-white hover:text-[#2563EB]"
-                >
-                  <RefreshCw className={`h-4 w-4 ${loadingProjectData ? "animate-spin" : ""}`} />
-                </button>
-              </div>
-            ) : null}
+                  <button
+                    type="button"
+                    onClick={() => activeProject && void loadProjectDiscovery(activeProject.id, activeProject.name)}
+                    aria-label="Refresh discovery data"
+                    className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl border border-white/95 bg-white/80 text-[#526080] hover:bg-white hover:text-[#2563EB]"
+                  >
+                    <RefreshCw className={`h-4 w-4 ${loadingProjectData ? "animate-spin" : ""}`} />
+                  </button>
+                </>
+              ) : null}
+            </div>
           </GlassCard>
+
+          <PageGuidance
+            controlledOpen={guidanceOpen}
+            onControlledToggle={() => setGuidanceOpen((prev) => !prev)}
+            hideTrigger
+            pageTitle="Discovery Studio"
+            purpose="Paste raw client messages, run AI requirement extraction, and see what CLARIVO discovered or flagged as unclear."
+            connectionHeading="How it connects to the project"
+            connectionDetail="Extracted requirements, source evidence, and clarification questions feed directly into Requirements, Project Brief, and the Client Portal."
+            nextStep={
+              activeProject
+                ? "Review extracted requirements and resolve open clarifications in Requirements or Client Interviews."
+                : "Create or select a project to start analyzing client requests."
+            }
+            primaryAction={
+              activeProject
+                ? { href: `/dashboard/requirements?projectId=${encodeURIComponent(activeProject.id)}`, label: "Review Requirements" }
+                : { href: "/dashboard", label: "Go to Overview" }
+            }
+          />
 
           {loadError ? (
             <div

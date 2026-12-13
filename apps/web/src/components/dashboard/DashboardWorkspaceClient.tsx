@@ -19,6 +19,8 @@ import { DASHBOARD_NAV_ITEMS, type DashboardNavId } from "./DashboardSidebar";
 import type { WorkspaceTab } from "./OverviewHeroWorkspace";
 import type { RequirementChangeItem } from "./RequirementsAndActivityRow";
 import { GlassCard, GradientButton } from "./glass-primitives";
+import { PageGuidance } from "@/components/shared/PageGuidance";
+import { useDemoGuidanceContext } from "@/lib/demo/use-demo-guidance";
 
 function makeIdempotencyKey(prefix: string): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -37,6 +39,7 @@ export function DashboardWorkspaceClient() {
   const [authFailureKind, setAuthFailureKind] = useState<"none" | "unauthenticated" | "transient" | "demo_failed">("none");
   const [authErrorMessage, setAuthErrorMessage] = useState<string | null>(null);
   const [retryingAuth, setRetryingAuth] = useState(false);
+  const demoCtx = useDemoGuidanceContext();
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [overviewsByProject, setOverviewsByProject] = useState<Record<string, ProjectOverviewResponse>>({});
   const [telegramConnectionsByProject, setTelegramConnectionsByProject] = useState<Record<string, number>>({});
@@ -534,6 +537,31 @@ export function DashboardWorkspaceClient() {
           </div>
         ) : null}
 
+        <div className="mb-3">
+          <PageGuidance
+            pageTitle="Developer Overview & Client Connections"
+            purpose="Create or select projects, review incoming client connection requests, paste quick intake notes, and jump into active discovery."
+            connectionHeading="What reaches your client"
+            connectionDetail="When you accept a client's connection request, both portals share the same project so requirements, clarifications, and agreements stay synchronized."
+            nextStep={
+              projects.length === 0
+                ? "Create a project with New Project or accept an incoming client connection request below."
+                : selectedProjectId
+                  ? "Open Client Interviews or Requirements for your selected project to review client messages and extracted scope."
+                  : "Select a project below to inspect its requirements, clarifications, and readiness."
+            }
+            primaryAction={
+              selectedProjectId
+                ? { href: `/dashboard/interviews?projectId=${encodeURIComponent(selectedProjectId)}`, label: "Open Client Interviews" }
+                : null
+            }
+            secondaryAction={
+              demoCtx.isDemo && demoCtx.pairedPath
+                ? { href: demoCtx.pairedPath, label: "Open Paired Client", externalTab: true }
+                : null
+            }
+          />
+        </div>
         <DeveloperConnectionRequestsPanel onChanged={() => loadWorkspaceData()} />
         <DashboardOverview
           user={user}

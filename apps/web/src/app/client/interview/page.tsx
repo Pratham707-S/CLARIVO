@@ -33,6 +33,8 @@ import { GradientButton } from "@/components/dashboard/glass-primitives";
 import { ClientSidebar } from "@/components/client/ClientSidebar";
 import { DemoRoleSwitcher } from "@/components/demo/DemoRoleSwitcher";
 import { MarkdownMessage } from "@/components/client/MarkdownMessage";
+import { PageGuidance, PageGuidanceTrigger } from "@/components/shared/PageGuidance";
+import { useDemoGuidanceContext } from "@/lib/demo/use-demo-guidance";
 import { publicIntakeApi } from "@/lib/api/intake-endpoints";
 import { clarivoApi, type ProjectSummary } from "@/lib/api/endpoints";
 import { projectPortalApi } from "@/lib/api/portal-endpoints";
@@ -123,6 +125,8 @@ function priorityLabel(priority: string): string {
 export default function ClientInterviewPage() {
   const router = useRouter();
   const prefersReducedMotion = useReducedMotion();
+  const [guidanceOpen, setGuidanceOpen] = useState(false);
+  const demoCtx = useDemoGuidanceContext();
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const messagesScrollRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -1082,8 +1086,37 @@ export default function ClientInterviewPage() {
             >
               <Bell className="h-4 w-4" />
             </Link>
+            <PageGuidanceTrigger open={guidanceOpen} onToggle={() => setGuidanceOpen((prev) => !prev)} />
           </div>
         </header>
+
+        <div className="px-4 sm:px-6">
+          <PageGuidance
+            controlledOpen={guidanceOpen}
+            onControlledToggle={() => setGuidanceOpen((prev) => !prev)}
+            hideTrigger
+            pageTitle="AI Discovery"
+            purpose="Answer CLARIVO AI's questions about your project. The AI extracts requirements, detects conflicts, and tracks open clarifications."
+            actionRequired="Reply to the latest AI question or click Finish Discovery when you have covered the main scope."
+            connectionHeading="What reaches your developer"
+            connectionDetail="Every message, extracted requirement, and clarification answer synchronizes to your developer's Client Interviews and Requirements pages."
+            nextStep={
+              isCompleted
+                ? "Review your Discovery Summary and extracted requirements, or connect with a developer."
+                : "Keep answering questions until key scope, budget, and timeline details are clear, then review Requirements."
+            }
+            primaryAction={
+              isCompleted
+                ? { href: "/client/summary", label: "View Discovery Summary" }
+                : { href: "/client/requirements", label: "Review Requirements" }
+            }
+            secondaryAction={
+              demoCtx.isDemo && demoCtx.pairedPath
+                ? { href: demoCtx.pairedPath, label: "Open Paired Developer", externalTab: true }
+                : null
+            }
+          />
+        </div>
 
         {telegramLinkUrl ? (
           <div className="mx-4 mb-2 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#bfdbfe] bg-[#eff6ff]/95 px-4 py-2.5 text-[12.5px] text-[#1e3a8a] sm:mx-6">

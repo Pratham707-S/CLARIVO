@@ -27,6 +27,8 @@ import { DashboardBackground } from "@/components/dashboard/DashboardBackground"
 import { GradientButton } from "@/components/dashboard/glass-primitives";
 import { ClarivoLogo } from "@/components/shared/ClarivoLogo";
 import { DemoRoleSwitcher } from "@/components/demo/DemoRoleSwitcher";
+import { PageGuidance, PageGuidanceTrigger } from "@/components/shared/PageGuidance";
+import { useDemoGuidanceContext } from "@/lib/demo/use-demo-guidance";
 import { publicIntakeApi } from "@/lib/api/intake-endpoints";
 import { clarivoApi, type AuthUser } from "@/lib/api/endpoints";
 import { ClarivoApiError } from "@/lib/api/errors";
@@ -95,6 +97,8 @@ function IntakeContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const prefersReducedMotion = useReducedMotion();
+  const [guidanceOpen, setGuidanceOpen] = useState(false);
+  const demoCtx = useDemoGuidanceContext();
   const urlToken = searchParams.get("token")?.trim() ?? "";
   const queryProjectId = searchParams.get("projectId")?.trim() ?? "";
   const telegramDeepLink = searchParams.get("telegram")?.trim() ?? "";
@@ -588,6 +592,7 @@ function IntakeContent() {
           </nav>
 
           <div className="flex items-center gap-2.5">
+            <PageGuidanceTrigger open={guidanceOpen} onToggle={() => setGuidanceOpen((prev) => !prev)} />
             {existingStatus !== "NONE" ? (
               <button
                 type="button"
@@ -612,6 +617,34 @@ function IntakeContent() {
           </div>
         </div>
       </motion.header>
+
+      <div className="relative z-20 mx-auto w-full max-w-[1040px] px-4 sm:px-8">
+        <PageGuidance
+          controlledOpen={guidanceOpen}
+          onControlledToggle={() => setGuidanceOpen((prev) => !prev)}
+          hideTrigger
+          pageTitle="AI Discovery"
+          purpose="Describe your business idea in plain language. CLARIVO AI turns your message into structured requirements, missing details, and clarification questions."
+          actionRequired="Type your idea below or continue in Telegram."
+          connectionHeading="What reaches your developer"
+          connectionDetail="Your messages, extracted requirements, and open clarifications are recorded on this project and appear in the developer's Client Interviews and Requirements pages once connected."
+          nextStep={
+            demoCtx.isDemo && demoCtx.pairedPath
+              ? "Answer CLARIVO AI's follow-up questions, then review your requirements or open the paired Developer workspace."
+              : "Answer CLARIVO AI's follow-up questions, review what CLARIVO understood, and connect with a developer when ready."
+          }
+          primaryAction={
+            activeProjectId
+              ? { href: `/client/dashboard?projectId=${encodeURIComponent(activeProjectId)}`, label: "Open Project Overview" }
+              : null
+          }
+          secondaryAction={
+            demoCtx.isDemo && demoCtx.pairedPath
+              ? { href: demoCtx.pairedPath, label: "Open Paired Developer", externalTab: true }
+              : null
+          }
+        />
+      </div>
 
       <main className="relative z-10 mx-auto flex w-full max-w-[1360px] flex-1 flex-col items-center justify-center px-4 pt-2 pb-9 sm:px-8">
         {/* AI Project Discovery Badge */}

@@ -7,7 +7,9 @@ import { Loader2, Users } from "lucide-react";
 import { ClientShell } from "@/components/client/ClientShell";
 import { ClientDeveloperConnectionPanel } from "@/components/client/ClientDeveloperConnectionPanel";
 import { GlassCard } from "@/components/dashboard/glass-primitives";
+import { PageGuidance, PageGuidanceTrigger } from "@/components/shared/PageGuidance";
 import { clarivoApi, type ProjectSummary } from "@/lib/api/endpoints";
+import { useDemoGuidanceContext } from "@/lib/demo/use-demo-guidance";
 
 export function ClientConnectDeveloperDirectory() {
   const router = useRouter();
@@ -17,6 +19,8 @@ export function ClientConnectDeveloperDirectory() {
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [guidanceOpen, setGuidanceOpen] = useState(false);
+  const demoCtx = useDemoGuidanceContext();
 
   useEffect(() => {
     let alive = true;
@@ -51,6 +55,7 @@ export function ClientConnectDeveloperDirectory() {
       title="Connect with a Developer"
       subtitle="Choose a developer and decide which project you want to share."
       hideHeaderNextStep
+      headerRight={<PageGuidanceTrigger open={guidanceOpen} onToggle={() => setGuidanceOpen((prev) => !prev)} />}
       projectName={project?.name ?? null}
       projects={projects}
       selectedProjectId={selectedProjectId}
@@ -60,6 +65,33 @@ export function ClientConnectDeveloperDirectory() {
       }}
     >
       <div className="mx-auto w-full max-w-5xl space-y-4">
+        <PageGuidance
+          controlledOpen={guidanceOpen}
+          onControlledToggle={() => setGuidanceOpen((prev) => !prev)}
+          hideTrigger
+          pageTitle="Connect Developer"
+          purpose="Find a discoverable developer or studio and send a project-specific connection request with explicit consent."
+          actionRequired="Choose a project, select a developer, confirm consent, and send your request."
+          connectionHeading="What reaches your developer"
+          connectionDetail="Your connection request appears in the developer's workspace for review and acceptance. Only the project you select is shared."
+          nextStep={
+            demoCtx.isDemo && demoCtx.pairedPath
+              ? "After sending your request, open the paired Developer workspace to accept it and verify synchronization."
+              : "After sending your request, wait for the developer to accept it. Once accepted, both portals share the same project."
+          }
+          badgeLabel={demoCtx.isDemo ? "Judge Demo" : "Next actor: You (Client)"}
+          badgeTone={demoCtx.isDemo ? "indigo" : "blue"}
+          primaryAction={
+            project
+              ? { href: `/client/dashboard?projectId=${encodeURIComponent(project.id)}`, label: "Back to Project Overview" }
+              : { href: "/client/intake", label: "Start AI Discovery" }
+          }
+          secondaryAction={
+            demoCtx.isDemo && demoCtx.pairedPath
+              ? { href: demoCtx.pairedPath, label: "Open Paired Developer", externalTab: true }
+              : null
+          }
+        />
         <GlassCard className="p-5 sm:p-6">
           <div className="flex items-start gap-3">
             <span className="rounded-xl bg-indigo-50 p-2.5 text-indigo-600">

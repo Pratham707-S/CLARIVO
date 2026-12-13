@@ -46,7 +46,22 @@ const ACTION_LABELS: Record<string, string> = {
   REQUIREMENT_REJECTED: "Requirement rejected",
   BRIEF_UPDATED: "Project brief updated",
   BRIEF_SNAPSHOT_CREATED: "Project brief shared",
+  CLARIFICATION_ANSWERED: "Clarification answered by client",
+  CLARIFICATION_RESOLVED: "Clarification resolved",
+  TECHNICAL_PLAN_GENERATED: "Technical architecture generated",
+  TECHNICAL_PLAN_APPROVED: "Technical architecture approved",
+  EXECUTION_PLAN_GENERATED: "Execution plan generated",
+  EXECUTION_PLAN_APPROVED: "Execution plan approved",
+  AGREEMENT_APPROVED: "Agreement co-signed",
+  SCOPE_CHANGE_REQUESTED: "Scope change requested",
+  SCOPE_CHANGE_ACCEPTED: "Scope change accepted",
 };
+
+const INTERNAL_NOISE_ACTIONS = new Set([
+  "DEMO_SANDBOX_PAIRED",
+  "DEMO_SANDBOX_CREATED",
+  "DEMO_WORKSPACE_CREATED",
+]);
 
 export function RequirementsAndActivityRow({
   projects,
@@ -70,7 +85,8 @@ export function RequirementsAndActivityRow({
     { id: "missing", label: "Missing", value: missing, color: "#EC4899" },
   ];
 
-  const recentActivityEvents = allActivity.slice(0, 3);
+  const businessActivity = allActivity.filter((evt) => !INTERNAL_NOISE_ACTIONS.has(evt.action.toUpperCase()));
+  const recentActivityEvents = businessActivity.slice(0, 3);
 
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">

@@ -72,22 +72,22 @@ export function RecentProjectsCard({
       ) : (
         <>
           {/* Desktop / Tablet Frosted Active Projects Table */}
-          <div className="mt-3.5 hidden overflow-x-auto rounded-[12px] border border-white/85 bg-white/55 sm:block">
-            <table className="w-full border-collapse text-left text-[12.5px]">
+          <div className="mt-3.5 hidden overflow-hidden rounded-[12px] border border-white/85 bg-white/55 sm:block">
+            <table className="w-full table-fixed border-collapse text-left text-[12.5px]">
               <thead>
                 <tr className="border-b border-[#E2E8F0]/75 text-[11px] font-bold tracking-wider text-[#64748B] uppercase">
-                  <th className="px-3.5 py-2.5">Project</th>
-                  <th className="px-3 py-2.5">Status</th>
-                  <th className="px-3 py-2.5 text-right">Reqs</th>
-                  <th className="px-3 py-2.5 text-right">Updated</th>
-                  <th className="px-3.5 py-2.5 text-right">Action</th>
+                  <th className="w-[33%] px-2.5 py-2.5">Project</th>
+                  <th className="w-[21%] px-2 py-2.5">Status</th>
+                  <th className="w-[11%] px-1.5 py-2.5 text-right">Reqs</th>
+                  <th className="w-[18%] px-2 py-2.5 text-right">Updated</th>
+                  <th className="w-[17%] px-2.5 py-2.5 text-right">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E2E8F0]/60">
                 {projects.slice(0, 5).map((project) => (
                   <tr key={project.id} className="transition-colors hover:bg-white/75">
-                    <td className="max-w-[200px] px-3.5 py-2.5">
-                      <div className="flex items-center gap-2">
+                    <td className="px-2.5 py-2.5">
+                      <div className="flex min-w-0 items-center gap-1.5">
                         <span className="truncate font-semibold text-[#0F172A]">{project.name}</span>
                         {project.isDemoProject ? (
                           <span className="shrink-0 rounded-full bg-[#DBEAFE] px-1.5 py-0.5 text-[9.5px] font-semibold text-[#1D4ED8]">
@@ -96,24 +96,24 @@ export function RecentProjectsCard({
                         ) : null}
                       </div>
                     </td>
-                    <td className="px-3 py-2.5">
+                    <td className="px-2 py-2.5">
                       <span
-                        className={`inline-flex whitespace-nowrap rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${project.statusClass}`}
+                        className={`inline-flex max-w-full truncate whitespace-nowrap rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${project.statusClass}`}
                       >
                         {project.statusLabel}
                       </span>
                     </td>
-                    <td className="px-3 py-2.5 text-right font-medium text-[#64748B]">
+                    <td className="px-1.5 py-2.5 text-right font-medium text-[#64748B] tabular-nums">
                       {project.requirementCount}
                     </td>
-                    <td className="px-3 py-2.5 text-right whitespace-nowrap text-[#64748B]">
+                    <td className="px-2 py-2.5 text-right text-[11.5px] whitespace-nowrap text-[#64748B] tabular-nums">
                       {new Date(project.updatedAt).toLocaleDateString()}
                     </td>
-                    <td className="px-3.5 py-2.5 text-right">
+                    <td className="px-2.5 py-2.5 text-right">
                       <Link
                         href={`/dashboard/discovery?projectId=${encodeURIComponent(project.id)}`}
                         aria-label={`Open project ${project.name}`}
-                        className="inline-flex items-center gap-1 rounded-[8px] border border-[#E2E8F0] bg-white/90 px-2.5 py-1 text-[11.5px] font-semibold text-[#0F172A] transition-colors hover:border-[#2563EB]/35 hover:text-[#2563EB]"
+                        className="inline-flex items-center gap-1 whitespace-nowrap rounded-[8px] border border-[#E2E8F0] bg-white/90 px-2 py-1 text-[11.5px] font-semibold text-[#0F172A] transition-colors hover:border-[#2563EB]/35 hover:text-[#2563EB]"
                       >
                         <span>Open</span>
                         <ArrowRight className="h-3 w-3" />

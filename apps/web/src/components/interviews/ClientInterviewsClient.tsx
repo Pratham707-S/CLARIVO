@@ -25,6 +25,7 @@ import {
 import { DEMO_SESSION_STORAGE_KEY } from "@/components/onboarding/DemoAccess";
 import { PageGuidance, PageGuidanceTrigger } from "@/components/shared/PageGuidance";
 import { useDemoGuidanceContext } from "@/lib/demo/use-demo-guidance";
+import { ProjectConversationPanel } from "@/components/shared/ProjectConversationPanel";
 import { DashboardBackground } from "@/components/dashboard/DashboardBackground";
 import { DashboardShell } from "@/components/dashboard/DashboardShell";
 import { GlassCard, GradientButton } from "@/components/dashboard/glass-primitives";
@@ -117,6 +118,7 @@ export function ClientInterviewsClient() {
   const [channelFilter, setChannelFilter] = useState<ChannelFilter>("ALL");
   const [search, setSearch] = useState("");
   const [guidanceOpen, setGuidanceOpen] = useState(false);
+  const [showDirectChat, setShowDirectChat] = useState(false);
   const demoCtx = useDemoGuidanceContext();
   const [creating, setCreating] = useState(false);
   const [linking, setLinking] = useState(false);
@@ -416,6 +418,19 @@ export function ClientInterviewsClient() {
             >
               <RefreshCw className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />
             </button>
+            <button
+              type="button"
+              onClick={() => setShowDirectChat((prev) => !prev)}
+              disabled={!selectedProjectId}
+              className={`inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border px-3 text-[12px] font-semibold transition disabled:opacity-50 ${
+                showDirectChat
+                  ? "border-[#4F46E5] bg-[#EEF2FF] text-[#4F46E5]"
+                  : "border-white/95 bg-white/85 text-[#0F172A] hover:border-indigo-200"
+              }`}
+            >
+              <MessageCircle className="h-3.5 w-3.5" />
+              <span>{showDirectChat ? "AI Interviews" : "Project Chat"}</span>
+            </button>
             <GradientButton
               size="sm"
               onClick={() => void handleNewInterview()}
@@ -447,7 +462,7 @@ export function ClientInterviewsClient() {
           }
           secondaryAction={
             demoCtx.isDemo && demoCtx.pairedPath
-              ? { href: demoCtx.pairedPath, label: "Open Paired Client", externalTab: true }
+              ? { href: demoCtx.pairedPath.replace("/client/intake?", "/client/interview?"), label: "Open Paired Client Interview", externalTab: true }
               : null
           }
         />
@@ -478,6 +493,12 @@ export function ClientInterviewsClient() {
             <h2 className="mt-3 text-lg font-bold">No project selected</h2>
             <p className="mt-2 text-sm text-[#526080]">Create a project before starting a client interview.</p>
           </GlassCard>
+        ) : showDirectChat ? (
+          <ProjectConversationPanel
+            projectId={activeProject.id}
+            currentUserId={user.id}
+            currentRole="DEVELOPER"
+          />
         ) : loading ? (
           <PageMessage>Loading persisted interview records…</PageMessage>
         ) : (

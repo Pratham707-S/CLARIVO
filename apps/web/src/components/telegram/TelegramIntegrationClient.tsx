@@ -419,7 +419,7 @@ export function TelegramIntegrationClient() {
               <h1 className="truncate text-[18px] font-bold tracking-tight text-[#0F172A] sm:text-[20px]">
                 Telegram Integration
               </h1>
-              <p className="truncate text-[12px] text-[#64748B]">
+              <p className="text-[12px] leading-snug text-[#64748B]">
                 Connect authorized clients to @{bot?.bot?.username ?? "GetClarivoBot"} without losing project context.
               </p>
             </div>
@@ -672,9 +672,17 @@ export function TelegramIntegrationClient() {
                               {label(connection.status)}
                             </span>
                           </div>
-                          <p className="mt-1.5 truncate text-[11px] text-[#64748B]">
-                            Chat {connection.telegramChatId ?? "pending"} · {formatDate(connection.createdAt)}
+                          <p className="mt-1.5 text-[11px] text-[#64748B]">
+                            Connected {formatDate(connection.createdAt)}
                           </p>
+                          <details className="mt-1 text-[10.5px] text-[#64748B]">
+                            <summary className="cursor-pointer font-medium text-[#4F46E5] hover:underline">
+                              Technical details
+                            </summary>
+                            <p className="mt-0.5 font-mono">
+                              Chat ID: {connection.telegramChatId ?? "Pending link"}
+                            </p>
+                          </details>
                         </div>
                       );
                     })
@@ -755,7 +763,7 @@ export function TelegramIntegrationClient() {
                           <span className="text-[11px] font-bold text-[#0F172A]">
                             {turn.role === "CLIENT" ? "Client" : "CLARIVO AI"}{" "}
                             <span className="ml-1 rounded bg-white/80 px-1.5 py-0.5 text-[9.5px] font-semibold text-[#64748B]">
-                              {connections.length > 0 ? "Telegram / Shared" : "Website"}
+                              {connections.length > 0 ? "Shared Discovery" : "Website"}
                             </span>
                           </span>
                           <time className="text-[10.5px] text-[#64748B]">{formatDate(turn.createdAt)}</time>

@@ -31,6 +31,7 @@ import {
 } from "lucide-react";
 import { DEMO_SESSION_STORAGE_KEY } from "@/components/onboarding/DemoAccess";
 import { PageGuidance, PageGuidanceTrigger } from "@/components/shared/PageGuidance";
+import { useDemoGuidanceContext } from "@/lib/demo/use-demo-guidance";
 import { DashboardBackground } from "@/components/dashboard/DashboardBackground";
 import { DashboardShell } from "@/components/dashboard/DashboardShell";
 import { DASHBOARD_NAV_ITEMS, type DashboardNavId } from "@/components/dashboard/DashboardSidebar";
@@ -134,6 +135,8 @@ export function RequirementsWorkspaceClient() {
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("overview");
   const [search, setSearch] = useState("");
   const [guidanceOpen, setGuidanceOpen] = useState(false);
+  const [intelligenceOpen, setIntelligenceOpen] = useState(false);
+  const demoCtx = useDemoGuidanceContext();
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("ALL");
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>("ALL");
   const [priorityFilter, setPriorityFilter] = useState<Priority | "ALL">("ALL");
@@ -450,9 +453,11 @@ export function RequirementsWorkspaceClient() {
               : { href: "/dashboard", label: "Go to Overview" }
           }
           secondaryAction={
-            selectedProjectId
-              ? { href: `/dashboard/readiness?projectId=${encodeURIComponent(selectedProjectId)}`, label: "Check Project Readiness" }
-              : null
+            demoCtx.isDemo && demoCtx.pairedPath && clarifications.some((c) => c.status === "OPEN")
+              ? { href: demoCtx.pairedPath.replace("/client/intake?", "/client/actions?"), label: "Open Paired Client Next Steps", externalTab: true }
+              : selectedProjectId
+                ? { href: `/dashboard/readiness?projectId=${encodeURIComponent(selectedProjectId)}`, label: "Check Project Readiness" }
+                : null
           }
         />
 
@@ -572,44 +577,54 @@ export function RequirementsWorkspaceClient() {
             </div>
 
             {intelligence && (intelligence.result.contradictions.length > 0 || intelligence.openConflicts > 0) ? (
-              <div className="mx-5 mt-4 rounded-2xl border border-amber-200/90 bg-amber-50/75 p-4 text-[12.5px]">
+              <div className="mx-5 mt-3 rounded-2xl border border-amber-200/90 bg-amber-50/75 px-4 py-2.5 text-[12.5px]">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="font-bold text-amber-950">
                     Intelligence Findings: {intelligence.result.contradictions.length} Contradiction / Revision Signal
                     {intelligence.result.contradictions.length === 1 ? "" : "s"}
                     {intelligence.openConflicts > 0 ? ` · ${intelligence.openConflicts} Open Conflict(s)` : ""}
                   </p>
+                  <button
+                    type="button"
+                    onClick={() => setIntelligenceOpen((prev) => !prev)}
+                    aria-expanded={intelligenceOpen}
+                    className="cursor-pointer rounded-lg border border-amber-300/80 bg-white/85 px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-white"
+                  >
+                    {intelligenceOpen ? "Hide details" : "Review signals"}
+                  </button>
                 </div>
-                <div className="mt-2.5 space-y-2">
-                  {intelligence.result.contradictions.map((item, idx) => (
-                    <div
-                      key={`${item.requirementId}-${idx}`}
-                      className="rounded-xl border border-amber-200/70 bg-white/85 p-3"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10.5px] font-bold text-amber-900">
-                          {item.kind === "CONTRADICTION" ? "Contradiction" : "Proposed Revision"}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setSelectedRequirementId(item.requirementId)}
-                          className="cursor-pointer text-[11.5px] font-semibold text-[#4F46E5] hover:underline"
-                        >
-                          Inspect Requirement
-                        </button>
-                      </div>
-                      <p className="mt-1.5 text-[#0F172A]">{item.rationale}</p>
-                      {item.proposedDescription ? (
-                        <p className="mt-1 text-[12px] text-[#334155]">
-                          <strong>Proposed wording:</strong> {item.proposedDescription}
+                {intelligenceOpen ? (
+                  <div className="mt-2.5 space-y-2">
+                    {intelligence.result.contradictions.map((item, idx) => (
+                      <div
+                        key={`${item.requirementId}-${idx}`}
+                        className="rounded-xl border border-amber-200/70 bg-white/85 p-3"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10.5px] font-bold text-amber-900">
+                            {item.kind === "CONTRADICTION" ? "Contradiction" : "Proposed Revision"}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedRequirementId(item.requirementId)}
+                            className="cursor-pointer text-[11.5px] font-semibold text-[#4F46E5] hover:underline"
+                          >
+                            Inspect Requirement
+                          </button>
+                        </div>
+                        <p className="mt-1.5 text-[#0F172A]">{item.rationale}</p>
+                        {item.proposedDescription ? (
+                          <p className="mt-1 text-[12px] text-[#334155]">
+                            <strong>Proposed wording:</strong> {item.proposedDescription}
+                          </p>
+                        ) : null}
+                        <p className="mt-1.5 border-l-2 border-amber-300 pl-2 text-[11.5px] italic text-[#475569]">
+                          &ldquo;{item.evidenceQuotation}&rdquo;
                         </p>
-                      ) : null}
-                      <p className="mt-1.5 border-l-2 border-amber-300 pl-2 text-[11.5px] italic text-[#475569]">
-                        &ldquo;{item.evidenceQuotation}&rdquo;
-                      </p>
-                    </div>
-                  ))}
-                </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
               </div>
             ) : null}
 
@@ -788,9 +803,9 @@ export function RequirementsWorkspaceClient() {
             ) : null}
           </GlassCard>
 
-          {/* Non-blocking Desktop Right Inspector */}
+          {/* Sticky Desktop Right Inspector */}
           {selectedRequirement ? (
-            <div className="hidden w-[390px] shrink-0 xl:block">
+            <div className="hidden w-[410px] shrink-0 xl:sticky xl:top-4 xl:block xl:self-start">
               <RequirementInspectorPanel
                 projectId={selectedProjectId!}
                 requirement={selectedRequirement}
@@ -954,7 +969,7 @@ function RequirementInspectorPanel(props: {
       </div>
 
       {!props.editing ? (
-        <div className="flex items-center gap-1 overflow-x-auto border-b border-slate-200/70 bg-white/50 px-3 py-2">
+        <div className="flex flex-wrap items-center gap-1 border-b border-slate-200/70 bg-white/50 px-3 py-2">
           {tabs.map((tab) => {
             const Icon = tab.icon;
             const active = props.activeTab === tab.id;
@@ -964,7 +979,7 @@ function RequirementInspectorPanel(props: {
                 type="button"
                 data-tour-target={tab.id === "clarifications" ? "dev-requirement-clarify-tab" : undefined}
                 onClick={() => props.onSelectTab(tab.id)}
-                className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition ${
+                className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold transition ${
                   active ? "bg-[#4F46E5] text-white" : "text-[#64748B] hover:bg-white hover:text-[#0F172A]"
                 }`}
               >
@@ -1182,9 +1197,61 @@ function RequirementInspectorPanel(props: {
         )}
 
         {props.actionError ? (
-          <p className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-[12px] text-rose-700">
-            {props.actionError}
-          </p>
+          <div role="alert" className="space-y-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-[12px] text-rose-800">
+            <p className="font-semibold">{props.actionError}</p>
+            {(() => {
+              const hasConflict = Boolean(
+                props.intelligence?.result.contradictions.some((c) => c.requirementId === requirement.id),
+              );
+              const hasOpenClarification = related.some((item) => item.status === "OPEN");
+              const missingEvidence = requirement.evidence.length === 0;
+              const needsConfirmation =
+                requirement.classification === "SUGGESTED" ||
+                requirement.classification === "UNCLEAR" ||
+                requirement.classification === "MISSING";
+
+              return (
+                <div className="flex flex-wrap gap-2">
+                  {hasConflict ? (
+                    <button
+                      type="button"
+                      onClick={() => props.onSelectTab("clarifications")}
+                      className="cursor-pointer rounded-lg border border-rose-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-rose-800 hover:bg-rose-100"
+                    >
+                      Review Conflicting Requirements
+                    </button>
+                  ) : null}
+                  {hasOpenClarification ? (
+                    <button
+                      type="button"
+                      onClick={() => props.onSelectTab("clarifications")}
+                      className="cursor-pointer rounded-lg border border-rose-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-rose-800 hover:bg-rose-100"
+                    >
+                      Resolve Clarification
+                    </button>
+                  ) : null}
+                  {missingEvidence ? (
+                    <button
+                      type="button"
+                      onClick={() => props.onSelectTab("evidence")}
+                      className="cursor-pointer rounded-lg border border-rose-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-rose-800 hover:bg-rose-100"
+                    >
+                      Review Missing Evidence
+                    </button>
+                  ) : null}
+                  {needsConfirmation ? (
+                    <button
+                      type="button"
+                      onClick={props.onEdit}
+                      className="cursor-pointer rounded-lg border border-rose-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-rose-800 hover:bg-rose-100"
+                    >
+                      Edit &amp; Confirm
+                    </button>
+                  ) : null}
+                </div>
+              );
+            })()}
+          </div>
         ) : null}
       </div>
 

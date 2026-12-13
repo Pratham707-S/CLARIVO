@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { ArrowLeftRight, Code2, ExternalLink, RotateCcw, User } from "lucide-react";
+import { ArrowLeftRight, ChevronLeft, Code2, ExternalLink, RotateCcw, User, X } from "lucide-react";
 import { clarivoApi } from "@/lib/api/endpoints";
 import { redeemDemoPairFromCurrentUrl } from "@/lib/demo/pair-session";
 import { getStoredDeveloperProjectId } from "@/lib/developer/selected-project";
@@ -21,6 +21,7 @@ export function DemoRoleSwitcher() {
   const { clearGuide } = useJudgeGuide();
   const [state, setState] = useState<DemoActiveState | null>(null);
   const [busy, setBusy] = useState(false);
+  const [open, setOpen] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -134,52 +135,78 @@ export function DemoRoleSwitcher() {
   return (
     <aside
       aria-label="Judge Demo Role Switcher"
-      className="fixed bottom-3 left-1/2 z-40 flex max-w-[calc(100vw-1.5rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-1.5 rounded-2xl border border-white/90 bg-white/92 px-2.5 py-1.5 text-[11px] shadow-[0_14px_34px_-12px_rgba(37,99,235,0.28)] backdrop-blur-xl sm:bottom-4 sm:gap-2 sm:px-3 sm:py-2 sm:text-[12px]"
+      className="fixed right-3 top-1/2 z-40 -translate-y-1/2"
     >
-      <span
-        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-bold ${
-          isDeveloper ? "bg-blue-50 text-[#2563EB]" : "bg-violet-50 text-[#7047EB]"
-        }`}
-      >
-        {isDeveloper ? <Code2 className="h-3.5 w-3.5" /> : <User className="h-3.5 w-3.5" />}
-        <span>Demo: {isDeveloper ? "Developer" : "Client"}</span>
-      </span>
-
-      <button
-        type="button"
-        disabled={busy || !hasExistingProject}
-        aria-disabled={!hasExistingProject}
-        title={!hasExistingProject ? "Create or select a project before switching roles" : undefined}
-        onClick={() => void handleSwitchSameTab()}
-        className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1 font-semibold text-slate-700 transition hover:border-indigo-300 hover:text-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
-      >
-        <ArrowLeftRight className="h-3 w-3" />
-        <span>Switch to {isDeveloper ? "Client" : "Developer"}</span>
-      </button>
-
-      {state.pairedPath ? (
-        <a
-          href={state.pairedPath}
-          target="_blank"
-          rel="noopener"
-          title={`${pairedLabel} in a new tab (or right-click to open in Incognito)`}
-          className="inline-flex items-center gap-1 rounded-xl border border-indigo-200 bg-indigo-50/80 px-2.5 py-1 font-semibold text-indigo-700 transition hover:bg-indigo-100"
+      {!open ? (
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          aria-expanded={false}
+          className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/95 bg-white/92 px-3 py-2 text-[11.5px] font-semibold text-[#10152E] shadow-[0_10px_28px_-8px_rgba(37,99,235,0.32)] backdrop-blur-xl transition hover:border-[#2563EB]/40 hover:text-[#2563EB]"
         >
-          <ExternalLink className="h-3 w-3" />
-          <span>{pairedLabel}</span>
-        </a>
-      ) : null}
+          <ChevronLeft className="h-3.5 w-3.5 text-[#4F46E5]" />
+          {isDeveloper ? <Code2 className="h-3.5 w-3.5 text-[#2563EB]" /> : <User className="h-3.5 w-3.5 text-[#7047EB]" />}
+          <span>Demo Controls</span>
+        </button>
+      ) : (
+        <div className="w-[230px] space-y-2 rounded-2xl border border-white/95 bg-white/95 p-3 text-[12px] shadow-[0_18px_42px_-12px_rgba(37,99,235,0.34)] backdrop-blur-xl">
+          <div className="flex items-center justify-between gap-2 border-b border-slate-200/70 pb-2">
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                isDeveloper ? "bg-blue-50 text-[#2563EB]" : "bg-violet-50 text-[#7047EB]"
+              }`}
+            >
+              {isDeveloper ? <Code2 className="h-3.5 w-3.5" /> : <User className="h-3.5 w-3.5" />}
+              <span>Demo: {isDeveloper ? "Developer" : "Client"}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setOpen(false)}
+              aria-label="Collapse Demo Controls"
+              className="cursor-pointer rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
 
-      <button
-        type="button"
-        disabled={busy}
-        onClick={() => void handleResetDemo()}
-        title="Reset Demo Sandbox"
-        aria-label="Reset Demo"
-        className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-slate-200 bg-white px-2 py-1 font-semibold text-slate-500 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-60"
-      >
-        <RotateCcw className="h-3 w-3" />
-      </button>
+          <button
+            type="button"
+            disabled={busy || !hasExistingProject}
+            aria-disabled={!hasExistingProject}
+            title={!hasExistingProject ? "Create or select a project before switching roles" : undefined}
+            onClick={() => void handleSwitchSameTab()}
+            className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 font-semibold text-slate-700 transition hover:border-indigo-300 hover:text-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <ArrowLeftRight className="h-3.5 w-3.5" />
+            <span>Switch to {isDeveloper ? "Client" : "Developer"}</span>
+          </button>
+
+          {state.pairedPath ? (
+            <a
+              href={state.pairedPath}
+              target="_blank"
+              rel="noopener"
+              title={`${pairedLabel} in a new tab (or right-click to open in Incognito)`}
+              className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50/80 px-3 py-2 font-semibold text-indigo-700 transition hover:bg-indigo-100"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              <span>{pairedLabel}</span>
+            </a>
+          ) : null}
+
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void handleResetDemo()}
+            title="Reset Demo Sandbox"
+            aria-label="Reset Demo"
+            className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-[11.5px] font-semibold text-slate-500 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-60"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            <span>Reset Demo</span>
+          </button>
+        </div>
+      )}
     </aside>
   );
 }

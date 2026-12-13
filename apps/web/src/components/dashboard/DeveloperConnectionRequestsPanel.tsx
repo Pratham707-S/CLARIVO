@@ -33,6 +33,7 @@ export function DeveloperConnectionRequestsPanel({
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [sending, setSending] = useState(false);
+  const [showAccessTools, setShowAccessTools] = useState(false);
   const [demoReturnPath, setDemoReturnPath] = useState<string | null>(null);
   const [justAcceptedName, setJustAcceptedName] = useState<string | null>(null);
 
@@ -160,30 +161,28 @@ export function DeveloperConnectionRequestsPanel({
 
   const pending = requests.filter((request) => request.status === "PENDING");
   const outgoingPending = outgoingRequests.filter((item) => item.status === "PENDING");
-  if (loaded && pending.length === 0 && outgoingPending.length === 0 && clients.length === 0 && projects.length === 0 && !error) {
-    return (
-      <section className="mb-4 rounded-2xl border border-indigo-200/80 bg-indigo-50/70 p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="font-semibold text-[#10152E]">Incoming project requests</h2>
-            <p className="mt-1 text-xs text-[#526080]">
-              No incoming client requests yet. Clients can browse your developer profile and share a project with your
-              consent.
-            </p>
-          </div>
-          <span className="rounded-full bg-white px-2.5 py-1 text-xs font-bold text-indigo-700">0</span>
-        </div>
-      </section>
-    );
-  }
+  const showExpandedAccess = showAccessTools || pending.length > 0 || outgoingPending.length > 0;
   return (
-    <section className="mb-4 rounded-2xl border border-indigo-200/80 bg-indigo-50/70 p-4">
-      <div className="flex items-center justify-between">
-        <div>
-          <h2 className="font-semibold text-[#10152E]">Incoming project requests</h2>
-          <p className="mt-1 text-xs text-[#526080]">Clients choose exactly which project to share.</p>
+    <section className="mb-4 rounded-2xl border border-indigo-200/80 bg-indigo-50/70 px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <h2 className="text-sm font-semibold text-[#10152E]">Incoming project requests</h2>
+          <span className="rounded-full bg-white px-2 py-0.5 text-xs font-bold text-indigo-700">{pending.length}</span>
+          {loaded && pending.length === 0 && outgoingPending.length === 0 ? (
+            <span className="hidden text-xs text-[#526080] sm:inline">
+              · No pending requests. Clients choose which project to share.
+            </span>
+          ) : null}
         </div>
-        <span className="rounded-full bg-white px-2 py-1 text-xs font-bold text-indigo-700">{pending.length}</span>
+        {projects.length > 0 && pending.length === 0 && outgoingPending.length === 0 ? (
+          <button
+            type="button"
+            onClick={() => setShowAccessTools((prev) => !prev)}
+            className="cursor-pointer rounded-lg border border-indigo-200 bg-white px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-50"
+          >
+            {showAccessTools ? "Hide client access" : "Request client access"}
+          </button>
+        ) : null}
       </div>
       {error ? (
         <div
@@ -277,7 +276,7 @@ export function DeveloperConnectionRequestsPanel({
           ))}
         </div>
       ) : null}
-      {clients.length > 0 && projects.length > 0 ? (
+      {showExpandedAccess && clients.length > 0 && projects.length > 0 ? (
         <div className="mt-4 border-t border-indigo-200/70 pt-4">
           <h3 className="text-sm font-semibold text-[#10152E]">Request access for a connected client</h3>
           <p className="mt-1 text-xs text-[#526080]">
@@ -319,13 +318,13 @@ export function DeveloperConnectionRequestsPanel({
             </button>
           </div>
         </div>
-      ) : clients.length === 0 ? (
+      ) : showExpandedAccess && clients.length === 0 ? (
         <p className="mt-3 text-xs text-slate-600">
           Clients appear here after they accept a project connection request. You can then request access for another
           project.
         </p>
       ) : null}
-      {projects.length > 0 ? (
+      {showExpandedAccess && projects.length > 0 ? (
         <div className="mt-4 border-t border-indigo-200/70 pt-4">
           <h3 className="text-sm font-semibold text-[#10152E]">Request access for a registered Client</h3>
           <p className="mt-1 text-xs text-[#526080]">

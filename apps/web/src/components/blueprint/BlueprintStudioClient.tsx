@@ -123,7 +123,8 @@ function ModuleNode({ data }: NodeProps<Node<ModuleNodeData>>) {
 
   return (
     <div
-      className={`w-[252px] rounded-2xl border p-3.5 shadow-sm ${
+      title={data.label}
+      className={`w-[296px] rounded-2xl border p-3.5 shadow-sm ${
         isRoot
           ? "border-transparent bg-[linear-gradient(135deg,#2563EB_0%,#7047EB_100%)] text-white"
           : isProposed
@@ -135,7 +136,7 @@ function ModuleNode({ data }: NodeProps<Node<ModuleNodeData>>) {
         <Handle type="target" position={Position.Top} className="!border-2 !border-[#4F46E5] !bg-white" />
       ) : null}
       <div className="flex items-start justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2.5">
+        <div className="flex min-w-0 items-start gap-2.5">
           <span
             className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${
               isRoot ? "bg-white/20" : isProposed ? "bg-violet-100 text-[#7C3AED]" : "bg-indigo-50 text-[#4F46E5]"
@@ -144,8 +145,10 @@ function ModuleNode({ data }: NodeProps<Node<ModuleNodeData>>) {
             {isRoot ? <Layers3 className="h-4 w-4" /> : <FolderKanban className="h-4 w-4" />}
           </span>
           <div className="min-w-0">
-            <p className={`truncate text-[13px] font-bold ${isRoot ? "text-white" : "text-[#0F172A]"}`}>{data.label}</p>
-            <p className={`truncate text-[10.5px] ${isRoot ? "text-blue-100" : "text-[#64748B]"}`}>
+            <p className={`line-clamp-2 text-[12.5px] leading-snug font-bold ${isRoot ? "text-white" : "text-[#0F172A]"}`}>
+              {data.label}
+            </p>
+            <p className={`mt-0.5 truncate text-[10.5px] ${isRoot ? "text-blue-100" : "text-[#64748B]"}`}>
               {isRoot
                 ? "Project Scope Root"
                 : isProposed

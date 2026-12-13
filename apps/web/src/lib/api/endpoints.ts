@@ -1,6 +1,12 @@
 import type {
   CredentialsSchema,
   DemoDeveloperSessionResponseSchema,
+  ExecutionPlanEditSchema,
+  ExecutionPlanReadinessSchema,
+  ExecutionPlanReviewSchema,
+  ExecutionPlanStatusSchema,
+  ExecutionPlanVersionsResponseSchema,
+  ExecutionPlanViewSchema,
   GuestAnalysisRequestSchema,
   GuestAnalysisResponseSchema,
   HealthResponseSchema,
@@ -9,7 +15,8 @@ import type {
   ScopeChangeImpactSchema,
   ScopeChangeRequestViewSchema,
 } from "@clarivo/contracts";
-import { apiRequest } from "./client";
+import { apiRequest, resolveRequestUrl } from "./client";
+import { ClarivoApiError, isBackendErrorPayload } from "./errors";
 import { clearStoredIntakeSession } from "@/lib/client/intake-session-store";
 
 export type CredentialsInput = (typeof CredentialsSchema)["_output"];
@@ -21,6 +28,12 @@ export type ReadinessStatus = (typeof ReadinessResponseSchema)["_output"];
 export type ProjectIntelligence = (typeof ProjectIntelligenceViewSchema)["_output"];
 export type ScopeChangeImpact = (typeof ScopeChangeImpactSchema)["_output"];
 export type ScopeChangeRequestView = (typeof ScopeChangeRequestViewSchema)["_output"];
+export type ExecutionPlanStatus = (typeof ExecutionPlanStatusSchema)["_output"];
+export type ExecutionPlanReadiness = (typeof ExecutionPlanReadinessSchema)["_output"];
+export type ExecutionPlanView = (typeof ExecutionPlanViewSchema)["_output"];
+export type ExecutionPlanVersionSummary = (typeof ExecutionPlanVersionsResponseSchema)["_output"]["versions"][number];
+export type ExecutionPlanEditInput = (typeof ExecutionPlanEditSchema)["_input"];
+export type ExecutionPlanReviewInput = (typeof ExecutionPlanReviewSchema)["_output"];
 
 export interface AuthUser {
   id: string;
@@ -916,5 +929,86 @@ export const clarivoApi = {
         `/api/v1/projects/${encodeURIComponent(projectId)}/interviews/${encodeURIComponent(sessionId)}/history`,
         signal ? { signal } : {},
       ),
+  },
+  executionPlan: {
+    readiness: (projectId: string, signal?: AbortSignal) =>
+      apiRequest<{ readiness: ExecutionPlanReadiness }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/execution-plan/readiness`,
+        signal ? { signal } : {},
+      ),
+    latest: (projectId: string, signal?: AbortSignal) =>
+      apiRequest<{ plan: ExecutionPlanView | null }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/execution-plan`,
+        signal ? { signal } : {},
+      ),
+    versions: (projectId: string, signal?: AbortSignal) =>
+      apiRequest<{ versions: ExecutionPlanVersionSummary[] }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/execution-plan/versions`,
+        signal ? { signal } : {},
+      ),
+    get: (projectId: string, planId: string, signal?: AbortSignal) =>
+      apiRequest<{ plan: ExecutionPlanView }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/execution-plan/${encodeURIComponent(planId)}`,
+        signal ? { signal } : {},
+      ),
+    generate: (projectId: string, idempotencyKey: string) =>
+      apiRequest<{ plan: ExecutionPlanView }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/execution-plan/generate`,
+        { method: "POST", body: {}, idempotencyKey },
+      ),
+    revise: (projectId: string, planId: string, idempotencyKey: string) =>
+      apiRequest<{ plan: ExecutionPlanView }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/execution-plan/${encodeURIComponent(planId)}/revise`,
+        { method: "POST", body: {}, idempotencyKey },
+      ),
+    edit: (projectId: string, planId: string, body: ExecutionPlanEditInput) =>
+      apiRequest<{ plan: ExecutionPlanView }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/execution-plan/${encodeURIComponent(planId)}`,
+        { method: "PUT", body },
+      ),
+    review: (projectId: string, planId: string, body: ExecutionPlanReviewInput, idempotencyKey: string) =>
+      apiRequest<{ plan: ExecutionPlanView }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/execution-plan/${encodeURIComponent(planId)}/review`,
+        { method: "POST", body, idempotencyKey },
+      ),
+    exportDocument: async (
+      projectId: string,
+      planId: string,
+      format: "json" | "markdown",
+    ): Promise<{ contentType: string; filename: string; body: string }> => {
+      const url = resolveRequestUrl(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/execution-plan/${encodeURIComponent(planId)}/export?format=${format}`,
+      );
+      const response = await fetch(url, { credentials: "include" });
+      if (!response.ok) {
+        let payload: unknown = null;
+        try {
+          payload = await response.json();
+        } catch {
+          payload = null;
+        }
+        if (isBackendErrorPayload(payload)) {
+          throw new ClarivoApiError({
+            status: response.status,
+            code: payload.error.code,
+            message: payload.error.message,
+            requestId: payload.error.requestId,
+          });
+        }
+        throw new ClarivoApiError({
+          status: response.status,
+          code: "EXPORT_FAILED",
+          message: `Export failed with status ${response.status}.`,
+        });
+      }
+      const disposition = response.headers.get("content-disposition") ?? "";
+      const match = disposition.match(/filename="?([^"]+)"?/i);
+      const fallbackName = `clarivo-handover.${format === "json" ? "json" : "md"}`;
+      return {
+        contentType: response.headers.get("content-type") ?? (format === "json" ? "application/json" : "text/markdown"),
+        filename: match?.[1] ?? fallbackName,
+        body: await response.text(),
+      };
+    },
   },
 } as const;

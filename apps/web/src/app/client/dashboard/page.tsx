@@ -39,7 +39,6 @@ export default function ClientDashboardPage() {
     clientView?.project?.name ?? selectedProject?.name ?? intakeSession?.projectName ?? "Your Project";
   const activeStatus = clientView?.session?.status ?? intakeSession?.session?.status ?? null;
   const requirements = clientView?.requirements ?? intakeSession?.requirements ?? [];
-  const clarifications = clientView?.clarifications ?? [];
   const brief = clientView?.brief ?? null;
   const agreement = clientView?.agreement ?? null;
   const latestSharedSnapshot = clientView?.latestSharedSnapshot ?? null;

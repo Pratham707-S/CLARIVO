@@ -1266,10 +1266,23 @@ export function BlueprintStudioClient() {
               </div>
             ) : (
               <div>
-                <h2 className="text-lg font-bold text-[#0F172A]">System Design</h2>
-                <p className="mt-1 text-[13px] leading-relaxed text-[#64748B]">
-                  Interactive architecture visualization based on the generated technical plan.
-                </p>
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h2 className="text-lg font-bold text-[#0F172A]">System Design</h2>
+                    <p className="mt-1 text-[13px] leading-relaxed text-[#64748B]">
+                      Interactive architecture visualization based on the generated technical plan.
+                    </p>
+                  </div>
+                  {technicalPlan && selectedProjectId ? (
+                    <Link
+                      href={`/dashboard/execution-plan?projectId=${encodeURIComponent(selectedProjectId)}`}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50/80 px-3.5 py-2 text-[12.5px] font-semibold text-[#4F46E5] transition hover:bg-indigo-100/80"
+                    >
+                      <span>Open Execution Plan</span>
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </Link>
+                  ) : null}
+                </div>
                 {!technicalPlan ? (
                   <button
                     type="button"

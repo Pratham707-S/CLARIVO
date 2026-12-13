@@ -3,6 +3,7 @@
 import {
   ArrowRight,
   Bot,
+  ClipboardList,
   Compass,
   FileBarChart2,
   FileText,
@@ -27,6 +28,7 @@ export type DashboardNavId =
   | "overview"
   | "discovery"
   | "blueprint"
+  | "execution-plan"
   | "analyst"
   | "interviews"
   | "telegram"
@@ -52,6 +54,7 @@ export const DASHBOARD_NAV_ITEMS: ReadonlyArray<DashboardNavItem> = [
   { id: "analyst", label: "AI Analyst", href: "/dashboard/ai-analyst", icon: Bot, group: "Discovery" },
   { id: "requirements", label: "Requirements", href: "/dashboard/requirements", icon: ListChecks, group: "Specification" },
   { id: "blueprint", label: "Living Blueprint", href: "/dashboard/blueprint", icon: Workflow, group: "Specification" },
+  { id: "execution-plan", label: "Execution Plan", href: "/dashboard/execution-plan", icon: ClipboardList, group: "Specification" },
   { id: "brief", label: "Project Brief", href: "/dashboard/brief", icon: FileText, group: "Specification" },
   { id: "history", label: "Version History", href: "/dashboard/version-history", icon: History, group: "Specification" },
   { id: "readiness", label: "Project Readiness", href: "/dashboard/readiness", icon: ShieldCheck, group: "Delivery" },

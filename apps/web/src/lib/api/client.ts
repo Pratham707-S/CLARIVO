@@ -29,7 +29,7 @@ export interface ApiRequestOptions {
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 65_000;
 
-function resolveRequestUrl(path: string): string {
+export function resolveRequestUrl(path: string): string {
   const normalizedPath = path.startsWith("/") ? path : `/${path}`;
   if (typeof window !== "undefined") {
     try {

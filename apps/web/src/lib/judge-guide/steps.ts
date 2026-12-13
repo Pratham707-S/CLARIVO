@@ -392,7 +392,7 @@ export const JUDGE_GUIDE_STEPS: GuideStepDefinition[] = [
     targetSelector: '[data-tour-target="dev-blueprint-system-design"]',
     arrow: "up",
     heading: "Inspect the proposed system design",
-    copy: "Open System Design and Dependencies to review proposed connections against source requirements.",
+    copy: "Open System Design and Dependencies to review proposed connections against source requirements, then open Execution Plan to generate, review, approve, and export your development handover.",
     advanceWhen: "System design or pending state inspected",
     nextActionLabel: "Open AI Reports",
     nextPortal: "developer",

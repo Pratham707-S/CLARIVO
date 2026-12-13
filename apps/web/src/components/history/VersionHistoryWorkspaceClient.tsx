@@ -22,7 +22,8 @@ import {
   useDeveloperProjectData,
 } from "@/components/developer/DeveloperProjectPage";
 import { GlassCard } from "@/components/dashboard/glass-primitives";
-import { clarivoApi, type ProjectAuditEvent } from "@/lib/api/endpoints";
+import Link from "next/link";
+import { clarivoApi, type ExecutionPlanVersionSummary, type ProjectAuditEvent } from "@/lib/api/endpoints";
 import { ScopeChangePanel } from "@/components/client/ScopeChangePanel";
 import { DeveloperProjectDiscussionPanel } from "@/components/dashboard/DeveloperProjectDiscussionPanel";
 
@@ -76,6 +77,7 @@ function WordDiff({ text, otherText, mode }: { text: string; otherText: string; 
 export function VersionHistoryWorkspaceClient() {
   const data = useDeveloperProjectData();
   const [rows, setRows] = useState<HistoryRow[]>([]);
+  const [executionVersions, setExecutionVersions] = useState<ExecutionPlanVersionSummary[]>([]);
   const [activity, setActivity] = useState<ProjectAuditEvent[]>([]);
   const [selected, setSelected] = useState<HistoryRow | null>(null);
   const [activeTab, setActiveTab] = useState<HistoryTab>("changes");
@@ -90,10 +92,12 @@ export function VersionHistoryWorkspaceClient() {
     if (background) setRefreshing(true);
     else setError(null);
     try {
-      const [requirementsResult, activityResult] = await Promise.all([
+      const [requirementsResult, activityResult, execVersionsResult] = await Promise.all([
         clarivoApi.projects.requirements(projectId),
         clarivoApi.projects.activity(projectId),
+        clarivoApi.executionPlan.versions(projectId).catch(() => ({ versions: [] })),
       ]);
+      setExecutionVersions(execVersionsResult.versions);
       const histories = await Promise.all(
         requirementsResult.requirements.map((requirement) =>
           clarivoApi.projects.requirementHistory(projectId, requirement.id),
@@ -216,6 +220,47 @@ export function VersionHistoryWorkspaceClient() {
               <>
                 <ScopeChangePanel projectId={data.selectedProjectId} role="DEVELOPER" />
                 <DeveloperProjectDiscussionPanel projectId={data.selectedProjectId} />
+                {executionVersions.length > 0 ? (
+                  <GlassCard className="p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-[13px] font-bold text-[#0F172A]">
+                          Execution Plan Versions ({executionVersions.length})
+                        </p>
+                        <p className="text-[11.5px] text-[#526080]">
+                          Historical execution handover plans and their approval statuses.
+                        </p>
+                      </div>
+                      <Link
+                        href={`/dashboard/execution-plan?projectId=${encodeURIComponent(data.selectedProjectId)}`}
+                        className="text-[12px] font-semibold text-[#4F46E5] hover:underline"
+                      >
+                        Open Execution Plan
+                      </Link>
+                    </div>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      {executionVersions.map((ver) => (
+                        <Link
+                          key={ver.id}
+                          href={`/dashboard/execution-plan?projectId=${encodeURIComponent(data.selectedProjectId ?? "")}&planId=${encodeURIComponent(ver.id)}`}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-[12px] font-semibold text-[#0F172A] transition hover:border-indigo-300 hover:text-[#4F46E5]"
+                        >
+                          <span>
+                            v{ver.version} (rev {ver.revision})
+                          </span>
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10.5px] font-bold text-[#475569]">
+                            {ver.status.replaceAll("_", " ")}
+                          </span>
+                          {ver.current ? (
+                            <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10.5px] font-bold text-emerald-700">
+                              Current
+                            </span>
+                          ) : null}
+                        </Link>
+                      ))}
+                    </div>
+                  </GlassCard>
+                ) : null}
               </>
             ) : null}
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">

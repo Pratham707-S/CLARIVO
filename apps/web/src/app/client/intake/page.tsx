@@ -409,7 +409,8 @@ function IntakeContent() {
         updatedAt: now,
       });
 
-      router.push("/client/interview");
+      const resolvedProjectId = response.session.projectId ?? activeProjectId;
+      router.push(`/client/interview${resolvedProjectId ? `?projectId=${encodeURIComponent(resolvedProjectId)}` : ""}`);
     } catch (err) {
       if (err instanceof ClarivoApiError) {
         if (err.code === "INTAKE_LINK_INVALID" || err.status === 403) {

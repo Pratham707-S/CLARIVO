@@ -29,11 +29,22 @@ export function DemoAccess() {
     const demoPair = params.get("demoPair")?.trim();
     const rawRole = params.get("demoRole")?.trim().toUpperCase();
     if (!demoPair || (rawRole !== "DEVELOPER" && rawRole !== "CLIENT")) return;
-    void clarivoApi.demo.enterSandbox(rawRole, demoPair).then((res) => {
-      router.push(
-        rawRole === "CLIENT" ? `/client/intake?projectId=${encodeURIComponent(res.project.id)}` : "/dashboard",
-      );
-    });
+    void clarivoApi.demo
+      .enterSandbox(rawRole, demoPair)
+      .then((res) => {
+        router.push(
+          rawRole === "CLIENT" ? `/client/intake?projectId=${encodeURIComponent(res.project.id)}` : "/dashboard",
+        );
+      })
+      .catch((err) => {
+        setExpanded(true);
+        setActiveTab(rawRole === "CLIENT" ? "client" : "developer");
+        setDemoError(
+          err instanceof ClarivoApiError || err instanceof Error
+            ? err.message
+            : "Unable to restore paired demo session. Please retry.",
+        );
+      });
   }, [router]);
 
   async function handleTryAsDeveloper(guided = false) {

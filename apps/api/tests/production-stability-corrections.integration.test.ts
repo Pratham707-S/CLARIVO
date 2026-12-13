@@ -512,6 +512,23 @@ describe("production stability corrections BUG-01, BUG-02, BUG-08", () => {
     expect(clientMe.body.user.role).toBe("CLIENT");
   });
 
+  it("BUG-12: stale or invalid clarivo_session cookie falls through to valid demo session cookies", async () => {
+    const demo = await request(app).post("/api/v1/demo/sandbox/enter").send({ role: "DEVELOPER" });
+    expect(demo.status).toBe(200);
+    const devSessionCookie = (demo.headers["set-cookie"] as string[]).find((cookie) =>
+      cookie.startsWith("clarivo_demo_dev_session="),
+    )!;
+    expect(devSessionCookie).toBeTruthy();
+
+    const meRes = await request(app)
+      .get("/api/v1/auth/me")
+      .set("Cookie", `clarivo_session=stale-expired-token; ${devSessionCookie.split(";")[0]!}`)
+      .set("x-clarivo-portal", "developer");
+    expect(meRes.status).toBe(200);
+    expect(meRes.body.user.role).toBe("DEVELOPER");
+    expect(meRes.body.user.email).toMatch(/^judge-dev-/);
+  });
+
   it("BUG-04: a technical recommendation cannot implement an explicit project exclusion", async () => {
     const suffix = `${Date.now()}-bug04`;
     const user = await prisma.user.create({

@@ -80,9 +80,16 @@ function deriveProjectName(text: string): string {
     .replace(/\s+/g, " ")
     .trim()
     .replace(/^(hi|hello|hey)[,!.\s]+/i, "")
-    .replace(/^(i\s+want\s+to\s+(build|create|make)|i\s+want|we\s+need\s+to\s+(build|create)|we\s+need|build|create)\s+(?:(an|a|the)\s+)?/i, "");
+    .replace(
+      /^(i\s+want\s+to\s+(build|create|make)|i\s+want|we\s+need\s+to\s+(build|create)|we\s+need|build|create)\s+(?:(an|a|the)\s+)?/i,
+      "",
+    );
   if (!cleaned) return "New Client Project";
-  const words = cleaned.split(" ").slice(0, 5).join(" ").replace(/[.,!?;:]+$/, "");
+  const words = cleaned
+    .split(" ")
+    .slice(0, 5)
+    .join(" ")
+    .replace(/[.,!?;:]+$/, "");
   const titled = words.charAt(0).toUpperCase() + words.slice(1);
   return titled.length > 48 ? `${titled.slice(0, 45).trimEnd()}...` : titled;
 }
@@ -256,6 +263,8 @@ export default function ClientHomePage() {
             await clarivoApi.projects.createClient(
               deriveProjectName(trimmed || attachments[0]?.name || "New Project"),
               createIdempotencyKey("proj"),
+              fullContent,
+              "AUTO",
             )
           ).project;
       const session = pending

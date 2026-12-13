@@ -35,7 +35,11 @@ import {
 } from "../../application/client-collaboration.js";
 import { AppError } from "../errors.js";
 
-export function connectionsRouter(dependencies: { prisma: PrismaClient; secureCookies: boolean }): Router {
+export function connectionsRouter(dependencies: {
+  prisma: PrismaClient;
+  secureCookies: boolean;
+  excludedDirectoryUserIds?: string[];
+}): Router {
   const router = Router();
 
   router.get("/api/v1/developer/workspace/discoverability", requireAuth(), async (request, response, next) => {
@@ -100,7 +104,16 @@ export function connectionsRouter(dependencies: { prisma: PrismaClient; secureCo
         page: request.query.page,
         pageSize: request.query.pageSize,
       });
-      response.json(await searchDevelopers(dependencies.prisma, query.query, query.page, query.pageSize, user.email));
+      response.json(
+        await searchDevelopers(
+          dependencies.prisma,
+          query.query,
+          query.page,
+          query.pageSize,
+          user.email,
+          dependencies.excludedDirectoryUserIds ?? [],
+        ),
+      );
     } catch (error) {
       next(error);
     }
@@ -341,7 +354,13 @@ export function connectionsRouter(dependencies: { prisma: PrismaClient; secureCo
         body.projectId,
         body.consentToShareProject,
       );
-      setAuthCookies(response, result.sessionToken, randomBytes(32).toString("base64url"), dependencies.secureCookies);
+      setAuthCookies(
+        response,
+        "CLIENT",
+        result.sessionToken,
+        randomBytes(32).toString("base64url"),
+        dependencies.secureCookies,
+      );
       response.status(201).json({ user: result.user, developer: result.developer });
     } catch (error) {
       next(error);

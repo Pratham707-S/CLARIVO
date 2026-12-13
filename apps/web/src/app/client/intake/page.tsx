@@ -338,7 +338,14 @@ function IntakeContent() {
           setError({ message: "Choose whether to continue in the selected project or start a new project." });
           return;
         }
-        const project = (await clarivoApi.projects.createClient(resolvedName, idempotencyKey)).project;
+        const project = (
+          await clarivoApi.projects.createClient(
+            resolvedName,
+            idempotencyKey,
+            combinedDesc,
+            projectName.trim() ? "MANUAL" : "AUTO",
+          )
+        ).project;
         const interview = await clientAuthenticatedApi.createInterview(
           project.id,
           createIdempotencyKey("intake-interview"),
@@ -353,7 +360,7 @@ function IntakeContent() {
       } else {
         const payload = (await publicIntakeApi.start(
           trimmedToken,
-          { projectName: resolvedName, content: combinedDesc },
+          { projectName: resolvedName, content: combinedDesc, titleMode: projectName.trim() ? "MANUAL" : "AUTO" },
           idempotencyKey,
         )) as PublicIntakeStartPayload;
         response = payload.response;
@@ -712,7 +719,11 @@ function IntakeContent() {
           }
           secondaryAction={
             demoCtx.isDemo && demoCtx.pairedPath
-              ? { href: demoCtx.pairedPath.replace("/dashboard?", "/dashboard/interviews?"), label: "Open Paired Client Interviews", externalTab: true }
+              ? {
+                  href: demoCtx.pairedPath.replace("/dashboard?", "/dashboard/interviews?"),
+                  label: "Open Paired Client Interviews",
+                  externalTab: true,
+                }
               : null
           }
         />

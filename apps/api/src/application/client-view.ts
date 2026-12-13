@@ -99,7 +99,7 @@ export async function getProjectClientView(
     }),
     prisma.requirement.findMany({
       where: { projectId: input.projectId },
-      include: { evidence: true },
+      include: { evidence: { include: { sourceMessage: { select: { channel: true, createdAt: true } } } } },
       orderBy: { createdAt: "asc" },
     }),
     prisma.clarification.findMany({
@@ -231,7 +231,13 @@ export async function getProjectClientView(
     session,
     requirements: requirements.map((requirement) => ({
       ...requirement,
-      evidence: requirement.evidence.filter((item) => item.version === requirement.version),
+      evidence: requirement.evidence
+        .filter((item) => item.version === requirement.version)
+        .map(({ sourceMessage, ...item }) => ({
+          ...item,
+          sourceChannel: sourceMessage.channel,
+          sourceCreatedAt: sourceMessage.createdAt.toISOString(),
+        })),
     })),
     clarifications,
     clarificationHistory: clarificationHistory.map((item) => {

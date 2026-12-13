@@ -14,6 +14,12 @@ export const ApiErrorSchema = z.object({
 });
 
 export const HealthResponseSchema = z.object({ status: z.literal("ok"), service: z.string() });
+export const SpeechTranscriptionResponseSchema = z.object({
+  transcript: z.string().min(1),
+  language: z.string().nullable(),
+  editable: z.literal(true),
+  autoSubmitted: z.literal(false),
+});
 export const ReadinessResponseSchema = z.object({ status: z.enum(["ok", "not_ready"]), service: z.string() });
 export const AccountRoleSchema = z.enum(["DEVELOPER", "CLIENT"]);
 export const CredentialsSchema = z.object({
@@ -25,7 +31,11 @@ export const RegisterCredentialsSchema = CredentialsSchema.extend({
   name: z.string().trim().min(1).max(120).optional(),
 });
 export const CreateProjectSchema = z.object({ name: z.string().trim().min(1).max(200) });
-export const CreateClientProjectSchema = z.object({ name: z.string().trim().min(1).max(200) });
+export const CreateClientProjectSchema = z.object({
+  name: z.string().trim().min(1).max(200),
+  initialIdea: z.string().trim().min(1).max(100_000).optional(),
+  titleMode: z.enum(["AUTO", "MANUAL"]).default("MANUAL"),
+});
 export const DeveloperSearchSchema = z.object({
   query: z.string().trim().max(80).optional().default(""),
   page: z.coerce.number().int().min(1).max(100_000).default(1),
@@ -217,6 +227,7 @@ export const CreateIntakeLinkSchema = z.object({
 export const PublicIntakeStartSchema = z.object({
   projectName: z.string().trim().min(1).max(200),
   content: z.string().trim().min(20).max(100_000),
+  titleMode: z.enum(["AUTO", "MANUAL"]).default("MANUAL"),
 });
 export const PublicIntakeMessageSchema = z.object({
   content: z.string().trim().min(1).max(100_000),
@@ -915,6 +926,7 @@ export type HealthResponse = z.infer<typeof HealthResponseSchema>;
 export type ReadinessResponse = z.infer<typeof ReadinessResponseSchema>;
 export type Credentials = z.infer<typeof CredentialsSchema>;
 export type CreateProject = z.infer<typeof CreateProjectSchema>;
+export type SpeechTranscriptionResponse = z.infer<typeof SpeechTranscriptionResponseSchema>;
 export type CreateSourceMessage = z.infer<typeof CreateSourceMessageSchema>;
 export type AddProjectMember = z.infer<typeof AddProjectMemberSchema>;
 export type CreateIntakeLink = z.infer<typeof CreateIntakeLinkSchema>;

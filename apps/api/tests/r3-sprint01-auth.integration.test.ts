@@ -12,12 +12,14 @@ function extractCookies(response: request.Response): string {
   return (response.headers["set-cookie"] ?? []).join("; ");
 }
 
-function extractCsrf(cookieHeader: string): string {
-  return cookieHeader.match(/clarivo_csrf=([^;]+)/)?.[1] ?? "";
+function extractCsrf(cookieHeader: string, role: "CLIENT" | "DEVELOPER" = "CLIENT"): string {
+  const name = role === "CLIENT" ? "clarivo_client_csrf" : "clarivo_developer_csrf";
+  return cookieHeader.match(new RegExp(`${name}=([^;]+)`))?.[1] ?? "";
 }
 
-function extractSessionToken(cookieHeader: string): string {
-  return cookieHeader.match(/clarivo_session=([^;]+)/)?.[1] ?? "";
+function extractSessionToken(cookieHeader: string, role: "CLIENT" | "DEVELOPER" = "DEVELOPER"): string {
+  const name = role === "CLIENT" ? "clarivo_client_session" : "clarivo_developer_session";
+  return cookieHeader.match(new RegExp(`${name}=([^;]+)`))?.[1] ?? "";
 }
 
 describe("Round 3 Sprint 01 — independent Developer & Client authentication", () => {
@@ -93,7 +95,7 @@ describe("Round 3 Sprint 01 — independent Developer & Client authentication", 
     expect(devReg.status).toBe(201);
     expect(devReg.body.user).toMatchObject({ email: devEmail, role: "DEVELOPER", name: "Pratham MATRIX" });
     const devCookie = extractCookies(devReg);
-    const devCsrf = extractCsrf(devCookie);
+    const devCsrf = extractCsrf(devCookie, "DEVELOPER");
 
     // 3. Independent Client registration (no invitation required)
     const clientReg = await request(app).post("/api/v1/auth/register").send({
@@ -105,7 +107,7 @@ describe("Round 3 Sprint 01 — independent Developer & Client authentication", 
     expect(clientReg.status).toBe(201);
     expect(clientReg.body.user).toMatchObject({ email: clientEmail, role: "CLIENT", name: "Ramesh" });
     const clientCookie = extractCookies(clientReg);
-    const clientCsrf = extractCsrf(clientCookie);
+    const clientCsrf = extractCsrf(clientCookie, "CLIENT");
 
     // 4. Duplicate account registration blocked
     const dupReg = await request(app).post("/api/v1/auth/register").send({
@@ -133,13 +135,12 @@ describe("Round 3 Sprint 01 — independent Developer & Client authentication", 
     const demoCookies = (demoSession.headers["set-cookie"] as string[]).filter((cookie) =>
       cookie.startsWith("clarivo_demo_dev_session="),
     );
-    const realSession = clientCookie.match(/clarivo_session=[^;]+/)?.[0];
+    const realSession = clientCookie.match(/clarivo_client_session=[^;]+/)?.[0];
     const mixedIdentity = await request(app)
       .get("/api/v1/auth/me")
       .set("Cookie", [realSession, ...demoCookies].filter(Boolean).join("; "))
       .set("x-clarivo-portal", "developer");
-    expect(mixedIdentity.status).toBe(200);
-    expect(mixedIdentity.body.user).toMatchObject({ email: clientEmail, role: "CLIENT" });
+    expect(mixedIdentity.status).toBe(401);
 
     // 7. Role escalation & cross-portal authorization checks
     const clientCreateDevProj = await request(app)
@@ -260,7 +261,7 @@ describe("Round 3 Sprint 01 — independent Developer & Client authentication", 
     expect(logoutRes.status).toBe(204);
     expect(
       (logoutRes.headers["set-cookie"] as string[]).some((cookie) => cookie.startsWith("clarivo_demo_dev_session=;")),
-    ).toBe(true);
+    ).toBe(false);
     const afterLogout = await request(app).get("/api/v1/auth/me").set("Cookie", clientCookie);
     expect(afterLogout.status).toBe(401);
 
@@ -268,10 +269,58 @@ describe("Round 3 Sprint 01 — independent Developer & Client authentication", 
     const devLogin = await request(app).post("/api/v1/auth/login").send({ email: devEmail, password });
     expect(devLogin.status).toBe(200);
     const devLoginCookie = extractCookies(devLogin);
-    const rawToken = extractSessionToken(devLoginCookie);
+    const rawToken = extractSessionToken(devLoginCookie, "DEVELOPER");
     const hashed = createHash("sha256").update(rawToken).digest("hex");
     await prisma.session.update({ where: { id: hashed }, data: { expiresAt: new Date(Date.now() - 60_000) } });
     const expiredMe = await request(app).get("/api/v1/auth/me").set("Cookie", devLoginCookie);
     expect(expiredMe.status).toBe(401);
+  });
+
+  it("keeps real Client and Developer sessions independent in one browser and logout is role-scoped", async () => {
+    const suffix = `${Date.now()}-same-browser`;
+    const developer = await request(app)
+      .post("/api/v1/auth/register")
+      .send({
+        email: `dev-${suffix}@test.invalid`,
+        password: "same-browser-secure-password",
+        role: "DEVELOPER",
+      });
+    const client = await request(app)
+      .post("/api/v1/auth/register")
+      .send({
+        email: `client-${suffix}@test.invalid`,
+        password: "same-browser-secure-password",
+        role: "CLIENT",
+      });
+    expect(developer.status).toBe(201);
+    expect(client.status).toBe(201);
+    const devSet = developer.headers["set-cookie"] as string[];
+    const clientSet = client.headers["set-cookie"] as string[];
+    const cookie = [...devSet, ...clientSet].map((value) => value.split(";")[0]).join("; ");
+    const devMe = await request(app).get("/api/v1/auth/me").set("Cookie", cookie).set("X-Clarivo-Portal", "developer");
+    const clientMe = await request(app).get("/api/v1/auth/me").set("Cookie", cookie).set("X-Clarivo-Portal", "client");
+    expect(devMe.body.user.id).toBe(developer.body.user.id);
+    expect(clientMe.body.user.id).toBe(client.body.user.id);
+    const clientCsrf = clientSet
+      .find((value) => value.startsWith("clarivo_client_csrf="))!
+      .split(";")[0]!
+      .split("=")[1]!;
+    const logout = await request(app)
+      .post("/api/v1/auth/logout")
+      .set("Cookie", cookie)
+      .set("X-Clarivo-Portal", "client")
+      .set("X-CSRF-Token", clientCsrf);
+    expect(logout.status).toBe(204);
+    const afterClientLogout = await request(app)
+      .get("/api/v1/auth/me")
+      .set("Cookie", cookie)
+      .set("X-Clarivo-Portal", "developer");
+    expect(afterClientLogout.status).toBe(200);
+    expect(afterClientLogout.body.user.id).toBe(developer.body.user.id);
+    const clientAfterLogout = await request(app)
+      .get("/api/v1/auth/me")
+      .set("Cookie", cookie)
+      .set("X-Clarivo-Portal", "client");
+    expect(clientAfterLogout.status).toBe(401);
   });
 });

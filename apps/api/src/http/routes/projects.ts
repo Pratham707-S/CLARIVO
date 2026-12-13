@@ -15,6 +15,8 @@ import { AppError } from "../errors.js";
 import { parseBody } from "../validation.js";
 import { DirectProjectMessageSchema } from "@clarivo/contracts";
 import { listDirectMessages, sendDirectMessage } from "../../application/client-collaboration.js";
+import { titleFromClientEvidence } from "../../application/project-title.js";
+import type { AIProvider } from "../../integrations/ai/provider.js";
 
 type ClientActionSession = {
   id: string;
@@ -80,7 +82,7 @@ export function buildClientActions(
   ];
 }
 
-export function projectsRouter(dependencies: { prisma: PrismaClient }): Router {
+export function projectsRouter(dependencies: { prisma: PrismaClient; provider?: AIProvider }): Router {
   const router = Router();
   router.use("/api/v1/projects", requireAuth());
 
@@ -92,6 +94,14 @@ export function projectsRouter(dependencies: { prisma: PrismaClient }): Router {
       const key = request.header("idempotency-key");
       if (!key) throw new AppError("IDEMPOTENCY_KEY_REQUIRED", "An Idempotency-Key header is required.", 400);
       const body = parseBody(CreateClientProjectSchema, request.body);
+      const existingRequest = await dependencies.prisma.idempotencyRecord.findUnique({
+        where: { scope_key: { scope: `client-project:create:${user.id}`, key } },
+        select: { key: true },
+      });
+      const projectName =
+        body.titleMode === "AUTO" && body.initialIdea && !existingRequest && dependencies.provider
+          ? await titleFromClientEvidence(dependencies.provider, body.initialIdea)
+          : body.name;
       const result = await executeIdempotent(
         dependencies.prisma,
         `client-project:create:${user.id}`,
@@ -106,7 +116,7 @@ export function projectsRouter(dependencies: { prisma: PrismaClient }): Router {
             : null;
           const project = await transaction.project.create({
             data: {
-              name: body.name,
+              name: projectName,
               origin: "CLIENT",
               clientOwnerId: user.id,
               members: {

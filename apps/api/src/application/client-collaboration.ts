@@ -93,6 +93,7 @@ export async function searchDevelopers(
   page = 1,
   pageSize = 20,
   viewerEmail?: string,
+  excludedUserIds: string[] = [],
 ) {
   const normalized = query.trim();
   const filters = normalized
@@ -111,6 +112,7 @@ export async function searchDevelopers(
   const where = {
     role: "DEVELOPER" as const,
     workspaceDiscoverable: true,
+    ...(excludedUserIds.length ? { id: { notIn: excludedUserIds } } : {}),
     ...scopeFilter,
     ...(filters ? { OR: filters } : {}),
   };

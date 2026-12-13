@@ -111,6 +111,7 @@ export function intakeRouter(dependencies: {
         await startPublicIntake(dependencies.prisma, {
           token: param(request.params.token),
           projectName: body.projectName,
+          titleMode: body.titleMode,
           content: body.content,
           idempotencyKey: key,
           provider: dependencies.provider,
@@ -220,57 +221,51 @@ export function intakeRouter(dependencies: {
     }
   });
 
-  router.post(
-    "/api/v1/public/intake/:token/telegram-link",
-    async (request, response, next) => {
-      try {
-        const key = requiredKey(request.header("idempotency-key"));
-        const body = parseBody(
-          z.object({ projectName: z.string().min(1).max(120).optional() }).default({}),
-          request.body ?? {},
-        );
-        const result = await createPublicIntakeTelegramLinkFromToken(dependencies.prisma, {
-          token: param(request.params.token),
-          ...(body.projectName ? { projectName: body.projectName } : {}),
-          idempotencyKey: key,
-        });
-        const botUsername = await resolveTelegramUsername(dependencies.env);
-        response.status(201).json({
-          ...result,
-          telegram: {
-            ...result.telegram,
-            botUsername,
-            deepLink: `https://t.me/${encodeURIComponent(botUsername)}?start=${encodeURIComponent(result.telegram.token)}`,
-          },
-        });
-      } catch (error) {
-        next(error);
-      }
-    },
-  );
+  router.post("/api/v1/public/intake/:token/telegram-link", async (request, response, next) => {
+    try {
+      const key = requiredKey(request.header("idempotency-key"));
+      const body = parseBody(
+        z.object({ projectName: z.string().min(1).max(120).optional() }).default({}),
+        request.body ?? {},
+      );
+      const result = await createPublicIntakeTelegramLinkFromToken(dependencies.prisma, {
+        token: param(request.params.token),
+        ...(body.projectName ? { projectName: body.projectName } : {}),
+        idempotencyKey: key,
+      });
+      const botUsername = await resolveTelegramUsername(dependencies.env);
+      response.status(201).json({
+        ...result,
+        telegram: {
+          ...result.telegram,
+          botUsername,
+          deepLink: `https://t.me/${encodeURIComponent(botUsername)}?start=${encodeURIComponent(result.telegram.token)}`,
+        },
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
 
-  router.post(
-    "/api/v1/public/intake/sessions/:sessionId/telegram-link",
-    async (request, response, next) => {
-      try {
-        const result = await createPublicIntakeTelegramLinkFromSession(dependencies.prisma, {
-          sessionId: param(request.params.sessionId),
-          sessionToken: sessionToken(request),
-        });
-        const botUsername = await resolveTelegramUsername(dependencies.env);
-        response.status(201).json({
-          ...result,
-          telegram: {
-            ...result.telegram,
-            botUsername,
-            deepLink: `https://t.me/${encodeURIComponent(botUsername)}?start=${encodeURIComponent(result.telegram.token)}`,
-          },
-        });
-      } catch (error) {
-        next(error);
-      }
-    },
-  );
+  router.post("/api/v1/public/intake/sessions/:sessionId/telegram-link", async (request, response, next) => {
+    try {
+      const result = await createPublicIntakeTelegramLinkFromSession(dependencies.prisma, {
+        sessionId: param(request.params.sessionId),
+        sessionToken: sessionToken(request),
+      });
+      const botUsername = await resolveTelegramUsername(dependencies.env);
+      response.status(201).json({
+        ...result,
+        telegram: {
+          ...result.telegram,
+          botUsername,
+          deepLink: `https://t.me/${encodeURIComponent(botUsername)}?start=${encodeURIComponent(result.telegram.token)}`,
+        },
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
 
   router.get(
     "/api/v1/public/intake/sessions/:sessionId/brief-snapshots/:snapshotId/export",
@@ -285,10 +280,7 @@ export function intakeRouter(dependencies: {
         const pdfBytes = pdfExport(snapshot, project?.name ?? "CLARIVO Project");
         const slug = (project?.name ?? "clarivo-project").toLowerCase().replace(/[^a-z0-9]+/g, "-");
         response.setHeader("Content-Type", "application/pdf");
-        response.setHeader(
-          "Content-Disposition",
-          `attachment; filename="${slug}-brief-v${snapshot.version}.pdf"`,
-        );
+        response.setHeader("Content-Disposition", `attachment; filename="${slug}-brief-v${snapshot.version}.pdf"`);
         response.send(Buffer.from(pdfBytes));
       } catch (error) {
         next(error);

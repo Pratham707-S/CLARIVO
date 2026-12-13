@@ -463,6 +463,19 @@ export class GeminiProvider implements AIProvider {
     return this.lastTelemetry;
   }
 
+  async projectTitle(idea: string): Promise<string> {
+    if (!this.client) throw new AIProviderError("AI_NOT_CONFIGURED", "AI title generation is not configured.");
+    const response = await withTimeout(
+      this.client.models.generateContent({
+        model: this.env.GEMINI_MODEL,
+        contents: `Create one concise project title (2 to 6 words) from the client's own business idea. Keep the title grounded in the stated domain and software type. Do not add features, audience, platform, budget, or deadline that is not explicitly stated. Return the title only.\n\nClient idea:\n${idea.slice(0, 4000)}`,
+        config: { maxOutputTokens: 40, temperature: 0.1 },
+      }),
+      this.env.GEMINI_TIMEOUT_MS,
+    );
+    return (response.text ?? "").trim().replace(/^['"`]+|['"`]+$/g, "");
+  }
+
   async analyze(input: AIAnalysisInput): Promise<AnalysisOutput> {
     if (!this.client) throw new AIProviderError("AI_NOT_CONFIGURED", "AI analysis is not configured.");
     const prompt = buildPrompt(input, this.env.AI_MAX_INPUT_CHARS);

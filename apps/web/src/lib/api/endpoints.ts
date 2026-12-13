@@ -16,6 +16,7 @@ import type {
   ScopeChangeRequestViewSchema,
 } from "@clarivo/contracts";
 import { apiRequest, resolveRequestUrl } from "./client";
+import type { SpeechTranscriptionResponse } from "@clarivo/contracts";
 import { ClarivoApiError, isBackendErrorPayload } from "./errors";
 import { clearStoredIntakeSession } from "@/lib/client/intake-session-store";
 
@@ -303,6 +304,15 @@ export interface InterviewSessionView {
 }
 
 export const clarivoApi = {
+  speech: {
+    transcribe: (audio: Blob, signal?: AbortSignal) =>
+      apiRequest<SpeechTranscriptionResponse>("/api/v1/speech/transcriptions", {
+        method: "POST",
+        rawBody: audio,
+        headers: { "Content-Type": audio.type },
+        ...(signal ? { signal } : {}),
+      }),
+  },
   health: {
     live: (signal?: AbortSignal) => apiRequest<HealthStatus>("/health/live", signal ? { signal } : {}),
     ready: (signal?: AbortSignal) => apiRequest<ReadinessStatus>("/health/ready", signal ? { signal } : {}),
@@ -601,10 +611,15 @@ export const clarivoApi = {
         body: { name },
         idempotencyKey,
       }),
-    createClient: (name: string, idempotencyKey: string) =>
+    createClient: (
+      name: string,
+      idempotencyKey: string,
+      initialIdea?: string,
+      titleMode: "AUTO" | "MANUAL" = "MANUAL",
+    ) =>
       apiRequest<{ project: ProjectSummary }>("/api/v1/client/projects", {
         method: "POST",
-        body: { name },
+        body: { name, ...(initialIdea ? { initialIdea } : {}), titleMode },
         idempotencyKey,
       }),
     get: (projectId: string, signal?: AbortSignal) =>

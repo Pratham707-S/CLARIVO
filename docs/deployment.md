@@ -22,11 +22,13 @@ TELEGRAM_WEBHOOK_SECRET=<optional, minimum 16 characters>
 ## Release sequence
 
 1. Build the image from the reviewed commit.
-2. Apply Prisma migrations separately with the direct Neon URL:
+2. Apply Prisma migrations separately with the direct database URL, using the guarded migration runner:
 
    ```bash
-   DATABASE_URL="$DATABASE_URL_UNPOOLED" pnpm --filter @clarivo/api db:migrate:recovered
+   DATABASE_URL="$DATABASE_URL_UNPOOLED" pnpm --filter @clarivo/api db:migrate
    ```
+
+   Do not run `prisma migrate deploy` directly against `prisma/migrations` on an empty database. The historical migration directory contains an earlier baseline and a later duplicate foundation migration; `apps/api/scripts/migrate-deploy.ts` safely resolves that duplicate on fresh installs and marks the compatible foundation as applied when upgrading an existing Round 2 schema. It then runs Prisma deploy for all remaining migrations. Never use this runner against a production target until the target and recovery point have been verified through the approved release procedure.
 
 3. Start the image and verify `/health/live`, `/health/ready`, and `/api/v1/version`.
 4. Exercise `POST /api/v1/guest/analysis` with synthetic data.

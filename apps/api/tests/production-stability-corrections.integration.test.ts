@@ -461,14 +461,16 @@ describe("production stability corrections BUG-01, BUG-02, BUG-08", () => {
       });
     expect(real.status).toBe(201);
     const realSession = (real.headers["set-cookie"] as string[]).find((cookie) =>
-      cookie.startsWith("clarivo_session="),
+      cookie.startsWith("clarivo_developer_session="),
     )!;
     const demoBesideReal = await request(app)
       .post("/api/v1/demo/developer-session")
       .set("Cookie", realSession.split(";")[0]!);
     expect(demoBesideReal.status).toBe(201);
     expect(
-      (demoBesideReal.headers["set-cookie"] as string[]).some((cookie) => cookie.startsWith("clarivo_session=;")),
+      (demoBesideReal.headers["set-cookie"] as string[]).some((cookie) =>
+        cookie.startsWith("clarivo_developer_session=;"),
+      ),
     ).toBe(false);
     const realMe = await request(app)
       .get("/api/v1/auth/me")
@@ -480,7 +482,7 @@ describe("production stability corrections BUG-01, BUG-02, BUG-08", () => {
         ].join("; "),
       )
       .set("x-clarivo-portal", "client");
-    expect(realMe.body.user.email).toBe(real.body.user.email);
+    expect(realMe.status).toBe(401);
 
     const developer = await request(app).post("/api/v1/demo/sandbox/enter").send({ role: "DEVELOPER" });
     expect(developer.status).toBe(200);
@@ -526,7 +528,7 @@ describe("production stability corrections BUG-01, BUG-02, BUG-08", () => {
     expect(client.body.project.id).toBe(developer.body.project.id);
     const clientSetCookies = client.headers["set-cookie"] as string[];
     expect(clientSetCookies.some((cookie) => cookie.startsWith("clarivo_demo_dev_session=;"))).toBe(false);
-    expect(clientSetCookies.some((cookie) => cookie.startsWith("clarivo_session=;"))).toBe(false);
+    expect(clientSetCookies.some((cookie) => cookie.startsWith("clarivo_developer_session=;"))).toBe(false);
     const clientCookies = clientSetCookies.filter(
       (cookie) => cookie.startsWith("clarivo_demo_client_session=") || cookie.startsWith("clarivo_demo_client_csrf="),
     );

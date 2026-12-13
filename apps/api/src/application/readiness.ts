@@ -14,6 +14,12 @@ export async function evaluateReadiness(prisma: PrismaClient | Prisma.Transactio
       blockers: { where: { status: "OPEN" } },
       briefDraft: true,
       interviewSessions: { include: { questions: { where: { status: "SKIPPED" } } } },
+      analysisRuns: {
+        orderBy: { createdAt: "desc" },
+        take: 1,
+        select: { status: true, intelligence: true, createdAt: true },
+      },
+      messages: { orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 1, select: { createdAt: true } },
     },
   });
   if (!project) throw new AppError("PROJECT_NOT_FOUND", "The requested project could not be found.", 404);
@@ -153,18 +159,34 @@ export async function evaluateReadiness(prisma: PrismaClient | Prisma.Transactio
   });
 
   const dependencyBlockers = project.dependencies.filter((dependency) => !dependency.toRequirementId);
+  const latestAnalysis = project.analysisRuns[0];
+  const latestMessage = project.messages[0];
+  const dependencyAnalysisCurrent = Boolean(
+    latestAnalysis?.status === "SUCCEEDED" &&
+    latestAnalysis.intelligence &&
+    typeof latestAnalysis.intelligence === "object" &&
+    "dependencies" in latestAnalysis.intelligence &&
+    (!latestMessage || latestMessage.createdAt <= latestAnalysis.createdAt),
+  );
   addCheck({
     code: "VALIDATED_DEPENDENCIES",
     label: "Validated dependencies",
-    passed: dependencyBlockers.length === 0,
-    blocking: true,
+    passed: dependencyBlockers.length === 0 && dependencyAnalysisCurrent,
+    blocking: dependencyBlockers.length > 0,
     details:
-      dependencyBlockers.length === 0
-        ? "Validated dependencies have resolvable targets."
-        : `${dependencyBlockers.length} validated dependency blocker(s) have no target.`,
+      dependencyBlockers.length > 0
+        ? `${dependencyBlockers.length} validated dependency blocker(s) have no target.`
+        : dependencyAnalysisCurrent
+          ? "Dependency analysis is complete for the current client evidence; no unresolved dependency targets remain."
+          : "Dependency analysis has not been completed for the latest client evidence.",
     requirementIds: dependencyBlockers.map((dependency) => dependency.fromRequirementId),
     evidenceIds: [],
-    recommendedAction: dependencyBlockers.length === 0 ? null : "Resolve every validated dependency target.",
+    recommendedAction:
+      dependencyBlockers.length > 0
+        ? "Resolve every validated dependency target."
+        : dependencyAnalysisCurrent
+          ? null
+          : "Analyze the latest project request to review dependencies.",
   });
 
   addCheck({

@@ -224,6 +224,9 @@ describe("clarification answer to evidence-backed requirement lifecycle", () => 
     expect((await evaluateReadiness(prisma, { projectId: project.id, actorId: user.id })).status).toBe("BLOCKED");
     const view = await getProjectClientView(prisma, { projectId: project.id, clientUserId: user.id });
     expect(view.clarifications).toHaveLength(0);
+    expect(view.requirements.find((item) => item.id === requirement.id)?.evidence).toEqual(
+      expect.arrayContaining([expect.objectContaining({ sourceChannel: "client-portal", quotation: completeAnswer })]),
+    );
     expect(view.clarificationHistory).toEqual(
       expect.arrayContaining([
         expect.objectContaining({

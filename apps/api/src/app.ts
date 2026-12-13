@@ -22,13 +22,21 @@ import { invitationsRouter } from "./http/routes/invitations.js";
 import { connectionsRouter } from "./http/routes/connections.js";
 import { scopeChangesRouter } from "./http/routes/scope-changes.js";
 import { executionPlanningRouter } from "./http/routes/execution-planning.js";
+import { speechRouter } from "./http/routes/speech.js";
+import { GroqWhisperProvider } from "./integrations/speech/groq-whisper.js";
+import type { SpeechToTextProvider } from "./integrations/speech/provider.js";
 
 export function createApp(
-  options: { prisma?: ReturnType<typeof createPrismaClient>; aiProvider?: AIProvider } = {},
+  options: {
+    prisma?: ReturnType<typeof createPrismaClient>;
+    aiProvider?: AIProvider;
+    speechProvider?: SpeechToTextProvider;
+  } = {},
 ): Express {
   const prisma = options.prisma ?? createPrismaClient();
   const env = loadEnv();
   const provider = options.aiProvider ?? new GeminiProvider(env);
+  const speechProvider = options.speechProvider ?? new GroqWhisperProvider(env);
   const app = express();
   app.locals.prisma = prisma;
   app.locals.provider = provider;
@@ -57,10 +65,19 @@ export function createApp(
   app.use(healthRouter({ prisma }));
   app.use(demoRouter({ prisma, secureCookies: env.NODE_ENV === "production" }));
   app.use(authRouter({ prisma, secureCookies: env.NODE_ENV === "production" }));
+  app.use(speechRouter({ prisma, provider: speechProvider, timeoutMs: env.GROQ_STT_TIMEOUT_MS }));
   app.use(invitationsRouter({ prisma, secureCookies: env.NODE_ENV === "production" }));
-  app.use(connectionsRouter({ prisma, secureCookies: env.NODE_ENV === "production" }));
+  app.use(
+    connectionsRouter({
+      prisma,
+      secureCookies: env.NODE_ENV === "production",
+      excludedDirectoryUserIds: env.DIRECTORY_EXCLUDED_USER_IDS.split(",")
+        .map((id) => id.trim())
+        .filter(Boolean),
+    }),
+  );
   app.use(scopeChangesRouter({ prisma, provider }));
-  app.use(projectsRouter({ prisma }));
+  app.use(projectsRouter({ prisma, provider }));
   app.use(analysisRouter({ prisma, provider, model: env.GEMINI_MODEL }));
   app.use(technicalPlanningRouter({ prisma, provider, model: env.GEMINI_MODEL }));
   app.use(executionPlanningRouter({ prisma, provider, model: env.GEMINI_MODEL }));

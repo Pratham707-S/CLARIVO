@@ -5,6 +5,7 @@ import { createApp } from "../src/app.js";
 import { createPrismaClient } from "../src/infrastructure/prisma.js";
 import { MockAIProvider } from "../src/integrations/ai/mock.js";
 import { assertSafeDestructiveTestDatabase } from "./test-database-safety.js";
+import { searchDevelopers } from "../src/application/client-collaboration.js";
 
 const prisma = createPrismaClient();
 const baseMockProvider = new MockAIProvider({
@@ -171,6 +172,10 @@ describe("independent client project collaboration", () => {
       .set("Cookie", client.cookies);
     expect(searchableWithoutProject.body.developers[0].id).toBe(searchOnlyDeveloper.user.id);
     expect(searchableWithoutProject.body.developers[0]).not.toHaveProperty("email");
+    const explicitlyExcluded = await searchDevelopers(prisma, "", 1, 50, client.user.email, [
+      searchOnlyDeveloper.user.id,
+    ]);
+    expect(explicitlyExcluded.developers.some((item) => item.id === searchOnlyDeveloper.user.id)).toBe(false);
     expect(
       (await request(app).get("/api/v1/developer/workspace/discoverability").set("Cookie", client.cookies)).status,
     ).toBe(403);

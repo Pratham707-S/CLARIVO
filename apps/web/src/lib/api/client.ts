@@ -2,6 +2,8 @@ import { clientEnv } from "@/config/env";
 import { ClarivoApiError, isBackendErrorPayload } from "./errors";
 
 const CSRF_COOKIE_NAME = "clarivo_csrf";
+const REAL_DEV_CSRF_COOKIE_NAME = "clarivo_developer_csrf";
+const REAL_CLIENT_CSRF_COOKIE_NAME = "clarivo_client_csrf";
 const DEMO_DEV_CSRF_COOKIE_NAME = "clarivo_demo_dev_csrf";
 const DEMO_CLIENT_CSRF_COOKIE_NAME = "clarivo_demo_client_csrf";
 
@@ -20,6 +22,7 @@ function readBrowserCookie(name: string): string | undefined {
 export interface ApiRequestOptions {
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   body?: unknown;
+  rawBody?: BodyInit;
   headers?: Record<string, string>;
   idempotencyKey?: string;
   signal?: AbortSignal;
@@ -64,26 +67,41 @@ export async function apiRequest<TResponse>(path: string, options: ApiRequestOpt
   let portalCsrfCookieName = CSRF_COOKIE_NAME;
   if (typeof window !== "undefined") {
     const pathname = window.location.pathname;
-    if (pathname.startsWith("/dashboard")) {
+    const search = new URLSearchParams(window.location.search);
+    const loginRole = search.get("role")?.toLowerCase();
+    const nextPath = search.get("next") ?? "";
+    const loginPortal =
+      loginRole === "client" || nextPath === "/client" || nextPath.startsWith("/client/")
+        ? "client"
+        : loginRole === "developer" || nextPath === "/dashboard" || nextPath.startsWith("/dashboard/")
+          ? "developer"
+          : null;
+    if (
+      pathname.startsWith("/dashboard") ||
+      ((pathname === "/login" || pathname === "/signup") && loginPortal === "developer")
+    ) {
       headers["X-Clarivo-Portal"] = "developer";
-      if (readBrowserCookie(DEMO_DEV_CSRF_COOKIE_NAME)) {
-        portalCsrfCookieName = DEMO_DEV_CSRF_COOKIE_NAME;
-      }
+      portalCsrfCookieName = readBrowserCookie(REAL_DEV_CSRF_COOKIE_NAME)
+        ? REAL_DEV_CSRF_COOKIE_NAME
+        : DEMO_DEV_CSRF_COOKIE_NAME;
     } else if (
       pathname.startsWith("/client") ||
       pathname.startsWith("/connect-developer") ||
-      pathname.startsWith("/accept-invite")
+      pathname.startsWith("/accept-invite") ||
+      ((pathname === "/login" || pathname === "/signup") && loginPortal === "client")
     ) {
       headers["X-Clarivo-Portal"] = "client";
-      if (readBrowserCookie(DEMO_CLIENT_CSRF_COOKIE_NAME)) {
-        portalCsrfCookieName = DEMO_CLIENT_CSRF_COOKIE_NAME;
-      }
+      portalCsrfCookieName = readBrowserCookie(REAL_CLIENT_CSRF_COOKIE_NAME)
+        ? REAL_CLIENT_CSRF_COOKIE_NAME
+        : DEMO_CLIENT_CSRF_COOKIE_NAME;
     }
   }
 
   const isMutation = method !== "GET";
   if (isMutation && options.includeCsrf !== false) {
-    const csrfToken = readBrowserCookie(portalCsrfCookieName) ?? readBrowserCookie(CSRF_COOKIE_NAME);
+    const csrfToken =
+      readBrowserCookie(portalCsrfCookieName) ??
+      (headers["X-Clarivo-Portal"] ? undefined : readBrowserCookie(CSRF_COOKIE_NAME));
     if (csrfToken) {
       headers["X-CSRF-Token"] = csrfToken;
     }
@@ -114,7 +132,11 @@ export async function apiRequest<TResponse>(path: string, options: ApiRequestOpt
       method,
       credentials: "include",
       headers,
-      ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+      ...(options.rawBody !== undefined
+        ? { body: options.rawBody }
+        : options.body !== undefined
+          ? { body: JSON.stringify(options.body) }
+          : {}),
       signal: timeoutController.signal,
     });
   } catch (err) {

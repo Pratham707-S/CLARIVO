@@ -77,6 +77,7 @@ export interface AIProvider {
   technicalPlan?(input: AITechnicalPlanningInput): Promise<TechnicalPlanOutput>;
   executionPlan?(input: AIExecutionPlanningInput): Promise<ExecutionPlanGenerated>;
   analyst?(input: AIAnalystInput): Promise<AnalystResponse>;
+  projectTitle?(idea: string): Promise<string>;
   getLastInvocationTelemetry?(): AIProviderInvocationTelemetry | undefined;
 }
 

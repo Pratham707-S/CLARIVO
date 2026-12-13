@@ -111,9 +111,16 @@ function deriveProjectName(text: string): string {
     .replace(/\s+/g, " ")
     .trim()
     .replace(/^(hi|hello|hey)[,!.\s]+/i, "")
-    .replace(/^(i\s+want\s+to\s+(build|create|make)|i\s+want|we\s+need\s+to\s+(build|create)|we\s+need|build|create)\s+(?:(an|a|the)\s+)?/i, "");
+    .replace(
+      /^(i\s+want\s+to\s+(build|create|make)|i\s+want|we\s+need\s+to\s+(build|create)|we\s+need|build|create)\s+(?:(an|a|the)\s+)?/i,
+      "",
+    );
   if (!cleaned) return "New Client Project";
-  const words = cleaned.split(" ").slice(0, 5).join(" ").replace(/[.,!?;:]+$/, "");
+  const words = cleaned
+    .split(" ")
+    .slice(0, 5)
+    .join(" ")
+    .replace(/[.,!?;:]+$/, "");
   const titled = words.charAt(0).toUpperCase() + words.slice(1);
   return titled.length > 48 ? `${titled.slice(0, 45).trimEnd()}...` : titled;
 }
@@ -459,7 +466,9 @@ export default function ClientInterviewPage() {
         const project = authenticatedProject;
         const projectName = project?.name ?? deriveProjectName(combinedContent);
         const targetProject =
-          project ?? (await clarivoApi.projects.createClient(projectName, createIdempotencyKey("proj"))).project;
+          project ??
+          (await clarivoApi.projects.createClient(projectName, createIdempotencyKey("proj"), combinedContent, "AUTO"))
+            .project;
         const { session: createdSession } = await clientAuthenticatedApi.createInterview(
           targetProject.id,
           createIdempotencyKey("int"),
@@ -565,13 +574,13 @@ export default function ClientInterviewPage() {
 
       const matchedFailed =
         lastFailedSubmission &&
-        (retryIdempotencyKey === lastFailedSubmission.idempotencyKey || combinedContent === lastFailedSubmission.content)
+        (retryIdempotencyKey === lastFailedSubmission.idempotencyKey ||
+          combinedContent === lastFailedSubmission.content)
           ? lastFailedSubmission
           : null;
-      const existingOptimistic = matchedFailed
-        ? messages.some((m) => m.id === matchedFailed.optimisticId)
-        : false;
-      const optimisticId = existingOptimistic && matchedFailed ? matchedFailed.optimisticId : `client-opt-${Date.now()}`;
+      const existingOptimistic = matchedFailed ? messages.some((m) => m.id === matchedFailed.optimisticId) : false;
+      const optimisticId =
+        existingOptimistic && matchedFailed ? matchedFailed.optimisticId : `client-opt-${Date.now()}`;
       const idempotencyKey = retryIdempotencyKey ?? matchedFailed?.idempotencyKey ?? createIdempotencyKey("msg");
       const now = new Date().toISOString();
 
@@ -973,7 +982,11 @@ export default function ClientInterviewPage() {
           </div>
 
           {/* 5-Stage Progress Stepper */}
-          <nav data-tour-target="client-interview-heading" aria-label="Discovery progress" className="hidden items-start xl:flex">
+          <nav
+            data-tour-target="client-interview-heading"
+            aria-label="Discovery progress"
+            className="hidden items-start xl:flex"
+          >
             {PIPELINE_STEPS.map((label, idx) => {
               const done = idx < activeStepIndex;
               const current = idx === activeStepIndex;
@@ -1112,7 +1125,11 @@ export default function ClientInterviewPage() {
             }
             secondaryAction={
               demoCtx.isDemo && demoCtx.pairedPath
-                ? { href: demoCtx.pairedPath.replace("/dashboard?", "/dashboard/interviews?"), label: "Open Paired Client Interviews", externalTab: true }
+                ? {
+                    href: demoCtx.pairedPath.replace("/dashboard?", "/dashboard/interviews?"),
+                    label: "Open Paired Client Interviews",
+                    externalTab: true,
+                  }
                 : null
             }
           />
@@ -1389,11 +1406,12 @@ export default function ClientInterviewPage() {
                   <div className="mx-auto max-w-[760px] space-y-6">
                     <div className="rounded-2xl border border-white/90 bg-white/75 px-4 py-3 text-[12px] leading-relaxed text-[#475569] shadow-2xs">
                       <span className="font-bold text-[#0f172a]">How AI Discovery works: </span>
-                      Answer in plain language — each reply extracts structured requirements for your developer in real time. Messages show{" "}
-                      <span className="font-semibold text-[#1e293b]">Sending</span>,{" "}
+                      Answer in plain language — each reply extracts structured requirements for your developer in real
+                      time. Messages show <span className="font-semibold text-[#1e293b]">Sending</span>,{" "}
                       <span className="font-semibold text-emerald-700">Delivered</span>, or{" "}
                       <span className="font-semibold text-rose-700">Retry</span> if a slow connection occurs, and{" "}
-                      <span className="font-semibold text-[#1e293b]">Finish Discovery</span> prepares your summary &amp; brief.
+                      <span className="font-semibold text-[#1e293b]">Finish Discovery</span> prepares your summary &amp;
+                      brief.
                     </div>
                     <AnimatePresence initial={false}>
                       {messages.map((msg, msgIndex) => {
@@ -1437,7 +1455,10 @@ export default function ClientInterviewPage() {
                                   <span className="text-emerald-600">Delivered</span>
                                 ) : null}
                                 <span>
-                                  {new Date(msg.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                                  {new Date(msg.createdAt).toLocaleTimeString([], {
+                                    hour: "2-digit",
+                                    minute: "2-digit",
+                                  })}
                                 </span>
                               </span>
                             </motion.div>
@@ -1468,7 +1489,10 @@ export default function ClientInterviewPage() {
                                   })}
                                 </span>
                               </div>
-                              <MarkdownMessage content={renderedAssistantContent} stream={msg.id === latestStreamedId} />
+                              <MarkdownMessage
+                                content={renderedAssistantContent}
+                                stream={msg.id === latestStreamedId}
+                              />
                             </div>
                           </motion.div>
                         );

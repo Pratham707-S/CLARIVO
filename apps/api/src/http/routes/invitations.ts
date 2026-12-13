@@ -82,6 +82,7 @@ export function invitationsRouter(dependencies: { prisma: PrismaClient; secureCo
         if (result.sessionToken)
           setAuthCookies(
             response,
+            result.user.role,
             result.sessionToken,
             randomBytes(32).toString("base64url"),
             dependencies.secureCookies,

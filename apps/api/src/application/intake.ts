@@ -8,6 +8,7 @@ import { runProjectAnalysis } from "./analysis.js";
 import { isAnswerRelevantToClarification, reconcileProjectClarifications } from "./clarification-reconciliation.js";
 import { getProjectClientView } from "./client-view.js";
 import { enqueueReportRefresh } from "./report.js";
+import { titleFromClientEvidence } from "./project-title.js";
 import {
   completeInterview,
   ensureNextQuestion,
@@ -68,6 +69,7 @@ export async function startPublicIntake(
   input: {
     token: string;
     projectName: string;
+    titleMode?: "AUTO" | "MANUAL";
     content: string;
     idempotencyKey: string;
     provider: Parameters<typeof submitInterviewResponse>[0]["provider"];
@@ -76,7 +78,13 @@ export async function startPublicIntake(
 ) {
   const link = await findValidLink(prisma, input.token);
   const requestHash = createHash("sha256")
-    .update(JSON.stringify({ projectName: input.projectName, content: input.content }))
+    .update(
+      JSON.stringify({
+        projectName: input.projectName,
+        content: input.content,
+        titleMode: input.titleMode ?? "MANUAL",
+      }),
+    )
     .digest("hex");
   const existing = await prisma.intakeSession.findUnique({
     where: { intakeLinkId_idempotencyKey: { intakeLinkId: link.id, idempotencyKey: input.idempotencyKey } },
@@ -90,13 +98,17 @@ export async function startPublicIntake(
       409,
     );
   }
+  const projectName =
+    !link.projectId && input.titleMode === "AUTO"
+      ? await titleFromClientEvidence(input.provider, input.content)
+      : input.projectName;
   const rawSessionToken = randomBytes(32).toString("base64url");
   let created: { projectId: string; interviewSessionId: string; intakeSessionId: string };
   try {
     created = await prisma.$transaction(async (transaction) => {
       const project = link.projectId
         ? await transaction.project.findUnique({ where: { id: link.projectId } })
-        : await transaction.project.create({ data: { name: input.projectName } });
+        : await transaction.project.create({ data: { name: projectName } });
       if (!project) throw new AppError("PROJECT_NOT_FOUND", "The linked project no longer exists.", 404);
       if (!link.projectId)
         await transaction.projectMember.create({

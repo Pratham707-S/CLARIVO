@@ -4,12 +4,17 @@ import { getUserBySession } from "../application/auth.js";
 import { isDemoEmail } from "../application/demo.js";
 import {
   csrfCookieName,
+  authCookieNames,
+  clientCsrfCookieName,
+  clientSessionCookieName,
   demoClientCsrfCookieName,
   demoClientSessionCookieName,
   demoDevCsrfCookieName,
   demoDevSessionCookieName,
   readCookie,
   sessionCookieName,
+  developerCsrfCookieName,
+  developerSessionCookieName,
 } from "./cookies.js";
 import { AppError } from "./errors.js";
 
@@ -32,17 +37,27 @@ async function resolveAuthenticatedUser(
   const prisma = request.app.locals.prisma;
   const portal = request.header(PORTAL_HEADER)?.trim().toLowerCase();
 
-  // A valid registered session is authoritative even when a demo portal hint is present.
-  // If the real-session cookie is expired/revoked, fall through to valid demo cookies.
-  const realToken = readCookie(cookieHeader, sessionCookieName);
-  if (realToken) {
-    const realUser = await getUserBySession(prisma, realToken);
-    if (realUser) {
-      return { user: realUser, csrfName: csrfCookieName, sessionName: sessionCookieName };
+  if (portal === "developer" || portal === "client") {
+    const role = portal === "developer" ? "DEVELOPER" : "CLIENT";
+    const names = authCookieNames(role);
+    const realToken = readCookie(cookieHeader, names.session) ?? readCookie(cookieHeader, sessionCookieName);
+    if (realToken) {
+      const realUser = await getUserBySession(prisma, realToken);
+      if (realUser?.role === role) {
+        return {
+          user: realUser,
+          csrfName: readCookie(cookieHeader, names.session) ? names.csrf : csrfCookieName,
+          sessionName: readCookie(cookieHeader, names.session) ? names.session : sessionCookieName,
+        };
+      }
     }
   }
 
   if (portal === "developer") {
+    const otherReal = await getUserBySession(prisma, readCookie(cookieHeader, clientSessionCookieName));
+    if (otherReal?.role === "CLIENT") return null;
+    const legacy = await getUserBySession(prisma, readCookie(cookieHeader, sessionCookieName));
+    if (legacy) return null;
     const devDemoToken = readCookie(cookieHeader, demoDevSessionCookieName);
     if (devDemoToken) {
       const devUser = await getUserBySession(prisma, devDemoToken);
@@ -51,6 +66,10 @@ async function resolveAuthenticatedUser(
       }
     }
   } else if (portal === "client") {
+    const otherReal = await getUserBySession(prisma, readCookie(cookieHeader, developerSessionCookieName));
+    if (otherReal?.role === "DEVELOPER") return null;
+    const legacy = await getUserBySession(prisma, readCookie(cookieHeader, sessionCookieName));
+    if (legacy) return null;
     const clientDemoToken = readCookie(cookieHeader, demoClientSessionCookieName);
     if (clientDemoToken) {
       const clientUser = await getUserBySession(prisma, clientDemoToken);
@@ -61,18 +80,29 @@ async function resolveAuthenticatedUser(
   }
 
   if (!portal) {
-    const devDemoToken = readCookie(cookieHeader, demoDevSessionCookieName);
-    if (devDemoToken) {
-      const devUser = await getUserBySession(prisma, devDemoToken);
-      if (devUser && isDemoEmail(devUser.email))
-        return { user: devUser, csrfName: demoDevCsrfCookieName, sessionName: demoDevSessionCookieName };
+    const realCandidates = await Promise.all([
+      [developerSessionCookieName, developerCsrfCookieName, "DEVELOPER"],
+      [clientSessionCookieName, clientCsrfCookieName, "CLIENT"],
+    ] as const);
+    const valid = [] as Array<{ user: AuthUser; csrfName: string; sessionName: string }>;
+    for (const [sessionName, csrfName, role] of realCandidates) {
+      const user = await getUserBySession(prisma, readCookie(cookieHeader, sessionName));
+      if (user?.role === role) valid.push({ user, csrfName, sessionName });
     }
-    const clientDemoToken = readCookie(cookieHeader, demoClientSessionCookieName);
-    if (clientDemoToken) {
-      const clientUser = await getUserBySession(prisma, clientDemoToken);
-      if (clientUser && isDemoEmail(clientUser.email))
-        return { user: clientUser, csrfName: demoClientCsrfCookieName, sessionName: demoClientSessionCookieName };
+    if (valid.length === 1) return valid[0]!;
+    if (valid.length > 1) return null;
+    const legacy = await getUserBySession(prisma, readCookie(cookieHeader, sessionCookieName));
+    if (legacy) return { user: legacy, csrfName: csrfCookieName, sessionName: sessionCookieName };
+    const demoTokens = [
+      [demoDevSessionCookieName, demoDevCsrfCookieName, "DEVELOPER"],
+      [demoClientSessionCookieName, demoClientCsrfCookieName, "CLIENT"],
+    ] as const;
+    const demos: Array<{ user: AuthUser; csrfName: string; sessionName: string }> = [];
+    for (const [sessionName, csrfName, role] of demoTokens) {
+      const user = await getUserBySession(prisma, readCookie(cookieHeader, sessionName));
+      if (user && isDemoEmail(user.email) && user.role === role) demos.push({ user, csrfName, sessionName });
     }
+    if (demos.length === 1) return demos[0]!;
   }
 
   return null;

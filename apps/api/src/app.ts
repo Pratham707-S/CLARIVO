@@ -21,6 +21,7 @@ import { analystRouter } from "./http/routes/analyst.js";
 import { invitationsRouter } from "./http/routes/invitations.js";
 import { connectionsRouter } from "./http/routes/connections.js";
 import { scopeChangesRouter } from "./http/routes/scope-changes.js";
+import { executionPlanningRouter } from "./http/routes/execution-planning.js";
 
 export function createApp(
   options: { prisma?: ReturnType<typeof createPrismaClient>; aiProvider?: AIProvider } = {},
@@ -62,6 +63,7 @@ export function createApp(
   app.use(projectsRouter({ prisma }));
   app.use(analysisRouter({ prisma, provider, model: env.GEMINI_MODEL }));
   app.use(technicalPlanningRouter({ prisma, provider, model: env.GEMINI_MODEL }));
+  app.use(executionPlanningRouter({ prisma, provider, model: env.GEMINI_MODEL }));
   app.use(analystRouter({ prisma, provider, model: env.GEMINI_MODEL }));
   app.use(egrrRouter({ prisma, provider, model: env.GEMINI_MODEL }));
   app.use(interviewRouter({ prisma, provider, model: env.GEMINI_MODEL }));

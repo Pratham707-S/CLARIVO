@@ -1,4 +1,10 @@
-import type { AnalysisOutput, AnalystResponse, InterviewInterpretation, TechnicalPlanOutput } from "@clarivo/contracts";
+import type {
+  AnalysisOutput,
+  AnalystResponse,
+  ExecutionPlanGenerated,
+  InterviewInterpretation,
+  TechnicalPlanOutput,
+} from "@clarivo/contracts";
 
 export type AnalysisSourceMessage = { id: string; content: string; channel: string; createdAt: Date };
 
@@ -42,9 +48,22 @@ export type AITechnicalPlanningInput = {
   dependencies: Array<{ description: string; status: string; fromReference: string; toReference: string | null }>;
 };
 export type AIAnalystInput = { projectId: string; userMessage: string; projectContext: string };
+export type AIExecutionPlanningInput = {
+  projectId: string;
+  projectName: string;
+  objective: string | null;
+  constraints: string[];
+  exclusions: string[];
+  requirements: Array<{ reference: string; description: string; version: number; category: string }>;
+  dependencies: Array<{ fromReference: string; toReference: string; rationale: string }>;
+  technicalPlan: { id: string; version: string; recommendations: unknown } | null;
+  technicalReferences: Array<{ reference: string; label: string }>;
+  priorPlan: ExecutionPlanGenerated | null;
+  changedRequirementReferences: string[];
+};
 
 export type AIProviderInvocationTelemetry = {
-  operation: "analyze" | "interview" | "technical_plan" | "analyst";
+  operation: "analyze" | "interview" | "technical_plan" | "execution_plan" | "analyst";
   attempts: number;
   latencyMs: number;
   outcome: "success" | "invalid_output" | "quota" | "timeout" | "unavailable" | "not_configured";
@@ -55,6 +74,7 @@ export interface AIProvider {
   analyze(input: AIAnalysisInput): Promise<AnalysisOutput>;
   interpretInterview?(input: AIInterviewInput): Promise<InterviewInterpretation>;
   technicalPlan?(input: AITechnicalPlanningInput): Promise<TechnicalPlanOutput>;
+  executionPlan?(input: AIExecutionPlanningInput): Promise<ExecutionPlanGenerated>;
   analyst?(input: AIAnalystInput): Promise<AnalystResponse>;
   getLastInvocationTelemetry?(): AIProviderInvocationTelemetry | undefined;
 }

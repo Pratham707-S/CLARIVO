@@ -22,6 +22,7 @@ import {
 } from "../cookies.js";
 import { enterDemoProvisioning } from "../demo-rate-limit.js";
 import { DemoDeveloperSessionResponseSchema } from "@clarivo/contracts";
+import { AppError } from "../errors.js";
 
 export function demoRouter(dependencies: { prisma: PrismaClient; secureCookies: boolean }): Router {
   const router = Router();
@@ -199,17 +200,26 @@ export function demoRouter(dependencies: { prisma: PrismaClient; secureCookies: 
       let project: { id: string; name: string } | null = null;
       let pairedPath: string | null = null;
       if (tag) {
-        project = await dependencies.prisma.project.findFirst({
-          where: { members: { some: { userId: request.user.id } } },
-          orderBy: { createdAt: "desc" },
-          select: { id: true, name: true },
-        });
-        const pair = await issueDemoSandboxPairToken(dependencies.prisma, request.user.email, request.user.id);
-        const targetProjectId = project?.id ?? pair.projectId;
-        pairedPath =
-          request.user.role === "DEVELOPER"
-            ? `/client/intake?projectId=${encodeURIComponent(targetProjectId)}&demoPair=${encodeURIComponent(pair.pairToken)}&demoRole=client`
-            : `/dashboard?projectId=${encodeURIComponent(targetProjectId)}&demoPair=${encodeURIComponent(pair.pairToken)}&demoRole=developer`;
+        const requestedProjectId = typeof request.query.projectId === "string" ? request.query.projectId.trim() : "";
+        if (requestedProjectId) {
+          project = await dependencies.prisma.project.findFirst({
+            where: { id: requestedProjectId, members: { some: { userId: request.user.id } } },
+            select: { id: true, name: true },
+          });
+          if (!project) {
+            throw new AppError("PROJECT_NOT_FOUND", "The selected demo project is not available in this sandbox.", 404);
+          }
+          const pair = await issueDemoSandboxPairToken(
+            dependencies.prisma,
+            request.user.email,
+            request.user.id,
+            project.id,
+          );
+          pairedPath =
+            request.user.role === "DEVELOPER"
+              ? `/client/intake?projectId=${encodeURIComponent(pair.projectId)}&demoPair=${encodeURIComponent(pair.pairToken)}&demoRole=client`
+              : `/dashboard?projectId=${encodeURIComponent(pair.projectId)}&demoPair=${encodeURIComponent(pair.pairToken)}&demoRole=developer`;
+        }
       }
       response.json({
         active: true,

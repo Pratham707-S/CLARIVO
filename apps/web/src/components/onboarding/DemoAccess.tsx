@@ -82,9 +82,9 @@ export function DemoAccess() {
 
     try {
       await clarivoApi.auth.logout().catch(() => undefined);
-      const session = await clarivoApi.demo.enterSandbox("CLIENT");
+      await clarivoApi.demo.enterSandbox("CLIENT");
       clearTimeout(timer);
-      router.push(`/client/intake?projectId=${encodeURIComponent(session.project.id)}`);
+      router.push("/client/intake?newProject=1");
     } catch (err) {
       clearTimeout(timer);
       setColdStartNotice(false);

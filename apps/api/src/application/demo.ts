@@ -10,10 +10,7 @@ export function isDemoEmail(email: string): boolean {
   return email.endsWith("@demo.clarivo.invalid");
 }
 
-export async function createDemoClientSession(
-  prisma: PrismaClient,
-  input: { projectId: string; ownerUserId: string },
-) {
+export async function createDemoClientSession(prisma: PrismaClient, input: { projectId: string; ownerUserId: string }) {
   const membership = await prisma.projectMember.findUnique({
     where: { projectId_userId: { projectId: input.projectId, userId: input.ownerUserId } },
     include: { user: { select: { id: true, email: true } } },
@@ -377,7 +374,12 @@ export function extractDemoSandboxTag(email: string | undefined | null): string 
   return match?.[1] ?? null;
 }
 
-export async function issueDemoSandboxPairToken(prisma: PrismaClient, demoEmail: string, actorId: string) {
+export async function issueDemoSandboxPairToken(
+  prisma: PrismaClient,
+  demoEmail: string,
+  actorId: string,
+  requestedProjectId?: string | null,
+) {
   const tag = extractDemoSandboxTag(demoEmail);
   if (!tag) throw new AppError("FORBIDDEN", "Demo pairing is available only for Judge Demo sessions.", 403);
   const devEmail = `judge-dev-${tag}@demo.clarivo.invalid`;
@@ -389,7 +391,11 @@ export async function issueDemoSandboxPairToken(prisma: PrismaClient, demoEmail:
   if (!developer || !client) throw new AppError("DEMO_SANDBOX_NOT_FOUND", "Demo sandbox no longer exists.", 404);
 
   const project = await prisma.project.findFirst({
-    where: { clientOwnerId: client.id },
+    where: {
+      ...(requestedProjectId ? { id: requestedProjectId } : {}),
+      members: { some: { userId: actorId } },
+      AND: [{ members: { some: { userId: client.id } } }],
+    },
     orderBy: { createdAt: "desc" },
     select: { id: true, name: true },
   });

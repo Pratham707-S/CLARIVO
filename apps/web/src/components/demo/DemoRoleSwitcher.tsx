@@ -37,13 +37,14 @@ export function DemoRoleSwitcher() {
       }
 
       try {
-        const active = await clarivoApi.demo.active();
+        const urlProjectId = new URLSearchParams(window.location.search).get("projectId")?.trim() || null;
+        const requestedProjectId = urlProjectId ?? getStoredDeveloperProjectId();
+        const active = await clarivoApi.demo.active(requestedProjectId);
         if (!alive) return;
         if (active.active && active.role) {
-          const urlProjectId = new URLSearchParams(window.location.search).get("projectId")?.trim() || null;
           const preferredProjectId =
             active.role === "DEVELOPER"
-              ? (getStoredDeveloperProjectId() ?? urlProjectId ?? active.project?.id ?? null)
+              ? (urlProjectId ?? getStoredDeveloperProjectId() ?? active.project?.id ?? null)
               : (urlProjectId ?? active.project?.id ?? null);
           let resolvedPairedPath = active.pairedPath ?? null;
           if (resolvedPairedPath && preferredProjectId) {
@@ -87,15 +88,17 @@ export function DemoRoleSwitcher() {
   const pairedLabel = isDeveloper ? "Open Paired Client" : "Open Paired Developer";
 
   async function handleSwitchSameTab() {
-    if (busy) return;
+    if (busy || !state?.projectId) return;
     setBusy(true);
     try {
       const pairedToken = state?.pairedPath
-        ? new URL(state.pairedPath, window.location.origin).searchParams.get("demoPair") ?? undefined
+        ? (new URL(state.pairedPath, window.location.origin).searchParams.get("demoPair") ?? undefined)
         : undefined;
       const entered = await clarivoApi.demo.enterSandbox(targetRole, pairedToken);
       const liveUrlProjectId =
-        typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("projectId")?.trim() || null : null;
+        typeof window !== "undefined"
+          ? new URLSearchParams(window.location.search).get("projectId")?.trim() || null
+          : null;
       const targetProjectId =
         (pairedToken ? entered.project.id : null) ??
         (isDeveloper ? (getStoredDeveloperProjectId() ?? liveUrlProjectId) : liveUrlProjectId) ??
@@ -143,9 +146,11 @@ export function DemoRoleSwitcher() {
 
       <button
         type="button"
-        disabled={busy}
+        disabled={busy || !hasExistingProject}
+        aria-disabled={!hasExistingProject}
+        title={!hasExistingProject ? "Create or select a project before switching roles" : undefined}
         onClick={() => void handleSwitchSameTab()}
-        className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1 font-semibold text-slate-700 transition hover:border-indigo-300 hover:text-indigo-700 disabled:opacity-60"
+        className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1 font-semibold text-slate-700 transition hover:border-indigo-300 hover:text-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
       >
         <ArrowLeftRight className="h-3 w-3" />
         <span>Switch to {isDeveloper ? "Client" : "Developer"}</span>

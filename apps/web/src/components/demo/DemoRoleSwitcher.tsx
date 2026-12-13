@@ -38,7 +38,8 @@ export function DemoRoleSwitcher() {
 
       try {
         const urlProjectId = new URLSearchParams(window.location.search).get("projectId")?.trim() || null;
-        const requestedProjectId = urlProjectId ?? getStoredDeveloperProjectId();
+        const isClientPortalRoute = pathname.startsWith("/client/");
+        const requestedProjectId = urlProjectId ?? (isClientPortalRoute ? null : getStoredDeveloperProjectId());
         const active = await clarivoApi.demo.active(requestedProjectId);
         if (!alive) return;
         if (active.active && active.role) {

@@ -51,7 +51,7 @@ export function DemoRoleSwitcher() {
           const urlProjectId = new URLSearchParams(window.location.search).get("projectId")?.trim() || null;
           const preferredProjectId =
             active.role === "DEVELOPER"
-              ? (urlProjectId ?? getStoredDeveloperProjectId() ?? active.project?.id ?? null)
+              ? (getStoredDeveloperProjectId() ?? urlProjectId ?? active.project?.id ?? null)
               : (urlProjectId ?? active.project?.id ?? null);
           let resolvedPairedPath = active.pairedPath ?? null;
           if (resolvedPairedPath && preferredProjectId) {
@@ -99,7 +99,12 @@ export function DemoRoleSwitcher() {
     setBusy(true);
     try {
       const entered = await clarivoApi.demo.enterSandbox(targetRole);
-      const targetProjectId = state?.projectId ?? entered.project.id;
+      const liveUrlProjectId =
+        typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("projectId")?.trim() || null : null;
+      const targetProjectId =
+        (isDeveloper ? (getStoredDeveloperProjectId() ?? liveUrlProjectId) : liveUrlProjectId) ??
+        state?.projectId ??
+        entered.project.id;
       const dest =
         targetRole === "CLIENT"
           ? hasExistingProject

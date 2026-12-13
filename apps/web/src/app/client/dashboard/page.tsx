@@ -162,13 +162,19 @@ export default function ClientDashboardPage() {
               </div>
               <h2 className="mt-4 text-[20px] font-bold text-[#0f172a]">Unable to load your project</h2>
               <p className="mt-2 text-[14px] leading-relaxed text-[#475569]">
-                We couldn&apos;t load your project information. Please try again.
+                {error || "We couldn't load your project information. Please try again."}
               </p>
-              <div className="mt-6 flex justify-center">
+              <div className="mt-6 flex flex-wrap justify-center gap-3">
                 <GradientButton onClick={() => void refresh()} className="rounded-full px-6 py-2.5">
                   <RefreshCw className="h-4 w-4" />
                   <span>Try Again</span>
                 </GradientButton>
+                <Link
+                  href="/client/home"
+                  className="inline-flex items-center rounded-full border border-slate-200 bg-white px-5 py-2.5 text-[13px] font-semibold text-[#0f172a] hover:bg-slate-50"
+                >
+                  My Workspace
+                </Link>
               </div>
             </GlassCard>
           </motion.div>

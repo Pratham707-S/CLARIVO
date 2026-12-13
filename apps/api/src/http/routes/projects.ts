@@ -7,6 +7,7 @@ import {
   CreateSourceMessageSchema,
 } from "@clarivo/contracts";
 import { executeIdempotent } from "../../application/idempotency.js";
+import { extractDemoSandboxTag, isDemoEmail } from "../../application/demo.js";
 import { projectMembership, requireRole } from "../../application/projects.js";
 import { getProjectClientView } from "../../application/client-view.js";
 import { requireAuth, requireCsrf } from "../auth.js";
@@ -139,11 +140,24 @@ export function projectsRouter(dependencies: { prisma: PrismaClient }): Router {
               403,
             );
           }
+          const memberCreates: Array<{ userId: string; role: ProjectRole }> = [{ userId: user.id, role: "OWNER" }];
+          if (isDemoEmail(user.email)) {
+            const tag = extractDemoSandboxTag(user.email);
+            if (tag) {
+              const pairedClient = await transaction.user.findUnique({
+                where: { email: `judge-client-${tag}@demo.clarivo.invalid` },
+                select: { id: true },
+              });
+              if (pairedClient) {
+                memberCreates.push({ userId: pairedClient.id, role: "CLIENT" });
+              }
+            }
+          }
           const project = await transaction.project.create({
             data: {
               name: body.name,
               members: {
-                create: [{ userId: user.id, role: "OWNER" }],
+                create: memberCreates,
               },
             },
           });

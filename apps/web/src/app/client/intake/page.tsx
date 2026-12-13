@@ -32,6 +32,7 @@ import { useDemoGuidanceContext } from "@/lib/demo/use-demo-guidance";
 import { publicIntakeApi } from "@/lib/api/intake-endpoints";
 import { clarivoApi, type AuthUser } from "@/lib/api/endpoints";
 import { ClarivoApiError } from "@/lib/api/errors";
+import { redeemDemoPairFromCurrentUrl } from "@/lib/demo/pair-session";
 import {
   clientAuthenticatedApi,
   type PublicIntakeResponsePayload,
@@ -107,6 +108,7 @@ function IntakeContent() {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const pendingStartKeyRef = useRef<{ signature: string; key: string } | null>(null);
+  const authResolutionRef = useRef<Promise<AuthUser | null> | null>(null);
 
   const [linkToken, setLinkToken] = useState(urlToken);
   const [showTokenRecovery, setShowTokenRecovery] = useState(false);
@@ -124,6 +126,7 @@ function IntakeContent() {
   const [telegramNotice, setTelegramNotice] = useState<string | null>(null);
   const [existingStatus, setExistingStatus] = useState<"NONE" | "ACTIVE" | "COMPLETED">("NONE");
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [authResolved, setAuthResolved] = useState(false);
   const [activeProjectId, setActiveProjectId] = useState<string | null>(queryProjectId || null);
 
   // Subtle mouse-responsive parallax for 3D floating cards
@@ -144,21 +147,32 @@ function IntakeContent() {
     const existing = loadStoredIntakeSession();
     if (existing) {
       setExistingStatus(existing.session?.status === "COMPLETED" ? "COMPLETED" : "ACTIVE");
-      if (existing.projectId) setActiveProjectId(existing.projectId);
+      if (!queryProjectId && existing.projectId) setActiveProjectId(existing.projectId);
     }
+    setAuthResolved(false);
     let cancelled = false;
-    void clarivoApi.auth
-      .me()
-      .then(({ user }) => {
+    // A paired demo URL must be redeemed before /auth/me resolves the Client
+    // identity. Otherwise this page can race the role switcher and see no user
+    // (or the previous portal session) when the first message is submitted.
+    const authResolution = (async () => {
+      await redeemDemoPairFromCurrentUrl("CLIENT");
+      return (await clarivoApi.auth.me()).user;
+    })();
+    authResolutionRef.current = authResolution;
+    void authResolution
+      .then((user) => {
         if (!cancelled) setAuthUser(user);
       })
       .catch(() => {
         if (!cancelled) setAuthUser(null);
+      })
+      .finally(() => {
+        if (!cancelled) setAuthResolved(true);
       });
     return () => {
       cancelled = true;
     };
-  }, [urlToken]);
+  }, [urlToken, queryProjectId]);
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -254,8 +268,18 @@ function IntakeContent() {
       .join("");
     const combinedDesc = `${description.trim()}${attachmentText}`.trim();
     const resolvedName = projectName.trim() || deriveProjectName(description.trim() || attachments[0]?.name || "");
+    let currentAuthUser = authUser;
+    if (!authResolved && authResolutionRef.current) {
+      try {
+        currentAuthUser = await authResolutionRef.current;
+        setAuthUser(currentAuthUser);
+        setAuthResolved(true);
+      } catch {
+        currentAuthUser = null;
+      }
+    }
 
-    if (!trimmedToken && authUser?.role !== "CLIENT") {
+    if (!trimmedToken && currentAuthUser?.role !== "CLIENT") {
       setShowTokenRecovery(true);
       setError({
         message: "Sign in as a Client to start a private project, or paste an authorized invitation link.",
@@ -281,7 +305,24 @@ function IntakeContent() {
     try {
       let response: PublicIntakeResponsePayload;
       let sessionToken: string | undefined;
-      if (authUser?.role === "CLIENT" && !trimmedToken) {
+      const isJudgeDemoClient =
+        currentAuthUser?.role === "CLIENT" && currentAuthUser.email.endsWith("@demo.clarivo.invalid");
+      if (currentAuthUser?.role === "CLIENT" && !trimmedToken && isJudgeDemoClient && activeProjectId) {
+        // Judge Demo already has a sandbox project. Reuse its authorized project
+        // and active interview so the paired Developer sees the same conversation.
+        const active = await clientAuthenticatedApi.activeInterview(activeProjectId);
+        const interviewSession =
+          active.session?.status === "ACTIVE"
+            ? active.session
+            : (await clientAuthenticatedApi.createInterview(activeProjectId, createIdempotencyKey("intake-interview"))).session;
+        response = await clientAuthenticatedApi.submitInterviewResponse(
+          activeProjectId,
+          interviewSession.id,
+          { content: combinedDesc, expectedStateVersion: interviewSession.stateVersion },
+          createIdempotencyKey("intake-message"),
+        );
+        setActiveProjectId(activeProjectId);
+      } else if (currentAuthUser?.role === "CLIENT" && !trimmedToken) {
         const project = (await clarivoApi.projects.createClient(resolvedName, idempotencyKey)).project;
         const interview = await clientAuthenticatedApi.createInterview(
           project.id,
@@ -339,7 +380,7 @@ function IntakeContent() {
       ];
 
       saveStoredIntakeSession({
-        mode: authUser?.role === "CLIENT" && !trimmedToken ? "authenticated" : "public",
+        mode: currentAuthUser?.role === "CLIENT" && !trimmedToken ? "authenticated" : "public",
         ...(trimmedToken ? { linkToken: trimmedToken } : {}),
         ...(sessionToken ? { sessionToken } : {}),
         sessionId: response.session.id,

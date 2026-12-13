@@ -90,10 +90,14 @@ export function DemoRoleSwitcher() {
     if (busy) return;
     setBusy(true);
     try {
-      const entered = await clarivoApi.demo.enterSandbox(targetRole);
+      const pairedToken = state?.pairedPath
+        ? new URL(state.pairedPath, window.location.origin).searchParams.get("demoPair") ?? undefined
+        : undefined;
+      const entered = await clarivoApi.demo.enterSandbox(targetRole, pairedToken);
       const liveUrlProjectId =
         typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("projectId")?.trim() || null : null;
       const targetProjectId =
+        (pairedToken ? entered.project.id : null) ??
         (isDeveloper ? (getStoredDeveloperProjectId() ?? liveUrlProjectId) : liveUrlProjectId) ??
         state?.projectId ??
         entered.project.id;

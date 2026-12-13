@@ -6,6 +6,12 @@ import { AppError } from "../http/errors.js";
 
 type AnalystDeps = { prisma: PrismaClient; provider: AIProvider; model: string };
 
+export function redactAnalystReferences(answer: string, referenceTitles: Map<string, string>): string {
+  return [...referenceTitles.entries()]
+    .sort(([left], [right]) => right.length - left.length)
+    .reduce((text, [reference, title]) => text.replaceAll(reference, title), answer);
+}
+
 export async function getAnalystConversation(
   prisma: PrismaClient,
   projectId: string,
@@ -74,37 +80,82 @@ export async function askAnalyst(
     if (!project) throw new AppError("PROJECT_NOT_FOUND", "The requested project could not be found.", 404);
     if (!dependencies.provider.analyst)
       throw new AppError("AI_ANALYST_UNAVAILABLE", "The AI Analyst is not configured.", 503);
+    const aliases = new Map<string, string>();
+    const titles = new Map<string, string>();
+    const requirementReference = new Map(
+      project.requirements.map((r, index) => {
+        const alias = `req-${index + 1}`;
+        aliases.set(alias, r.id);
+        aliases.set(r.id, r.id);
+        titles.set(alias, r.description);
+        titles.set(r.id, r.description);
+        return [r.id, alias] as const;
+      }),
+    );
+    const sourceReference = new Map(
+      project.messages.map((m, index) => {
+        const alias = `source-${index + 1}`;
+        aliases.set(alias, m.id);
+        aliases.set(m.id, m.id);
+        titles.set(alias, `source message: “${m.content.slice(0, 90)}”`);
+        titles.set(m.id, `source message: “${m.content.slice(0, 90)}”`);
+        return [m.id, alias] as const;
+      }),
+    );
     const context = JSON.stringify({
-      project: { id: project.id, name: project.name },
-      sourceMessages: project.messages.map((m) => ({ id: m.id, channel: m.channel, content: m.content })),
+      project: { name: project.name },
+      sourceMessages: project.messages.map((m) => ({
+        reference: sourceReference.get(m.id),
+        channel: m.channel,
+        content: m.content,
+      })),
       requirements: project.requirements.map((r) => ({
-        id: r.id,
-        description: r.description,
+        reference: requirementReference.get(r.id),
+        title: r.description,
         classification: r.classification,
         approvalStatus: r.approvalStatus,
         validationStatus: r.validationStatus,
         version: r.version,
         evidence: r.evidence.map((e) => ({
-          id: e.id,
-          sourceMessageId: e.sourceMessageId,
+          sourceReference: sourceReference.get(e.sourceMessageId) ?? null,
           quotation: e.quotation,
           validationStatus: e.validationStatus,
         })),
       })),
-      clarifications: project.clarifications.map((c) => ({ id: c.id, question: c.question, priority: c.priority })),
-      conflicts: project.conflicts.map((c) => ({
-        id: c.id,
-        requirementId: c.requirementId,
-        description: c.description,
-      })),
-      dependencies: project.dependencies.map((d) => ({
-        id: d.id,
-        fromRequirementId: d.fromRequirementId,
-        toRequirementId: d.toRequirementId,
-        description: d.description,
-        status: d.status,
-      })),
-      blockers: project.blockers.map((b) => ({ id: b.id, requirementId: b.requirementId, description: b.description })),
+      clarifications: project.clarifications.map((c, index) => {
+        const reference = `clarification-${index + 1}`;
+        aliases.set(reference, c.id);
+        return { reference, question: c.question, priority: c.priority };
+      }),
+      conflicts: project.conflicts.map((c, index) => {
+        const reference = `conflict-${index + 1}`;
+        aliases.set(reference, c.id);
+        return {
+          reference,
+          requirementReference: c.requirementId ? (requirementReference.get(c.requirementId) ?? null) : null,
+          description: c.description,
+        };
+      }),
+      dependencies: project.dependencies.map((d, index) => {
+        const reference = `dependency-${index + 1}`;
+        aliases.set(reference, d.id);
+        return {
+          reference,
+          fromRequirement: requirementReference.get(d.fromRequirementId) ?? null,
+          toRequirement: d.toRequirementId ? (requirementReference.get(d.toRequirementId) ?? null) : null,
+          description: d.description,
+          status: d.status,
+        };
+      }),
+      blockers: project.blockers.map((b, index) => {
+        const reference = `blocker-${index + 1}`;
+        aliases.set(reference, b.id);
+        return {
+          reference,
+          requirementReference: b.requirementId ? (requirementReference.get(b.requirementId) ?? null) : null,
+          description: b.description,
+        };
+      }),
       technicalPlan: project.technicalPlans[0]?.recommendations ?? null,
     });
     const output = AnalystResponseSchema.parse(
@@ -117,21 +168,25 @@ export async function askAnalyst(
     const requirementIds = new Set(project.requirements.map((r) => r.id));
     const sourceMessages = new Map(project.messages.map((m) => [m.id, m.content]));
     const citations = output.citations.map((citation) => {
-      if (citation.requirementId && !requirementIds.has(citation.requirementId))
+      const requirementId = citation.requirementId ? aliases.get(citation.requirementId) : null;
+      const sourceMessageId = citation.sourceMessageId ? aliases.get(citation.sourceMessageId) : null;
+      if (citation.requirementId && (!requirementId || !requirementIds.has(requirementId)))
         throw new AppError("ANALYST_INVALID_CITATION", "The AI returned an unsupported requirement reference.", 502);
-      if (citation.sourceMessageId && !sourceMessages.has(citation.sourceMessageId))
+      if (citation.sourceMessageId && (!sourceMessageId || !sourceMessages.has(sourceMessageId)))
         throw new AppError("ANALYST_INVALID_CITATION", "The AI returned an unsupported source reference.", 502);
-      if (
-        citation.sourceMessageId &&
-        citation.quotation &&
-        !sourceMessages.get(citation.sourceMessageId)!.includes(citation.quotation)
-      )
+      if (sourceMessageId && citation.quotation && !sourceMessages.get(sourceMessageId)!.includes(citation.quotation))
         throw new AppError(
           "ANALYST_INVALID_CITATION",
           "The AI returned evidence that does not match the stored source.",
           502,
         );
-      return citation;
+      return { ...citation, requirementId, sourceMessageId };
+    });
+    const safeAnswer = redactAnalystReferences(output.answer, titles);
+    const actions = output.actions.flatMap((action) => {
+      if (!action.targetId) return [action];
+      const targetId = aliases.get(action.targetId);
+      return targetId ? [{ ...action, targetId }] : [];
     });
     const conversation = input.conversationId
       ? await dependencies.prisma.analystConversation.findFirst({
@@ -152,12 +207,12 @@ export async function askAnalyst(
         data: {
           conversationId: conversation.id,
           role: "ASSISTANT",
-          content: output.answer,
+          content: safeAnswer,
           citations,
-          actions: output.actions,
+          actions,
         },
       });
-      return { conversationId: conversation.id, response: { ...output, citations } };
+      return { conversationId: conversation.id, response: { ...output, answer: safeAnswer, citations, actions } };
     });
     await dependencies.prisma.idempotencyRecord.update({
       where: { scope_key: { scope, key: input.idempotencyKey } },

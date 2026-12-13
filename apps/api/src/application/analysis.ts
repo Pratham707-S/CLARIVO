@@ -4,6 +4,7 @@ import { AnalysisOutputSchema, type AnalysisOutput } from "@clarivo/contracts";
 import { AppError } from "../http/errors.js";
 import {
   filterNewClarifications,
+  isAnswerRelevantToClarification,
   isSemanticallySimilarQuestion,
   reconcileProjectClarifications,
 } from "./clarification-reconciliation.js";
@@ -650,12 +651,24 @@ async function persistAnalysis(
       );
       if (filteredClarifications.length > 0) {
         await transaction.clarification.createMany({
-          data: filteredClarifications.map((question) => ({
-            projectId,
-            analysisRunId: runId,
-            question: question.question,
-            priority: question.priority,
-          })),
+          data: filteredClarifications.map((question) => {
+            const matches = allProjectRequirements.filter((requirement) => {
+              const decisions = Array.isArray(requirement.unresolvedDecisions)
+                ? requirement.unresolvedDecisions.filter((item): item is string => typeof item === "string")
+                : [];
+              return (
+                decisions.some((decision) => isSemanticallySimilarQuestion(decision, question.question)) ||
+                isSemanticallySimilarQuestion(requirement.description, question.question)
+              );
+            });
+            return {
+              projectId,
+              analysisRunId: runId,
+              requirementId: matches.length === 1 ? matches[0]!.id : null,
+              question: question.question,
+              priority: question.priority,
+            };
+          }),
         });
       }
       // FINAL-03: Ensure every requirement's client-owned unresolvedDecisions has an actionable OPEN clarification
@@ -916,14 +929,28 @@ async function validateAndPersistIntelligence(
   for (const relation of proposed.contradictions) {
     const requirement = requirementById.get(relation.requirementId);
     if (!requirement || !hasExactEvidence(relation.sourceMessageId, relation.evidenceQuotation)) continue;
+    const openClarification =
+      requirement.clarificationStatus === "OPEN"
+        ? await transaction.clarification.findFirst({
+            where: { projectId, requirementId: requirement.id, status: "OPEN" },
+            select: { question: true },
+          })
+        : null;
+    const answersOpenClarification = Boolean(
+      openClarification &&
+      isAnswerRelevantToClarification(openClarification.question, messageById.get(relation.sourceMessageId)!.content),
+    );
     // Model labels cannot turn an unmarked new policy into an approved
     // replacement. Preserve it as a conflict unless the source message
-    // explicitly signals a correction or replacement.
+    // explicitly signals a correction or replacement, or directly answers an
+    // already-open clarification for this unclear requirement.
     const sourceText = messageById.get(relation.sourceMessageId)?.content ?? relation.evidenceQuotation;
     const normalizedRelation =
-      relation.kind === "REVISION" && !hasExplicitRevisionCue(sourceText)
+      relation.kind === "REVISION" && !hasExplicitRevisionCue(sourceText) && !answersOpenClarification
         ? { ...relation, kind: "CONTRADICTION" as const }
-        : relation;
+        : relation.kind === "CONTRADICTION" && answersOpenClarification
+          ? { ...relation, kind: "REVISION" as const }
+          : relation;
     contradictions.push(normalizedRelation);
     if (normalizedRelation.kind !== "CONTRADICTION") continue;
     const priorEvidence = requirement.evidence.find(

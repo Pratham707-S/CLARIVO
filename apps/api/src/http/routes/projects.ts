@@ -97,12 +97,24 @@ export function projectsRouter(dependencies: { prisma: PrismaClient }): Router {
         `client-project:create:${user.id}`,
         key,
         async (transaction) => {
+          const sandboxTag = isDemoEmail(user.email) ? extractDemoSandboxTag(user.email) : null;
+          const pairedDeveloper = sandboxTag
+            ? await transaction.user.findUnique({
+                where: { email: `judge-dev-${sandboxTag}@demo.clarivo.invalid` },
+                select: { id: true },
+              })
+            : null;
           const project = await transaction.project.create({
             data: {
               name: body.name,
               origin: "CLIENT",
               clientOwnerId: user.id,
-              members: { create: [{ userId: user.id, role: "CLIENT" }] },
+              members: {
+                create: [
+                  { userId: user.id, role: "CLIENT" },
+                  ...(pairedDeveloper ? [{ userId: pairedDeveloper.id, role: "COLLABORATOR" as const }] : []),
+                ],
+              },
             },
           });
           await transaction.auditEvent.create({

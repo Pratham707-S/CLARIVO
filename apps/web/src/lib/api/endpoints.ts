@@ -333,14 +333,14 @@ export const clarivoApi = {
       apiRequest<{ pairToken: string; projectId: string; expiresAt: string }>("/api/v1/demo/sandbox/pair-link", {
         method: "POST",
       }),
-    active: () =>
+    active: (projectId?: string | null) =>
       apiRequest<{
         active: boolean;
         role?: "DEVELOPER" | "CLIENT";
         user?: AuthUser;
         project?: { id: string; name: string } | null;
         pairedPath?: string | null;
-      }>("/api/v1/demo/active"),
+      }>(`/api/v1/demo/active${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ""}`),
     reset: () =>
       apiRequest<void>("/api/v1/demo/reset", {
         method: "POST",

@@ -32,6 +32,7 @@ import { useDemoGuidanceContext } from "@/lib/demo/use-demo-guidance";
 import { publicIntakeApi } from "@/lib/api/intake-endpoints";
 import { clarivoApi, type AuthUser } from "@/lib/api/endpoints";
 import { ClarivoApiError } from "@/lib/api/errors";
+import { redeemDemoPairFromCurrentUrl } from "@/lib/demo/pair-session";
 import {
   clientAuthenticatedApi,
   type PublicIntakeResponsePayload,
@@ -101,12 +102,14 @@ function IntakeContent() {
   const demoCtx = useDemoGuidanceContext();
   const urlToken = searchParams.get("token")?.trim() ?? "";
   const queryProjectId = searchParams.get("projectId")?.trim() ?? "";
+  const startNewProject = searchParams.get("newProject") === "1";
   const telegramDeepLink = searchParams.get("telegram")?.trim() ?? "";
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const pendingStartKeyRef = useRef<{ signature: string; key: string } | null>(null);
+  const authResolutionRef = useRef<Promise<AuthUser | null> | null>(null);
 
   const [linkToken, setLinkToken] = useState(urlToken);
   const [showTokenRecovery, setShowTokenRecovery] = useState(false);
@@ -124,7 +127,11 @@ function IntakeContent() {
   const [telegramNotice, setTelegramNotice] = useState<string | null>(null);
   const [existingStatus, setExistingStatus] = useState<"NONE" | "ACTIVE" | "COMPLETED">("NONE");
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [authResolved, setAuthResolved] = useState(false);
   const [activeProjectId, setActiveProjectId] = useState<string | null>(queryProjectId || null);
+  const [projectChoice, setProjectChoice] = useState<"existing" | "new" | null>(
+    startNewProject || !queryProjectId ? "new" : null,
+  );
 
   // Subtle mouse-responsive parallax for 3D floating cards
   const mouseX = useMotionValue(0);
@@ -142,23 +149,43 @@ function IntakeContent() {
       setShowTokenRecovery(false);
     }
     const existing = loadStoredIntakeSession();
-    if (existing) {
+    if (existing && !startNewProject && (!queryProjectId || existing.projectId === queryProjectId)) {
       setExistingStatus(existing.session?.status === "COMPLETED" ? "COMPLETED" : "ACTIVE");
-      if (existing.projectId) setActiveProjectId(existing.projectId);
+      if (!queryProjectId && existing.projectId) setActiveProjectId(existing.projectId);
+    } else {
+      setExistingStatus("NONE");
     }
+    if (startNewProject) {
+      setActiveProjectId(null);
+      setProjectChoice("new");
+    } else if (queryProjectId) {
+      setActiveProjectId(queryProjectId);
+      setProjectChoice(null);
+    }
+    setAuthResolved(false);
     let cancelled = false;
-    void clarivoApi.auth
-      .me()
-      .then(({ user }) => {
+    // A paired demo URL must be redeemed before /auth/me resolves the Client
+    // identity. Otherwise this page can race the role switcher and see no user
+    // (or the previous portal session) when the first message is submitted.
+    const authResolution = (async () => {
+      await redeemDemoPairFromCurrentUrl("CLIENT");
+      return (await clarivoApi.auth.me()).user;
+    })();
+    authResolutionRef.current = authResolution;
+    void authResolution
+      .then((user) => {
         if (!cancelled) setAuthUser(user);
       })
       .catch(() => {
         if (!cancelled) setAuthUser(null);
+      })
+      .finally(() => {
+        if (!cancelled) setAuthResolved(true);
       });
     return () => {
       cancelled = true;
     };
-  }, [urlToken]);
+  }, [urlToken, queryProjectId, startNewProject]);
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -254,8 +281,18 @@ function IntakeContent() {
       .join("");
     const combinedDesc = `${description.trim()}${attachmentText}`.trim();
     const resolvedName = projectName.trim() || deriveProjectName(description.trim() || attachments[0]?.name || "");
+    let currentAuthUser = authUser;
+    if (!authResolved && authResolutionRef.current) {
+      try {
+        currentAuthUser = await authResolutionRef.current;
+        setAuthUser(currentAuthUser);
+        setAuthResolved(true);
+      } catch {
+        currentAuthUser = null;
+      }
+    }
 
-    if (!trimmedToken && authUser?.role !== "CLIENT") {
+    if (!trimmedToken && currentAuthUser?.role !== "CLIENT") {
       setShowTokenRecovery(true);
       setError({
         message: "Sign in as a Client to start a private project, or paste an authorized invitation link.",
@@ -281,7 +318,26 @@ function IntakeContent() {
     try {
       let response: PublicIntakeResponsePayload;
       let sessionToken: string | undefined;
-      if (authUser?.role === "CLIENT" && !trimmedToken) {
+      if (currentAuthUser?.role === "CLIENT" && !trimmedToken && activeProjectId && projectChoice === "existing") {
+        // Reuse only after the client explicitly chooses this exact project.
+        const active = await clientAuthenticatedApi.activeInterview(activeProjectId);
+        const interviewSession =
+          active.session?.status === "ACTIVE"
+            ? active.session
+            : (await clientAuthenticatedApi.createInterview(activeProjectId, createIdempotencyKey("intake-interview")))
+                .session;
+        response = await clientAuthenticatedApi.submitInterviewResponse(
+          activeProjectId,
+          interviewSession.id,
+          { content: combinedDesc, expectedStateVersion: interviewSession.stateVersion },
+          createIdempotencyKey("intake-message"),
+        );
+        setActiveProjectId(activeProjectId);
+      } else if (currentAuthUser?.role === "CLIENT" && !trimmedToken) {
+        if (activeProjectId && projectChoice !== "new") {
+          setError({ message: "Choose whether to continue in the selected project or start a new project." });
+          return;
+        }
         const project = (await clarivoApi.projects.createClient(resolvedName, idempotencyKey)).project;
         const interview = await clientAuthenticatedApi.createInterview(
           project.id,
@@ -339,7 +395,7 @@ function IntakeContent() {
       ];
 
       saveStoredIntakeSession({
-        mode: authUser?.role === "CLIENT" && !trimmedToken ? "authenticated" : "public",
+        mode: currentAuthUser?.role === "CLIENT" && !trimmedToken ? "authenticated" : "public",
         ...(trimmedToken ? { linkToken: trimmedToken } : {}),
         ...(sessionToken ? { sessionToken } : {}),
         sessionId: response.session.id,
@@ -353,7 +409,8 @@ function IntakeContent() {
         updatedAt: now,
       });
 
-      router.push("/client/interview");
+      const resolvedProjectId = response.session.projectId ?? activeProjectId;
+      router.push(`/client/interview${resolvedProjectId ? `?projectId=${encodeURIComponent(resolvedProjectId)}` : ""}`);
     } catch (err) {
       if (err instanceof ClarivoApiError) {
         if (err.code === "INTAKE_LINK_INVALID" || err.status === 403) {
@@ -407,15 +464,20 @@ function IntakeContent() {
     setSelectedChannel("website");
     setTelegramNotice(null);
     const qs = activeProjectId ? `?projectId=${encodeURIComponent(activeProjectId)}` : "";
-    if (existingStatus === "COMPLETED") {
+    if (projectChoice === "existing" && existingStatus === "COMPLETED") {
       router.push(`/client/summary${qs}`);
       return;
     }
-    if (existingStatus === "ACTIVE") {
+    if (projectChoice === "existing" && existingStatus === "ACTIVE") {
       router.push(`/client/interview${qs}`);
       return;
     }
-    if (authUser?.role === "CLIENT" && activeProjectId && description.trim().length < 20) {
+    if (
+      authUser?.role === "CLIENT" &&
+      activeProjectId &&
+      projectChoice === "existing" &&
+      description.trim().length < 20
+    ) {
       router.push(`/client/interview?projectId=${encodeURIComponent(activeProjectId)}`);
       return;
     }
@@ -437,6 +499,13 @@ function IntakeContent() {
     setTelegramNotice(null);
     setTelegramPlaneActive(true);
     window.setTimeout(() => setTelegramPlaneActive(false), 600);
+
+    if (authUser?.role === "CLIENT" && projectChoice === "new") {
+      setTelegramNotice(
+        "Start this project on the website first. Once it has its own project space, you can continue on Telegram.",
+      );
+      return;
+    }
 
     // Open only a project-specific @GetClarivoBot deep link when provided; never use an unlinked generic bot URL.
     if (telegramDeepLink && /^https:\/\/t\.me\/GetClarivoBot\?start=/i.test(telegramDeepLink)) {
@@ -635,7 +704,10 @@ function IntakeContent() {
           }
           primaryAction={
             activeProjectId
-              ? { href: `/client/dashboard?projectId=${encodeURIComponent(activeProjectId)}`, label: "Open Project Overview" }
+              ? {
+                  href: `/client/dashboard?projectId=${encodeURIComponent(activeProjectId)}`,
+                  label: "Open Project Overview",
+                }
               : null
           }
           secondaryAction={
@@ -955,6 +1027,41 @@ function IntakeContent() {
                     className="w-full bg-transparent text-[13px] text-[#0f172a] placeholder:text-[#94a3b8] focus:outline-none"
                   />
                 </div>
+              ) : null}
+
+              {authUser?.role === "CLIENT" && activeProjectId ? (
+                <section
+                  className="mb-4 rounded-2xl border border-violet-200/80 bg-white/75 p-3.5"
+                  aria-label="Project context"
+                >
+                  <p className="text-xs font-bold text-slate-800">Where should this conversation go?</p>
+                  <p className="mt-1 text-xs text-slate-600">
+                    A new idea will only be added to this project if you choose to continue here.
+                  </p>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProjectChoice("existing");
+                        setError(null);
+                      }}
+                      className={`rounded-full border px-3 py-1.5 text-xs font-semibold ${projectChoice === "existing" ? "border-violet-500 bg-violet-100 text-violet-800" : "border-slate-200 bg-white text-slate-700"}`}
+                    >
+                      Continue in this project
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProjectChoice("new");
+                        setExistingStatus("NONE");
+                        setError(null);
+                      }}
+                      className={`rounded-full border px-3 py-1.5 text-xs font-semibold ${projectChoice === "new" ? "border-violet-500 bg-violet-100 text-violet-800" : "border-slate-200 bg-white text-slate-700"}`}
+                    >
+                      Start a new project
+                    </button>
+                  </div>
+                </section>
               ) : null}
 
               <textarea

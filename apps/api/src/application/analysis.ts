@@ -656,7 +656,7 @@ async function persistAnalysis(
           }
         }
       }
-      if (decisionClarifications.length > 0 && filteredClarifications.length === 0) {
+      if (decisionClarifications.length > 0) {
         await transaction.clarification.createMany({ data: decisionClarifications });
       }
       const [existingDraft, latestMessages, latestClarifications] = await Promise.all([

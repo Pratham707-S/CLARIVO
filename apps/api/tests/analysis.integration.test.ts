@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
 import { analyzeScopeChangeImpact } from "../src/application/scope-impact.js";
 import { runProjectAnalysis } from "../src/application/analysis.js";
+import { evaluateReadiness } from "../src/application/readiness.js";
 import { generateTechnicalPlan } from "../src/application/technical-planning.js";
 import { reconcileProjectClarifications } from "../src/application/clarification-reconciliation.js";
 import { createPrismaClient } from "../src/infrastructure/prisma.js";
@@ -200,15 +201,36 @@ describe("AI requirement intelligence", () => {
     const provider = new MutableProvider({} as AnalysisOutput);
     const app = createApp({ prisma, aiProvider: provider });
     const owner = await register(app, `contradiction-state-${Date.now()}@example.com`);
-    const originalText = "The website must support account login for customers.";
+    const originalText = "Customers may cancel appointments until two hours before their appointment.";
     const project = await projectWithMessage(
       owner.agent,
       owner.csrf,
-      "Contradiction state",
+      "Appointment cancellation policies",
       originalText,
       `contradiction-${Date.now()}`,
     );
-    provider.output = validOutput(project.messageId, project.messageId, originalText);
+    provider.output = {
+      ...validOutput(project.messageId, project.messageId, originalText),
+      requirements: [
+        {
+          description: originalText,
+          category: "FUNCTIONAL",
+          classification: "CONFIRMED",
+          evidence: [
+            {
+              sourceMessageId: project.messageId,
+              quotation: originalText,
+              startOffset: 0,
+              endOffset: originalText.length,
+            },
+          ],
+          unresolvedDecisions: [],
+          dependencyCandidates: [],
+          contradictionCandidates: [],
+        },
+      ],
+      clarificationQuestions: [],
+    };
     const first = await owner.agent
       .post(`/api/v1/projects/${project.projectId}/analysis`)
       .set("x-csrf-token", owner.csrf)
@@ -216,7 +238,7 @@ describe("AI requirement intelligence", () => {
       .send({});
     expect(first.status).toBe(201);
     const requirement = await prisma.requirement.findFirstOrThrow({ where: { projectId: project.projectId } });
-    const changedText = "The website must not support account login for customers.";
+    const changedText = "Customers cannot cancel appointments within 24 hours of the appointment.";
     const changed = await owner.agent
       .post(`/api/v1/projects/${project.projectId}/messages`)
       .set("x-csrf-token", owner.csrf)
@@ -226,6 +248,7 @@ describe("AI requirement intelligence", () => {
     provider.output = {
       ...validOutput(sourceMessageId, sourceMessageId, changedText),
       requirements: [],
+      clarificationQuestions: [{ question: "What color should the booking confirmation use?", priority: "MEDIUM" }],
       intelligence: {
         contradictions: [
           {
@@ -234,7 +257,8 @@ describe("AI requirement intelligence", () => {
             proposedDescription: null,
             sourceMessageId,
             evidenceQuotation: changedText,
-            rationale: "The client explicitly says login must not be supported, contrary to the confirmed requirement.",
+            rationale:
+              "The two cancellation windows overlap and prescribe incompatible customer cancellation rules; ask the client to choose the intended cutoff.",
           },
         ],
         dependencies: [],
@@ -251,11 +275,169 @@ describe("AI requirement intelligence", () => {
     const updated = await prisma.requirement.findUniqueOrThrow({ where: { id: requirement.id } });
     expect(updated.classification).toBe("UNCLEAR");
     expect(updated.approvalStatus).toBe("PENDING");
+    const evidence = await prisma.requirementEvidence.findMany({
+      where: { requirementId: requirement.id },
+      orderBy: { version: "asc" },
+    });
+    expect(evidence.map((item) => item.sourceMessageId)).toEqual([project.messageId]);
+    expect((await prisma.sourceMessage.findUniqueOrThrow({ where: { id: sourceMessageId } })).content).toBe(
+      changedText,
+    );
+    const openConflict = await prisma.requirementConflict.findFirstOrThrow({
+      where: { projectId: project.projectId, requirementId: requirement.id, status: "OPEN" },
+    });
+    expect([openConflict.firstMessageId, openConflict.secondMessageId]).toEqual(
+      expect.arrayContaining([project.messageId, sourceMessageId]),
+    );
+    const actionableClarification = await prisma.clarification.findFirst({
+      where: {
+        projectId: project.projectId,
+        requirementId: requirement.id,
+        status: "OPEN",
+      },
+    });
+    expect(actionableClarification).toMatchObject({ priority: "HIGH" });
+    expect(actionableClarification?.question.toLowerCase()).toMatch(/cancel|appointment/);
+
+    // Reprocessing the same contradictory evidence must not duplicate either record.
+    await runProjectAnalysis(
+      { prisma, provider, model: "test-model" },
+      { projectId: project.projectId, idempotencyKey: `contradiction-repeat-${Date.now()}`, force: true },
+    );
+    expect(
+      await prisma.clarification.count({
+        where: { projectId: project.projectId, requirementId: requirement.id, status: "OPEN" },
+      }),
+    ).toBe(1);
     expect(
       await prisma.requirementConflict.count({
         where: { projectId: project.projectId, requirementId: requirement.id, status: "OPEN" },
       }),
-    ).toBeGreaterThan(0);
+    ).toBe(1);
+
+    const blocked = await evaluateReadiness(prisma, { projectId: project.projectId, actorId: owner.id });
+    expect(blocked.status).toBe("BLOCKED");
+    expect(blocked.checks.find((check) => check.code === "CONTRADICTIONS_RESOLVED")?.passed).toBe(false);
+
+    const answer = await owner.agent
+      .post(`/api/v1/projects/${project.projectId}/messages`)
+      .set("x-csrf-token", owner.csrf)
+      .set("idempotency-key", `contradiction-answer-${Date.now()}`)
+      .send({
+        content: "Our final rule is a 24-hour cutoff: customers may cancel up to 24 hours before the appointment.",
+        channel: "website",
+      });
+    expect(answer.status).toBe(201);
+    const resolvedResponse = await owner.agent
+      .patch(`/api/v1/projects/${project.projectId}/clarifications/${actionableClarification!.id}`)
+      .set("x-csrf-token", owner.csrf)
+      .send({
+        status: "RESOLVED",
+        answer: "Our final rule is a 24-hour cutoff: customers may cancel up to 24 hours before the appointment.",
+        sourceMessageId: answer.body.message.id,
+      });
+    expect(resolvedResponse.status).toBe(200);
+    await reconcileProjectClarifications(prisma, { projectId: project.projectId, actorId: owner.id });
+    expect(
+      await prisma.requirementConflict.count({
+        where: { projectId: project.projectId, requirementId: requirement.id, status: "OPEN" },
+      }),
+    ).toBe(0);
+    expect(
+      await prisma.clarification.count({
+        where: { id: actionableClarification!.id, status: "RESOLVED" },
+      }),
+    ).toBe(1);
+    expect(await prisma.requirement.findUniqueOrThrow({ where: { id: requirement.id } })).toMatchObject({
+      classification: "CONFIRMED",
+      clarificationStatus: "RESOLVED",
+      unresolvedDecisions: [],
+    });
+    const resolved = await evaluateReadiness(prisma, { projectId: project.projectId, actorId: owner.id });
+    expect(resolved.status).toBe("BLOCKED"); // Developer approval remains a separate gate.
+    expect(resolved.checks.find((check) => check.code === "CONTRADICTIONS_RESOLVED")?.passed).toBe(true);
+    expect(resolved.checks.find((check) => check.code === "CRITICAL_CLARIFICATIONS")?.passed).toBe(true);
+    await runProjectAnalysis(
+      { prisma, provider, model: "test-model" },
+      { projectId: project.projectId, idempotencyKey: `contradiction-stale-signal-${Date.now()}`, force: true },
+    );
+    expect(
+      await prisma.requirementConflict.findFirstOrThrow({
+        where: { projectId: project.projectId, requirementId: requirement.id },
+      }),
+    ).toMatchObject({ status: "RESOLVED" });
+    expect(await prisma.requirement.findUniqueOrThrow({ where: { id: requirement.id } })).toMatchObject({
+      classification: "CONFIRMED",
+      clarificationStatus: "RESOLVED",
+    });
+
+    const revisionText = "Replace the 24-hour cancellation cutoff with a 36-hour cutoff for all appointments.";
+    const revisionMessage = await owner.agent
+      .post(`/api/v1/projects/${project.projectId}/messages`)
+      .set("x-csrf-token", owner.csrf)
+      .set("idempotency-key", `cancellation-revision-${Date.now()}`)
+      .send({ content: revisionText, channel: "website" });
+    expect(revisionMessage.status).toBe(201);
+    const revisionMessageId = revisionMessage.body.message.id as string;
+    const revisedDescription = "Customers can cancel appointments up to 36 hours before the appointment.";
+    provider.output = {
+      ...validOutput(revisionMessageId, revisionMessageId, revisionText),
+      requirements: [
+        {
+          description: revisedDescription,
+          category: "FUNCTIONAL",
+          classification: "CONFIRMED",
+          evidence: [
+            {
+              sourceMessageId: revisionMessageId,
+              quotation: revisionText,
+              startOffset: 0,
+              endOffset: revisionText.length,
+            },
+          ],
+          unresolvedDecisions: [],
+          dependencyCandidates: [],
+          contradictionCandidates: [],
+        },
+      ],
+      clarificationQuestions: [],
+      intelligence: {
+        contradictions: [
+          {
+            kind: "REVISION",
+            requirementId: requirement.id,
+            proposedDescription: revisedDescription,
+            sourceMessageId: revisionMessageId,
+            evidenceQuotation: revisionText,
+            rationale: "The client explicitly replaces the prior cancellation cutoff with a 36-hour cutoff.",
+          },
+        ],
+        dependencies: [],
+        scopeImpacts: [],
+        facts: [],
+      },
+    };
+    const revisionRun = await runProjectAnalysis(
+      { prisma, provider, model: "test-model" },
+      { projectId: project.projectId, idempotencyKey: `cancellation-revision-analysis-${Date.now()}` },
+    );
+    const revisionAnalysis = await prisma.analysisRun.findUniqueOrThrow({ where: { id: revisionRun.analysisRunId } });
+    expect((revisionAnalysis.intelligence as AnalysisOutput["intelligence"]).contradictions[0]).toMatchObject({
+      kind: "REVISION",
+      requirementId: requirement.id,
+      proposedDescription: revisedDescription,
+    });
+    expect(await prisma.requirementConflict.count({ where: { projectId: project.projectId, status: "OPEN" } })).toBe(0);
+    // The proposal is evidence-backed but remains pending developer review; it does not silently overwrite scope.
+    expect(await prisma.requirement.findUniqueOrThrow({ where: { id: requirement.id } })).toMatchObject({
+      description: originalText,
+      version: 1,
+    });
+    expect(
+      await prisma.clarification.count({
+        where: { id: actionableClarification!.id, status: "OPEN" },
+      }),
+    ).toBe(0);
   });
 
   it("persists an explicitly evidenced exclusion as a client-confirmed scope boundary", async () => {
@@ -566,9 +748,9 @@ describe("AI requirement intelligence", () => {
     expect(requirements.body.requirements[2].classification).toBe("SUGGESTED");
     expect(
       (await owner.agent.get(`/api/v1/projects/${primary.projectId}/clarifications`)).body.clarifications,
-    ).toHaveLength(1);
+    ).toHaveLength(2);
     const clarificationState = (await owner.agent.get(`/api/v1/projects/${primary.projectId}/clarifications`)).body;
-    expect(clarificationState.counts).toMatchObject({ openBusinessQuestions: 1 });
+    expect(clarificationState.counts).toMatchObject({ openBusinessQuestions: 2 });
     expect(clarificationState.counts.unresolvedRequirements).toBe(
       await prisma.requirement.count({
         where: {

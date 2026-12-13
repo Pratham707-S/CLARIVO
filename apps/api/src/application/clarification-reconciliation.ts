@@ -336,6 +336,88 @@ export async function reconcileProjectClarifications(
   let resolved = 0;
   let resolvedSkippedQuestions = 0;
 
+  // Recover records produced by the old answer flow, which closed a linked
+  // clarification before EGRR had attached validated evidence to its current
+  // requirement version. A later analysis reopens only records with a known
+  // resolution source and missing current-version evidence.
+  const resolutionEvents = await prisma.auditEvent.findMany({
+    where: { projectId: input.projectId, action: "CLARIFICATION_RESOLVED" },
+    orderBy: { createdAt: "desc" },
+    select: { metadata: true },
+  });
+  for (const item of clarifications.filter((clarification) => clarification.status === "RESOLVED")) {
+    const resolution = resolutionEvents
+      .map((event) => event.metadata as { clarificationId?: unknown; sourceMessageId?: unknown } | null)
+      .find((metadata) => metadata?.clarificationId === item.id && typeof metadata.sourceMessageId === "string");
+    if (typeof resolution?.sourceMessageId !== "string") continue;
+    if (!item.requirementId) {
+      const requirements = await prisma.requirement.findMany({
+        where: { projectId: input.projectId, approvalStatus: { not: "REJECTED" } },
+        select: { id: true, description: true, unresolvedDecisions: true },
+      });
+      const matches = requirements.filter((candidate) => {
+        const decisions = Array.isArray(candidate.unresolvedDecisions)
+          ? candidate.unresolvedDecisions.filter((decision): decision is string => typeof decision === "string")
+          : [];
+        return (
+          decisions.some((decision) => isSemanticallySimilarQuestion(decision, item.question)) ||
+          isSemanticallySimilarQuestion(candidate.description, item.question)
+        );
+      });
+      if (matches.length === 1) {
+        item.requirementId = matches[0]!.id;
+        await prisma.clarification.update({ where: { id: item.id }, data: { requirementId: item.requirementId } });
+      }
+    }
+    if (!item.requirementId) continue;
+    const requirement = await prisma.requirement.findFirst({
+      where: { id: item.requirementId, projectId: input.projectId },
+      select: {
+        id: true,
+        version: true,
+        unresolvedDecisions: true,
+        evidence: {
+          where: {
+            sourceMessageId: resolution.sourceMessageId,
+            validationStatus: "VALID",
+            semanticSupport: true,
+          },
+          select: { version: true },
+        },
+      },
+    });
+    const resolutionIsGrounded = Boolean(
+      requirement?.evidence.some((evidence) => evidence.version === requirement.version),
+    );
+    if (!requirement || resolutionIsGrounded) continue;
+
+    await prisma.clarification.update({ where: { id: item.id }, data: { status: "OPEN" } });
+    const existingDecisions = Array.isArray(requirement.unresolvedDecisions)
+      ? requirement.unresolvedDecisions.filter((decision): decision is string => typeof decision === "string")
+      : [];
+    const hasQuestion = existingDecisions.some((decision) => isSemanticallySimilarQuestion(decision, item.question));
+    await prisma.requirement.update({
+      where: { id: requirement.id },
+      data: {
+        clarificationStatus: "OPEN",
+        unresolvedDecisions: hasQuestion ? existingDecisions : [...existingDecisions, item.question],
+      },
+    });
+    item.status = "OPEN";
+    await prisma.auditEvent.create({
+      data: {
+        projectId: input.projectId,
+        ...(input.actorId ? { actorId: input.actorId } : {}),
+        action: "CLARIFICATION_REOPENED",
+        metadata: {
+          clarificationId: item.id,
+          sourceMessageId: resolution.sourceMessageId,
+          reason: "The prior resolution had no validated evidence on the current requirement version.",
+        },
+      },
+    });
+  }
+
   // Interview status alone is not sufficient evidence: older sessions could mark
   // a question ANSWERED while its clarification remained open. Reconcile only
   // from a later substantive source message below.
@@ -440,6 +522,21 @@ export async function reconcileProjectClarifications(
     }
     if (!matchedEvidence) {
       for (const req of confirmedRequirements) {
+        const validatedLinkedAnswer = req.evidence.find(
+          (evidence) =>
+            evidence.version === req.version &&
+            evidence.validationStatus === "VALID" &&
+            evidence.semanticSupport &&
+            evidence.sourceMessage.createdAt.getTime() > item.createdAt.getTime() &&
+            (req.id === item.requirementId || isSemanticallySimilarQuestion(req.description, item.question)),
+        );
+        if (validatedLinkedAnswer) {
+          matchedEvidence = {
+            sourceMessageId: validatedLinkedAnswer.sourceMessageId,
+            excerpt: validatedLinkedAnswer.quotation,
+          };
+          break;
+        }
         const laterEv = req.evidence.find(
           (ev) => ev.version === req.version && ev.sourceMessage.createdAt.getTime() > item.createdAt.getTime(),
         );
@@ -456,7 +553,31 @@ export async function reconcileProjectClarifications(
       isSemanticallySimilarQuestion(q.question, item.question),
     );
 
-    if (matchedEvidence && !stillFlaggedByAnalysis) {
+    let linkedRequirementHasAnswerEvidence = true;
+    if (item.requirementId && matchedEvidence) {
+      const linkedRequirement = await prisma.requirement.findFirst({
+        where: { id: item.requirementId, projectId: input.projectId },
+        select: {
+          version: true,
+          evidence: {
+            where: {
+              sourceMessageId: matchedEvidence.sourceMessageId,
+              validationStatus: "VALID",
+              semanticSupport: true,
+            },
+            select: { version: true },
+          },
+        },
+      });
+      linkedRequirementHasAnswerEvidence = Boolean(
+        linkedRequirement?.evidence.some((evidence) => evidence.version === linkedRequirement.version),
+      );
+    }
+
+    // A related source message alone is not enough to resolve a clarification
+    // tied to a requirement. EGRR must first validate and persist that answer
+    // against the linked requirement's current version.
+    if (matchedEvidence && linkedRequirementHasAnswerEvidence && !stillFlaggedByAnalysis) {
       await prisma.clarification.update({ where: { id: item.id }, data: { status: "RESOLVED" } });
       await clearLinkedRequirementIfResolved(item.requirementId);
       await prisma.auditEvent.create({

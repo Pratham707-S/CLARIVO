@@ -52,7 +52,7 @@ describe("Final QA critical corrections (FINAL-01..08)", () => {
     expect(foodFacts.futureScope.some((f) => f.includes("Phase 2"))).toBe(true);
   });
 
-  it("creates actionable clarifications for client-owned unresolvedDecisions, filters developer-owned decisions, and resolves blockers", async () => {
+  it("creates actionable clarifications and keeps linked requirements open without answer evidence", async () => {
     const suffix = `${Date.now()}-final03`;
     const user = await prisma.user.create({
       data: {
@@ -99,9 +99,7 @@ describe("Final QA critical corrections (FINAL-01..08)", () => {
               contradictionCandidates: [],
             },
           ],
-          clarificationQuestions: [
-            { question: "Which hosting provider should the developer use?", priority: "LOW" },
-          ],
+          clarificationQuestions: [{ question: "Which hosting provider should the developer use?", priority: "LOW" }],
           clientResponsibilities: [],
           scopeAmbiguities: [],
           briefDraft: {
@@ -146,13 +144,14 @@ describe("Final QA critical corrections (FINAL-01..08)", () => {
     }
 
     const req = await prisma.requirement.findFirstOrThrow({ where: { projectId: project.id } });
-    expect(req.clarificationStatus).toBe("RESOLVED");
-    expect(req.unresolvedDecisions).toEqual([]);
+    expect(req.clarificationStatus).toBe("OPEN");
+    expect(req.unresolvedDecisions).not.toEqual([]);
+    expect(await prisma.clarification.count({ where: { projectId: project.id, status: "OPEN" } })).toBe(2);
 
     const report = await refreshDraftReport(prisma, project.id);
     expect(report.status).toBe("UPDATED");
     const content = report.brief.content as { clarifications: Array<{ status: string }> };
-    expect(content.clarifications.every((c) => c.status === "RESOLVED")).toBe(true);
+    expect(content.clarifications.every((c) => c.status === "OPEN")).toBe(true);
   });
 
   it("recovers a 503 AI_UNAVAILABLE interview turn idempotently even after stateVersion increments", async () => {

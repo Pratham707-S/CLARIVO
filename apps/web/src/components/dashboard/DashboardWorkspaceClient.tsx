@@ -302,6 +302,9 @@ export function DashboardWorkspaceClient() {
       setSelectedProjectId(project.id);
       reportProjectContext(project.id, project.name);
       markActionCorroborated("step-03", `Created ${project.name}`);
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("clarivo:demo-project-updated"));
+      }
       setNewProjectName("");
       setNewProjectModalOpen(false);
       await loadWorkspaceData();

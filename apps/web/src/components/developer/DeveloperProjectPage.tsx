@@ -164,7 +164,7 @@ export function ProjectSelector({
       aria-label="Select project"
       value={selectedProjectId ?? ""}
       onChange={(event) => onChange(event.target.value)}
-      className="h-10 w-full min-w-0 max-w-full truncate rounded-xl border border-white/90 bg-white/75 px-3 text-sm font-semibold text-[#10152E] outline-none sm:w-auto sm:max-w-[220px]"
+      className="h-10 w-full min-w-[170px] max-w-full shrink-0 truncate rounded-xl border border-white/90 bg-white/75 px-3 text-sm font-semibold text-[#10152E] outline-none sm:w-auto sm:max-w-[240px]"
     >
       {projects.map((project) => (
         <option key={project.id} value={project.id}>
@@ -188,16 +188,16 @@ export function PageHeader({
 }) {
   return (
     <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-      <div className="flex items-start gap-3">
-        <span className="flex h-11 w-11 items-center justify-center rounded-2xl border border-white/90 bg-indigo-50/90 text-[#7047EB] shadow-2xs">
+      <div className="flex min-w-0 items-start gap-3">
+        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-white/90 bg-indigo-50/90 text-[#7047EB] shadow-2xs">
           {icon}
         </span>
-        <div>
+        <div className="min-w-0">
           <h1 className="font-display text-2xl font-bold tracking-[-0.03em] text-[#10152E] sm:text-3xl">{title}</h1>
           <p className="text-[13px] text-[#526080]">{subtitle}</p>
         </div>
       </div>
-      {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
+      {actions ? <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div> : null}
     </div>
   );
 }

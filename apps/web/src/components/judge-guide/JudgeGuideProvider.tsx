@@ -333,16 +333,15 @@ export function JudgeGuideProvider({ children }: { children: ReactNode }) {
     if (!state?.active) return;
     if (!pathname.startsWith("/dashboard") && !pathname.startsWith("/client")) return;
     let cancelled = false;
-    void clarivoApi.auth
-      .me()
-      .then(({ user }) => {
-        if (!cancelled && user && !user.email.endsWith("@demo.clarivo.invalid")) {
-          clearGuide();
-        }
-      })
-      .catch(() => {
-        // Unauthenticated public intake session: preserve demo guide state
-      });
+    void Promise.all([
+      clarivoApi.auth.me().catch(() => null),
+      clarivoApi.demo.active().catch(() => ({ active: false })),
+    ]).then(([me, demo]) => {
+      if (cancelled || demo.active) return;
+      if (me?.user && !me.user.email.endsWith("@demo.clarivo.invalid")) {
+        clearGuide();
+      }
+    });
     return () => {
       cancelled = true;
     };

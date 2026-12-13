@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { ArrowLeftRight, Code2, ExternalLink, RotateCcw, User } from "lucide-react";
 import { clarivoApi } from "@/lib/api/endpoints";
+import { getStoredDeveloperProjectId } from "@/lib/developer/selected-project";
 import { useJudgeGuide } from "@/components/judge-guide/JudgeGuideProvider";
 
 interface DemoActiveState {
@@ -47,11 +48,26 @@ export function DemoRoleSwitcher() {
         const active = await clarivoApi.demo.active();
         if (!alive) return;
         if (active.active && active.role) {
+          const urlProjectId = new URLSearchParams(window.location.search).get("projectId")?.trim() || null;
+          const preferredProjectId =
+            active.role === "DEVELOPER"
+              ? (urlProjectId ?? getStoredDeveloperProjectId() ?? active.project?.id ?? null)
+              : (urlProjectId ?? active.project?.id ?? null);
+          let resolvedPairedPath = active.pairedPath ?? null;
+          if (resolvedPairedPath && preferredProjectId) {
+            try {
+              const pairedUrl = new URL(resolvedPairedPath, window.location.origin);
+              pairedUrl.searchParams.set("projectId", preferredProjectId);
+              resolvedPairedPath = `${pairedUrl.pathname}${pairedUrl.search}`;
+            } catch {
+              // keep original pairedPath
+            }
+          }
           setState({
             role: active.role,
-            projectId: active.project?.id ?? null,
+            projectId: preferredProjectId,
             projectName: active.project?.name ?? null,
-            pairedPath: active.pairedPath ?? null,
+            pairedPath: resolvedPairedPath,
           });
         } else {
           setState(null);
@@ -61,8 +77,13 @@ export function DemoRoleSwitcher() {
       }
     }
     void sync();
+    const onProjectUpdated = () => {
+      void sync();
+    };
+    window.addEventListener("clarivo:demo-project-updated", onProjectUpdated);
     return () => {
       alive = false;
+      window.removeEventListener("clarivo:demo-project-updated", onProjectUpdated);
     };
   }, [pathname, router]);
 
@@ -78,12 +99,13 @@ export function DemoRoleSwitcher() {
     setBusy(true);
     try {
       const entered = await clarivoApi.demo.enterSandbox(targetRole);
+      const targetProjectId = state?.projectId ?? entered.project.id;
       const dest =
         targetRole === "CLIENT"
           ? hasExistingProject
-            ? `/client/dashboard?projectId=${encodeURIComponent(entered.project.id)}`
-            : `/client/intake?projectId=${encodeURIComponent(entered.project.id)}`
-          : "/dashboard";
+            ? `/client/dashboard?projectId=${encodeURIComponent(targetProjectId)}`
+            : `/client/intake?projectId=${encodeURIComponent(targetProjectId)}`
+          : `/dashboard${targetProjectId ? `?projectId=${encodeURIComponent(targetProjectId)}` : ""}`;
       router.push(dest);
       router.refresh();
     } finally {
@@ -108,7 +130,7 @@ export function DemoRoleSwitcher() {
   return (
     <aside
       aria-label="Judge Demo Role Switcher"
-      className="fixed bottom-4 left-1/2 z-40 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-2xl border border-white/90 bg-white/92 px-3 py-2 text-[12px] shadow-[0_14px_34px_-12px_rgba(37,99,235,0.28)] backdrop-blur-xl"
+      className="fixed bottom-3 left-1/2 z-40 flex max-w-[calc(100vw-1.5rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-1.5 rounded-2xl border border-white/90 bg-white/92 px-2.5 py-1.5 text-[11px] shadow-[0_14px_34px_-12px_rgba(37,99,235,0.28)] backdrop-blur-xl sm:bottom-4 sm:gap-2 sm:px-3 sm:py-2 sm:text-[12px]"
     >
       <span
         className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-bold ${

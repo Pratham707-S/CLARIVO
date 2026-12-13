@@ -40,7 +40,7 @@ export const JUDGE_GUIDE_STEPS: GuideStepDefinition[] = [
     fallbackSelector: '[data-tour-target="dev-new-project-cta"]',
     arrow: "left",
     heading: "Create & name your demo project",
-    copy: "Click + New Project if the modal isn't open yet, enter JUDGE-UX-01 — Online Clothing Store, and click Create Project.",
+    copy: "Click + Create Project (or + New Project in the sidebar) if the modal isn't open yet, enter JUDGE-UX-01 — Online Clothing Store, and click Create Project.",
     advanceWhen: "Project appears in the table and is selected",
     nextActionLabel: "Check active project",
     nextPortal: "developer",

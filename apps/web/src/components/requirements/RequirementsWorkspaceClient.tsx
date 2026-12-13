@@ -1175,11 +1175,25 @@ function RequirementInspectorPanel(props: {
             <GradientButton
               type="button"
               data-tour-target="dev-requirement-approve-btn"
-              disabled={props.saving || requirement.approvalStatus === "APPROVED"}
+              disabled={
+                props.saving ||
+                requirement.approvalStatus === "APPROVED" ||
+                requirement.classification === "SUGGESTED"
+              }
+              title={
+                requirement.classification === "SUGGESTED"
+                  ? "Convert AI Suggested items to Confirmed via Edit before approving."
+                  : undefined
+              }
               onClick={() => void props.onReview("APPROVE")}
               className="px-3 py-2 text-[12px]"
             >
-              <CheckCircle2 className="h-3.5 w-3.5" /> {requirement.approvalStatus === "APPROVED" ? "Approved" : "Approve"}
+              <CheckCircle2 className="h-3.5 w-3.5" />{" "}
+              {requirement.approvalStatus === "APPROVED"
+                ? "Approved"
+                : requirement.classification === "SUGGESTED"
+                  ? "Confirm via Edit First"
+                  : "Approve"}
             </GradientButton>
           </div>
         </div>

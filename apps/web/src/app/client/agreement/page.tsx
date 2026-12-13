@@ -596,21 +596,31 @@ export default function ClientAgreementPage() {
                       submitting ||
                       !user ||
                       Boolean(agreement && agreement.clientUserId !== user.id) ||
+                      agreement?.status === "APPROVED" ||
+                      Boolean(agreement?.decisions?.some((d) => d.party === "CLIENT" && d.decision === "APPROVED")) ||
                       clientView?.readinessSummary?.status === "BLOCKED"
                     }
                     title={
-                      !user
-                        ? "Link or sign in with a registered client account to approve."
-                        : agreement && agreement.clientUserId !== user.id
-                          ? "Only the linked registered client account can approve."
-                          : clientView?.readinessSummary?.status === "BLOCKED"
-                            ? "Approve Agreement is disabled until readiness blockers are resolved."
-                            : undefined
+                      agreement?.status === "APPROVED" ||
+                      Boolean(agreement?.decisions?.some((d) => d.party === "CLIENT" && d.decision === "APPROVED"))
+                        ? "You have already approved this agreement."
+                        : !user
+                          ? "Link or sign in with a registered client account to approve."
+                          : agreement && agreement.clientUserId !== user.id
+                            ? "Only the linked registered client account can approve."
+                            : clientView?.readinessSummary?.status === "BLOCKED"
+                              ? "Approve Agreement is disabled until readiness blockers are resolved."
+                              : undefined
                     }
                     onClick={() => void handleDecision("APPROVED")}
                   >
                     {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
-                    <span>Approve Agreement</span>
+                    <span>
+                      {agreement?.status === "APPROVED" ||
+                      Boolean(agreement?.decisions?.some((d) => d.party === "CLIENT" && d.decision === "APPROVED"))
+                        ? "Approved"
+                        : "Approve Agreement"}
+                    </span>
                   </GradientButton>
                 </div>
               </div>

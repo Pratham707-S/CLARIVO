@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { Inter, JetBrains_Mono } from "next/font/google";
-import type { ReactNode } from "react";
+import { type ReactNode } from "react";
+import { JudgeGuideOverlay } from "@/components/judge-guide/JudgeGuideOverlay";
+import { JudgeGuideProvider } from "@/components/judge-guide/JudgeGuideProvider";
 import { LenisProvider } from "@/providers/LenisProvider";
 import "./globals.css";
 
@@ -29,7 +31,12 @@ export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en" className={`${inter.variable} ${jetbrainsMono.variable}`}>
       <body suppressHydrationWarning className="min-h-dvh text-[var(--color-text-primary)] antialiased">
-        <LenisProvider enabled={false}>{children}</LenisProvider>
+        <LenisProvider enabled={false}>
+          <JudgeGuideProvider>
+            {children}
+            <JudgeGuideOverlay />
+          </JudgeGuideProvider>
+        </LenisProvider>
       </body>
     </html>
   );

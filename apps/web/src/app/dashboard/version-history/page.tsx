@@ -1,11 +1,10 @@
-import { PortalPlaceholder } from "@/components/shared/PortalPlaceholder";
+import { Suspense } from "react";
+import { VersionHistoryWorkspaceClient } from "@/components/history/VersionHistoryWorkspaceClient";
 
 export default function VersionHistoryPage() {
   return (
-    <PortalPlaceholder
-      area="Developer Portal"
-      title="Version history"
-      description="Requirement and brief versions will be displayed from persisted history."
-    />
+    <Suspense fallback={<div className="min-h-dvh" />}>
+      <VersionHistoryWorkspaceClient />
+    </Suspense>
   );
 }

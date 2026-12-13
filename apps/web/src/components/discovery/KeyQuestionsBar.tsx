@@ -78,7 +78,10 @@ export function KeyQuestionsBar({
           </span>
           <div>
             <h2 className="text-[15px] font-bold text-[#10152E]">Key Questions to Clarify</h2>
-            <p className="text-[12px] text-[#526080]">Get these answers to finalize the project scope.</p>
+            <p className="text-[12px] text-[#526080]">
+              {unresolved.length} unresolved of {clarifications.length} total clarification
+              {clarifications.length === 1 ? "" : "s"}.
+            </p>
           </div>
         </div>
 

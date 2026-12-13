@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   adaptProviderInterviewResponse,
+  GeminiProvider,
   parseInterviewInterpretation,
   parseProviderInterviewResponse,
 } from "../src/integrations/ai/gemini.js";
@@ -256,5 +257,220 @@ describe("Gemini interview contract boundary", () => {
       "requirement-a",
       "requirement-b",
     ]);
+  });
+
+  it("resolves repeated quotations to the current responseSourceMessageId without failing", () => {
+    const provider = parseProviderInterviewResponse({
+      intent: "ANSWER",
+      summary: "Client confirmed the 15% designer discount.",
+      assistantMessage: "Got it, I've noted the 15% discount approval.",
+      proposals: [
+        {
+          candidateReference: "candidate-1",
+          description: "Interior designers receive a 15% discount after approval.",
+          classification: "CONFIRMED",
+          evidenceQuotations: ["15% discount"],
+          unresolvedDecisions: [],
+          changeReason: "Confirmed discount rule.",
+        },
+      ],
+      nextQuestion: null,
+      conversationAction: "ACKNOWLEDGE_ONLY",
+      answersCurrentQuestion: true,
+      requiresHumanReview: false,
+    });
+    const adapted = adaptProviderInterviewResponse(provider, {
+      projectId: "project-1",
+      sessionId: "session-1",
+      question: "How should designer discounts work?",
+      response: "Designers get a 15% discount after approval.",
+      responseSourceMessageId: "source-2",
+      requirements: [
+        { id: "requirement-1", description: "Designer discount.", classification: "UNCLEAR", unresolvedDecisions: [] },
+      ],
+      previousTurns: [],
+      recentSourceMessages: [
+        { id: "source-1", channel: "website", content: "Designers get a 15% discount after approval." },
+        { id: "source-2", channel: "website", content: "Designers get a 15% discount after approval." },
+      ],
+    });
+    expect(adapted.requirementProposals[0]?.evidence[0]?.sourceMessageId).toBe("source-2");
+    expect(adapted.requirementProposals[0]?.evidence[0]?.quotation).toBe("15% discount");
+  });
+
+  it("derives exact code-point offsets for Unicode, smart punctuation, emoji, and multilingual quotations", () => {
+    const sourceText = "Cliente 🚀 dijo: “Pago con UPI ₹5,000 + rápida” — confirmed!";
+    const quotation = "“Pago con UPI ₹5,000 + rápida”";
+    const provider = parseProviderInterviewResponse({
+      intent: "ANSWER",
+      summary: "Client specified UPI payment in INR with multilingual notes.",
+      assistantMessage: "Noted UPI payment support.",
+      proposals: [
+        {
+          candidateReference: "candidate-1",
+          description: "Support UPI payments up to ₹5,000.",
+          classification: "CONFIRMED",
+          evidenceQuotations: [quotation],
+          unresolvedDecisions: [],
+          changeReason: "Confirmed UPI payment option.",
+        },
+      ],
+      nextQuestion: null,
+      conversationAction: "ACKNOWLEDGE_ONLY",
+      answersCurrentQuestion: true,
+      requiresHumanReview: false,
+    });
+    const adapted = adaptProviderInterviewResponse(provider, {
+      projectId: "project-1",
+      sessionId: "session-1",
+      question: "How should clients pay?",
+      response: sourceText,
+      responseSourceMessageId: "source-unicode",
+      requirements: [
+        { id: "requirement-1", description: "Payment method.", classification: "UNCLEAR", unresolvedDecisions: [] },
+      ],
+      previousTurns: [],
+      recentSourceMessages: [{ id: "source-unicode", channel: "telegram", content: sourceText }],
+    });
+    const ev = adapted.requirementProposals[0]?.evidence[0];
+    expect(ev).toBeDefined();
+    expect(ev?.sourceMessageId).toBe("source-unicode");
+    expect(Array.from(sourceText).slice(ev!.startOffset, ev!.endOffset).join("")).toBe(quotation);
+  });
+
+  it("derives exact offsets for ₹80,000 budget quotation in gym intake message", () => {
+    const sourceText =
+      "Reports should be generated manually on demand. We want to launch within 45 days with a budget of ₹80,000, initially supporting 500 members.";
+    const quotation = "budget of ₹80,000";
+    const provider = parseProviderInterviewResponse({
+      intent: "ANSWER",
+      summary: "Confirmed 45-day launch and ₹80,000 budget.",
+      assistantMessage: "Got it, noted the ₹80,000 budget and 45-day launch target.",
+      proposals: [
+        {
+          candidateReference: "candidate-1",
+          description: "Launch within 45 days with a budget of ₹80,000.",
+          classification: "CONFIRMED",
+          evidenceQuotations: [quotation],
+          unresolvedDecisions: [],
+          changeReason: "Confirmed launch timeline and budget.",
+        },
+      ],
+      nextQuestion: null,
+      conversationAction: "ACKNOWLEDGE_ONLY",
+      answersCurrentQuestion: true,
+      requiresHumanReview: false,
+    });
+    const adapted = adaptProviderInterviewResponse(provider, {
+      projectId: "project-1",
+      sessionId: "session-1",
+      question: "What is your budget and timeline?",
+      response: sourceText,
+      responseSourceMessageId: "source-inr",
+      requirements: [
+        {
+          id: "requirement-1",
+          description: "Timeline and budget.",
+          classification: "UNCLEAR",
+          unresolvedDecisions: [],
+        },
+      ],
+      previousTurns: [],
+      recentSourceMessages: [{ id: "source-inr", channel: "website-intake", content: sourceText }],
+    });
+    const ev = adapted.requirementProposals[0]?.evidence[0];
+    expect(ev).toBeDefined();
+    expect(Array.from(sourceText).slice(ev!.startOffset, ev!.endOffset).join("")).toBe(quotation);
+  });
+});
+
+describe("technical planning schema repair boundary", () => {
+  const validPlan = {
+    frontend: {
+      recommendation: "React",
+      reasoning: "Fits the stated web app.",
+      alternatives: [],
+      unresolvedDecisions: [],
+      requirementReferences: ["req-1"],
+    },
+    backend: {
+      recommendation: "Express",
+      reasoning: "Supports the requested workflows.",
+      alternatives: [],
+      unresolvedDecisions: [],
+      requirementReferences: ["req-1"],
+    },
+    database: {
+      recommendation: "PostgreSQL",
+      reasoning: "Stores project records.",
+      alternatives: [],
+      unresolvedDecisions: [],
+      requirementReferences: ["req-1"],
+    },
+    integrations: [],
+    architecture: {
+      recommendation: "Web client and API service.",
+      reasoning: "Separates browser and server responsibilities.",
+      alternatives: [],
+      unresolvedDecisions: [],
+      requirementReferences: ["req-1"],
+    },
+    modules: [],
+    technicalDependencies: [],
+    unresolvedTechnicalDecisions: [],
+  };
+
+  it("makes one bounded repair call, then strictly validates the repaired response", async () => {
+    const generateContent = vi
+      .fn()
+      .mockResolvedValueOnce({ text: JSON.stringify({ frontend: { recommendation: "React" } }) })
+      .mockResolvedValueOnce({ text: JSON.stringify(validPlan) });
+    const provider = new GeminiProvider({
+      GEMINI_API_KEY: "test-key",
+      GEMINI_MODEL: "test-model",
+      GEMINI_TIMEOUT_MS: 1000,
+      GEMINI_MAX_ATTEMPTS: 1,
+      GEMINI_MAX_OUTPUT_TOKENS: 1024,
+      AI_MAX_INPUT_CHARS: 10000,
+    } as never);
+    Object.assign(provider, { client: { models: { generateContent } } });
+    const plan = await provider.technicalPlan({
+      projectId: "project-id",
+      objective: "Online booking",
+      requirements: [
+        {
+          reference: "req-1",
+          id: "internal-requirement-id",
+          version: 1,
+          description: "Customers book online.",
+          category: "FUNCTIONAL",
+          classification: "CONFIRMED",
+          approvalStatus: "PENDING",
+          dependencyCandidates: [],
+        },
+      ],
+      dependencies: [],
+    });
+    expect(plan.frontend.recommendation).toBe("React");
+    expect(generateContent).toHaveBeenCalledTimes(2);
+    expect(String(generateContent.mock.calls[0]?.[0]?.contents)).not.toContain("internal-requirement-id");
+  });
+
+  it("fails without inventing omitted required fields when bounded repair cannot recover them", async () => {
+    const incomplete = JSON.stringify({ frontend: { recommendation: "React" } });
+    const generateContent = vi.fn().mockResolvedValue({ text: incomplete });
+    const provider = new GeminiProvider({
+      GEMINI_API_KEY: "test-key",
+      GEMINI_MODEL: "test-model",
+      GEMINI_TIMEOUT_MS: 1000,
+      GEMINI_MAX_ATTEMPTS: 1,
+      GEMINI_MAX_OUTPUT_TOKENS: 1024,
+      AI_MAX_INPUT_CHARS: 10000,
+    } as never);
+    Object.assign(provider, { client: { models: { generateContent } } });
+    await expect(
+      provider.technicalPlan({ projectId: "p", objective: null, requirements: [], dependencies: [] }),
+    ).rejects.toMatchObject({ code: "INVALID_AI_OUTPUT" });
+    expect(generateContent).toHaveBeenCalledTimes(2);
   });
 });

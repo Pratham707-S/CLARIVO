@@ -8,6 +8,7 @@ import { ArrowRight, Code2, KeyRound, Sparkles, User } from "lucide-react";
 import { CenterLightBeam } from "@/components/backgrounds/CenterLightBeam";
 import { ExperimentABackground } from "@/components/backgrounds/ExperimentABackground";
 import { clarivoApi } from "@/lib/api";
+import { resolveClientInvitationTarget } from "@/lib/client/resolve-client-invitation";
 import { DemoAccess } from "./DemoAccess";
 import { OnboardingHeader } from "./OnboardingHeader";
 import { RoleCard } from "./RoleCard";
@@ -26,10 +27,14 @@ export function RoleSelection() {
   async function handleContinueDeveloper() {
     setDevLoading(true);
     try {
-      await clarivoApi.auth.me();
-      router.push("/dashboard");
+      const me = await clarivoApi.auth.me();
+      if (me.user.role === "CLIENT") {
+        router.push("/login?role=developer&next=/dashboard");
+      } else {
+        router.push("/dashboard");
+      }
     } catch {
-      router.push("/login?next=/dashboard");
+      router.push("/login?role=developer&next=/dashboard");
     } finally {
       setDevLoading(false);
     }
@@ -45,14 +50,13 @@ export function RoleSelection() {
     setClientLoading(true);
     setClientNotice(null);
     try {
-      await clarivoApi.auth.me();
-      const { projects } = await clarivoApi.projects.list();
-      if (projects.length > 0) {
-        router.push("/client/dashboard");
+      const me = await clarivoApi.auth.me();
+      if (me.user.role === "CLIENT") {
+        router.push("/client/home");
         return;
       }
       setShowClientAccessPanel(true);
-      setClientNotice("No active client project found on your account yet. Enter an intake token or sign in.");
+      setClientNotice("Create a Client account or paste a project invitation link from your developer below.");
     } catch {
       setShowClientAccessPanel(true);
     } finally {
@@ -61,12 +65,12 @@ export function RoleSelection() {
   }
 
   function handleClientTokenSubmit() {
-    const token = intakeTokenInput.trim();
-    if (!token) {
-      setClientNotice("Please paste your project intake token to start or resume your AI discovery session.");
+    const target = resolveClientInvitationTarget(intakeTokenInput);
+    if (!target) {
+      setClientNotice("Please paste a valid project invitation link or code from your developer.");
       return;
     }
-    router.push(`/client/intake?token=${encodeURIComponent(token)}`);
+    router.push(target);
   }
 
   return (
@@ -109,8 +113,8 @@ export function RoleSelection() {
             variant="developer"
             delay={0.12}
             icon={<Code2 className="h-5 w-5" />}
-            title="I'm a Developer"
-            description="Understand client needs, discover requirements and build with confidence."
+            title="I build things for clients"
+            description="Understand client needs, discover requirements and build with confidence in one central Developer Portal."
             highlights={[
               "AI-powered requirement analysis.",
               "Autonomous client interviews.",
@@ -125,7 +129,7 @@ export function RoleSelection() {
             variant="client"
             delay={0.18}
             icon={<User className="h-5 w-5" />}
-            title="I'm a Client"
+            title="I want to build something"
             description="Share your vision and let AI turn your ideas into clear project requirements."
             highlights={["Personal AI Business Analyst.", "Intelligent project discovery.", "Clear project scope."]}
             ctaLabel="Continue as Client"
@@ -134,9 +138,31 @@ export function RoleSelection() {
             footerSlot={
               showClientAccessPanel ? (
                 <div className="mt-5 rounded-2xl border border-white/85 bg-white/70 p-4 text-left shadow-xs backdrop-blur-md">
-                  <p className="text-[12.5px] font-semibold text-[#10152E]">Client Access Required</p>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200/70">
+                    <div>
+                      <p className="text-[12.5px] font-semibold text-[#10152E]">Independent Client Account</p>
+                      <p className="text-[11.5px] text-[#526080]">No developer invitation required to register.</p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Link
+                        href="/signup?role=client&next=/client"
+                        className="rounded-lg bg-[#7047EB] px-3 py-1.5 text-[12px] font-semibold text-white hover:brightness-105"
+                      >
+                        Create Client Account
+                      </Link>
+                      <Link
+                        href="/login?role=client&next=/client/home"
+                        className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[12px] font-semibold text-[#10152E] hover:bg-slate-50"
+                      >
+                        Sign In
+                      </Link>
+                    </div>
+                  </div>
+
+                  <p className="mt-3 text-[12.5px] font-semibold text-[#10152E]">Or Open a Project Invitation</p>
                   <p className="mt-0.5 text-[12px] text-[#526080]">
-                    {clientNotice ?? "Enter your secure intake token or sign in to access your project workspace."}
+                    {clientNotice ??
+                      "If a developer already sent you a project invitation link or code, paste it here."}
                   </p>
                   <div className="mt-2.5 flex gap-2">
                     <div className="relative flex-1">
@@ -145,30 +171,19 @@ export function RoleSelection() {
                         type="text"
                         value={intakeTokenInput}
                         onChange={(e) => setIntakeTokenInput(e.target.value)}
-                        placeholder="Paste intake token..."
-                        aria-label="Client intake token"
+                        placeholder="Paste your invitation link or code..."
+                        aria-label="Project invitation link or code"
                         className="w-full rounded-lg border border-slate-200 bg-white py-1.5 pr-2.5 pl-8 text-[12.5px] text-[#10152E] focus:border-[#7047EB] focus:outline-none"
                       />
                     </div>
                     <button
                       type="button"
                       onClick={handleClientTokenSubmit}
-                      className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-[#7047EB] px-3.5 py-1.5 text-[12.5px] font-semibold text-white hover:brightness-105"
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-[#0f172a] px-3.5 py-1.5 text-[12.5px] font-semibold text-white hover:bg-slate-800"
                     >
-                      <span>Open</span>
+                      <span>Open Project</span>
                       <ArrowRight className="h-3 w-3" />
                     </button>
-                  </div>
-                  <div className="mt-2 flex items-center justify-between text-[12px]">
-                    <Link href="/login?next=/client/dashboard" className="font-semibold text-[#2563EB] hover:underline">
-                      Sign in as existing client →
-                    </Link>
-                    <Link
-                      href="/signup?next=/client/dashboard"
-                      className="font-semibold text-[#7047EB] hover:underline"
-                    >
-                      Create client account →
-                    </Link>
                   </div>
                 </div>
               ) : null

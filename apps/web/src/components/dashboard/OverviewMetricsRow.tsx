@@ -58,25 +58,31 @@ export function OverviewMetricsRow({
   ];
 
   return (
-    <div className="grid grid-cols-2 gap-3.5 lg:grid-cols-4 lg:gap-4">
+    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
       {cards.map((card) => {
         const Icon = card.icon;
         return (
-          <GlassCard key={card.id} className="flex items-start gap-3 p-4 sm:items-center sm:gap-3.5 sm:p-4.5">
+          <GlassCard key={card.id} className="flex items-center gap-3 rounded-[14px] p-3.5 sm:gap-3.5 sm:p-4">
             <span
-              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/95 shadow-2xs ${card.iconBg}`}
+              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border border-white/90 shadow-2xs sm:h-10 sm:w-10 ${card.iconBg}`}
             >
               <Icon className="h-4.5 w-4.5" />
             </span>
 
             <div className="min-w-0 flex-1">
-              <p className="text-[12px] font-semibold text-[#526080]">{card.label}</p>
+              <p className="truncate text-[11.5px] font-semibold text-[#64748B]">{card.label}</p>
               {loading ? (
                 <div className="mt-1.5 h-6 w-12 animate-pulse rounded bg-slate-200/70" />
               ) : (
-                <p className="mt-0.5 text-[24px] font-bold leading-tight text-[#10152E] tabular-nums">{card.value}</p>
+                <div className="mt-0.5 flex items-baseline gap-2">
+                  <p className="text-[20px] font-bold leading-tight text-[#0F172A] tabular-nums sm:text-[22px]">
+                    {card.value}
+                  </p>
+                  <p className={`hidden truncate text-[11px] font-semibold sm:block ${card.subClass}`}>
+                    {card.sublabel}
+                  </p>
+                </div>
               )}
-              <p className={`mt-0.5 text-[11px] font-medium ${card.subClass}`}>{card.sublabel}</p>
             </div>
           </GlassCard>
         );

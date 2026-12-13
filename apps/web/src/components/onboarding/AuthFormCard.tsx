@@ -9,16 +9,63 @@ import { CenterLightBeam } from "@/components/backgrounds/CenterLightBeam";
 import { ExperimentABackground } from "@/components/backgrounds/ExperimentABackground";
 import { ClarivoLogo } from "@/components/shared/ClarivoLogo";
 import { ClarivoApiError, clarivoApi } from "@/lib/api";
+import { publicIntakeApi } from "@/lib/api/intake-endpoints";
+import {
+  clearPendingClientAuthContext,
+  loadPendingClientAuthContext,
+  loadStoredIntakeSession,
+  savePendingClientAuthContext,
+  saveStoredIntakeSession,
+  type PendingClientAuthContext,
+  type StoredIntakeSession,
+} from "@/lib/client/intake-session-store";
+import { roleAwareRedirect } from "@/lib/client/auth-redirect";
 
 interface AuthFormCardProps {
   mode: "login" | "signup";
 }
 
-function getSafeRedirectTarget(rawNext: string | null): string {
-  if (!rawNext || !rawNext.startsWith("/") || rawNext.startsWith("//")) {
+export function getSafeRedirectTarget(rawNext: string | null): string {
+  if (!rawNext || !rawNext.startsWith("/") || rawNext.startsWith("//") || rawNext.includes("\\")) {
     return "/dashboard";
   }
   return rawNext;
+}
+
+export function resolveAuthRedirectContext(params: {
+  queryNext: string | null;
+  claimIntakeFlag: boolean;
+  storedIntake: StoredIntakeSession | null;
+  pendingContext: PendingClientAuthContext | null;
+}): {
+  redirectTarget: string;
+  shouldClaimIntake: boolean;
+  claimSessionId: string | null;
+  claimSessionToken: string | null;
+} {
+  const { queryNext, claimIntakeFlag, storedIntake, pendingContext } = params;
+  const hasPublicIntake = Boolean(storedIntake?.mode === "public" && storedIntake.sessionToken);
+  const hasPendingClaim = Boolean(pendingContext?.sessionId && pendingContext?.sessionToken);
+
+  const fallbackClientTarget =
+    pendingContext?.next ??
+    (hasPublicIntake && storedIntake?.projectId
+      ? `/client/agreement?projectId=${encodeURIComponent(storedIntake.projectId)}`
+      : null);
+
+  let redirectTarget = getSafeRedirectTarget(queryNext ?? fallbackClientTarget);
+  if (redirectTarget === "/dashboard" && fallbackClientTarget) {
+    redirectTarget = getSafeRedirectTarget(fallbackClientTarget);
+  }
+  const claimSessionId = storedIntake?.sessionId ?? pendingContext?.sessionId ?? null;
+  const claimSessionToken = storedIntake?.sessionToken ?? pendingContext?.sessionToken ?? null;
+  const shouldClaimIntake = Boolean(
+    claimSessionId &&
+    claimSessionToken &&
+    (hasPublicIntake || hasPendingClaim || claimIntakeFlag || redirectTarget.startsWith("/client")),
+  );
+
+  return { redirectTarget, shouldClaimIntake, claimSessionId, claimSessionToken };
 }
 
 export function AuthFormCard({ mode }: AuthFormCardProps) {
@@ -27,9 +74,39 @@ export function AuthFormCard({ mode }: AuthFormCardProps) {
   const prefersReducedMotion = useReducedMotion();
 
   const isLogin = mode === "login";
-  const safeNext = getSafeRedirectTarget(searchParams.get("next"));
-  const nextQuery = searchParams.get("next") ? `?next=${encodeURIComponent(safeNext)}` : "";
+  const urlNext =
+    searchParams.get("next") ??
+    (typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("next") : null);
+  const pendingClientContext = typeof window !== "undefined" ? loadPendingClientAuthContext() : null;
+  const safeNext = getSafeRedirectTarget(urlNext ?? pendingClientContext?.next ?? null);
+  const claimIntake =
+    searchParams.get("claimIntake") === "1" ||
+    (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("claimIntake") === "1") ||
+    Boolean(pendingClientContext?.sessionToken);
+  const urlRole = searchParams.get("role")?.toLowerCase();
+  const initialRole: "DEVELOPER" | "CLIENT" =
+    urlRole === "client" || safeNext.startsWith("/client") || claimIntake ? "CLIENT" : "DEVELOPER";
 
+  const nextParams = new URLSearchParams();
+  if (urlNext || pendingClientContext?.next) nextParams.set("next", safeNext);
+  if (claimIntake) nextParams.set("claimIntake", "1");
+  nextParams.set("role", initialRole === "CLIENT" ? "client" : "developer");
+  const nextQuery = `?${nextParams.toString()}`;
+
+  if (typeof window !== "undefined" && urlNext && urlNext.startsWith("/client") && claimIntake) {
+    const currentStored = loadStoredIntakeSession();
+    if (!pendingClientContext) {
+      savePendingClientAuthContext({
+        next: safeNext,
+        ...(currentStored?.sessionId ? { sessionId: currentStored.sessionId } : {}),
+        ...(currentStored?.sessionToken ? { sessionToken: currentStored.sessionToken } : {}),
+        ...(currentStored?.projectId ? { projectId: currentStored.projectId } : {}),
+      });
+    }
+  }
+
+  const [accountRole] = useState<"DEVELOPER" | "CLIENT">(initialRole);
+  const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -60,7 +137,12 @@ export function AuthFormCard({ mode }: AuthFormCardProps) {
       if (isLogin) {
         await clarivoApi.auth.login({ email: normalizedEmail, password });
       } else {
-        await clarivoApi.auth.register({ email: normalizedEmail, password });
+        await clarivoApi.auth.register({
+          email: normalizedEmail,
+          password,
+          role: accountRole,
+          ...(name.trim() ? { name: name.trim() } : {}),
+        });
       }
     } catch (err) {
       clearTimeout(coldStartTimer);
@@ -85,8 +167,10 @@ export function AuthFormCard({ mode }: AuthFormCardProps) {
       return;
     }
 
+    let verifiedRole: "DEVELOPER" | "CLIENT" = "DEVELOPER";
     try {
-      await clarivoApi.auth.me();
+      const me = await clarivoApi.auth.me();
+      verifiedRole = me.user.role === "CLIENT" ? "CLIENT" : "DEVELOPER";
     } catch {
       clearTimeout(coldStartTimer);
       setColdStartNotice(false);
@@ -99,8 +183,65 @@ export function AuthFormCard({ mode }: AuthFormCardProps) {
 
     clearTimeout(coldStartTimer);
     setColdStartNotice(false);
+
+    const storedIntake = loadStoredIntakeSession();
+    const pendingContext = loadPendingClientAuthContext();
+    const resolved = resolveAuthRedirectContext({
+      queryNext: urlNext,
+      claimIntakeFlag: claimIntake,
+      storedIntake,
+      pendingContext,
+    });
+    const roleRedirect = roleAwareRedirect(
+      urlNext ?? (resolved.shouldClaimIntake ? resolved.redirectTarget : null),
+      verifiedRole,
+    );
+    let redirectTarget = roleRedirect.path;
+    if (roleRedirect.mismatched) {
+      setError(
+        verifiedRole === "CLIENT"
+          ? "This account is a Client account, so we opened your Client Portal. Use a Developer account to access the Developer Portal."
+          : "This account is a Developer account, so we opened your Developer Portal. Use a Client account to access the Client Portal.",
+      );
+    }
+
+    if (resolved.shouldClaimIntake && resolved.claimSessionId && resolved.claimSessionToken) {
+      try {
+        const claimed = await publicIntakeApi.claim(
+          resolved.claimSessionId,
+          resolved.claimSessionToken,
+          redirectTarget.startsWith("/client") ? redirectTarget : undefined,
+        );
+        if (storedIntake) {
+          const rest = { ...storedIntake };
+          delete rest.sessionToken;
+          saveStoredIntakeSession({
+            ...rest,
+            mode: "authenticated",
+            projectId: claimed.projectId,
+            updatedAt: new Date().toISOString(),
+          });
+        }
+        clearPendingClientAuthContext();
+        if (claimed.redirectTo) {
+          redirectTarget = getSafeRedirectTarget(claimed.redirectTo);
+        } else if (!redirectTarget.includes("projectId=")) {
+          const sep = redirectTarget.includes("?") ? "&" : "?";
+          redirectTarget = `${redirectTarget}${sep}projectId=${encodeURIComponent(claimed.projectId)}`;
+        }
+      } catch (claimErr) {
+        if (claimErr instanceof ClarivoApiError) {
+          setSubmitting(false);
+          setError(claimErr.message);
+          return;
+        }
+      }
+    } else if (redirectTarget.startsWith("/client")) {
+      clearPendingClientAuthContext();
+    }
+
     setSubmitting(false);
-    router.push(safeNext);
+    router.push(redirectTarget);
     router.refresh();
   }
 
@@ -131,18 +272,49 @@ export function AuthFormCard({ mode }: AuthFormCardProps) {
             {isLogin ? "Welcome Back" : "Create Workspace"}
           </p>
           <h1 className="mt-2 font-display text-2xl font-bold tracking-[-0.02em] text-[#10152E] sm:text-[28px]">
-            {isLogin ? "Sign in to CLARIVO" : "Create your CLARIVO account"}
+            {isLogin
+              ? "Sign in to CLARIVO"
+              : accountRole === "CLIENT"
+                ? "Create your Client account"
+                : "Create your Developer workspace"}
           </h1>
           <p className="mt-1.5 text-[13.5px] leading-relaxed text-[#526080]">
             {isLogin
               ? "Access your AI Business Analyst workspace, client interviews, and requirement briefs."
-              : "Start turning messy client conversations into evidence-backed project blueprints."}
+              : accountRole === "CLIENT"
+                ? "Describe your idea and build a clear project plan with CLARIVO."
+                : "Turn client conversations into evidence-backed project blueprints."}
           </p>
+          {claimIntake || safeNext.startsWith("/client") ? (
+            <p className="mt-2.5 rounded-xl border border-indigo-200/80 bg-indigo-50/80 px-3 py-2 text-[12px] font-medium text-[#3730a3]">
+              Sign in or create a client account to connect your discovery project and review agreements.
+            </p>
+          ) : null}
 
           <form onSubmit={handleSubmit} noValidate className="mt-6 space-y-4">
+            {!isLogin ? (
+              <div className="space-y-3">
+                <div>
+                  <label htmlFor="auth-name" className="block text-[12.5px] font-semibold text-[#10152E]">
+                    Display Name <span className="font-normal text-[#64748b]">(optional)</span>
+                  </label>
+                  <input
+                    id="auth-name"
+                    name="name"
+                    type="text"
+                    autoComplete="name"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder={accountRole === "CLIENT" ? "e.g. Ramesh" : "e.g. Pratham (MATRIX)"}
+                    className="mt-1.5 w-full rounded-xl border border-white/95 bg-white/85 px-3.5 py-2.5 text-[14px] text-[#10152E] shadow-2xs placeholder:text-slate-400 focus:border-[#2563EB] focus:bg-white focus:outline-none"
+                  />
+                </div>
+              </div>
+            ) : null}
+
             <div>
               <label htmlFor="auth-email" className="block text-[12.5px] font-semibold text-[#10152E]">
-                Work Email
+                {accountRole === "CLIENT" ? "Email address" : "Work Email"}
               </label>
               <div className="relative mt-1.5">
                 <Mail className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />

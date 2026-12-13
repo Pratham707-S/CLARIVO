@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { apiRequest } from "../client";
 import { ClarivoApiError, isBackendErrorPayload } from "../errors";
 
 describe("ClarivoApiError & payload guard", () => {
@@ -25,5 +26,26 @@ describe("ClarivoApiError & payload guard", () => {
     expect(err.code).toBe("RATE_LIMITED");
     expect(err.requestId).toBe("req_456");
     expect(err.message).toBe("Too many requests");
+  });
+
+  it("throws ClarivoApiError REQUEST_TIMEOUT (408) when a slow request exceeds timeoutMs", async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn((_url, init?: RequestInit) => {
+      return new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          reject(new DOMException("Aborted", "AbortError"));
+        });
+      });
+    }) as typeof fetch;
+
+    try {
+      await expect(apiRequest("/api/v1/health/ready", { timeoutMs: 15 })).rejects.toMatchObject({
+        name: "ClarivoApiError",
+        status: 408,
+        code: "REQUEST_TIMEOUT",
+      });
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });

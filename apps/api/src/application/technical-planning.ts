@@ -77,7 +77,13 @@ export async function generateTechnicalPlan(
       requirements,
       dependencies: dependenciesForPrompt,
     });
-    const adapted = adaptTechnicalPlan(output, requirements);
+    const adapted = adaptTechnicalPlan(
+      scrubInternalRequirementIds(
+        output,
+        requirements.map((requirement) => requirement.id),
+      ),
+      requirements,
+    );
     const saved = await dependencies.prisma.$transaction(async (transaction) => {
       const updated = await transaction.technicalPlan.update({
         where: { id: plan.id },
@@ -119,6 +125,21 @@ export async function generateTechnicalPlan(
       );
     throw error;
   }
+}
+
+function scrubInternalRequirementIds<T>(value: T, requirementIds: string[]): T {
+  if (typeof value === "string") {
+    let safe: string = value;
+    for (const id of requirementIds) if (id) safe = safe.split(id).join("the related requirement");
+    return safe as unknown as T;
+  }
+  if (Array.isArray(value)) return value.map((item) => scrubInternalRequirementIds(item, requirementIds)) as T;
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, scrubInternalRequirementIds(item, requirementIds)]),
+    ) as T;
+  }
+  return value;
 }
 
 export async function latestTechnicalPlan(prisma: PrismaClient, projectId: string) {
@@ -164,7 +185,14 @@ export async function reviewTechnicalPlan(
 
 function adaptTechnicalPlan(
   output: TechnicalPlanOutput,
-  requirements: Array<{ reference: string; id: string; version: number }>,
+  requirements: Array<{
+    reference: string;
+    id: string;
+    version: number;
+    classification: string;
+    approvalStatus: string;
+    description: string;
+  }>,
 ) {
   const references = new Map(
     requirements.map((requirement) => [
@@ -183,17 +211,31 @@ function adaptTechnicalPlan(
         );
       return resolved;
     });
-  const recommendation = (item: TechnicalPlanOutput["frontend"]) => ({
-    ...item,
-    requirementReferences: resolve(item.requirementReferences),
-  });
+  const recommendation = (item: TechnicalPlanOutput["frontend"], conditional = false) => {
+    const referenced = item.requirementReferences.flatMap((reference) => {
+      const matched = requirements.find((requirement) => requirement.reference === reference);
+      return matched ? [matched] : [];
+    });
+    const unresolved = conditional
+      ? referenced
+          .filter(
+            (requirement) => requirement.classification !== "CONFIRMED" || requirement.approvalStatus !== "APPROVED",
+          )
+          .map((requirement) => `Conditional on reviewing: ${requirement.description}`)
+      : [];
+    return {
+      ...item,
+      unresolvedDecisions: [...new Set([...item.unresolvedDecisions, ...unresolved])],
+      requirementReferences: resolve(item.requirementReferences),
+    };
+  };
   return {
     frontend: recommendation(output.frontend),
     backend: recommendation(output.backend),
     database: recommendation(output.database),
-    integrations: output.integrations.map((item) => ({ name: item.name, ...recommendation(item) })),
+    integrations: output.integrations.map((item) => ({ name: item.name, ...recommendation(item, true) })),
     architecture: recommendation(output.architecture),
-    modules: output.modules.map((item) => ({ ...item, requirementReferences: resolve(item.requirementReferences) })),
+    modules: output.modules.map((item) => ({ ...item, ...recommendation(item, true) })),
     technicalDependencies: output.technicalDependencies.map((item) => ({
       ...item,
       status: "PROPOSED",

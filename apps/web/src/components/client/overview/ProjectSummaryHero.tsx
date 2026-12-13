@@ -73,7 +73,7 @@ export function ProjectSummaryHero({
                 {categoryLabel}
               </span>
               <span className="rounded-full border border-[#ddd6fe] bg-[#f5f3ff]/90 px-3 py-0.5 text-[11.5px] font-semibold text-[#5b21b6]">
-                Stage: {stageLabel}
+                Next stage: {stageLabel}
               </span>
             </div>
 

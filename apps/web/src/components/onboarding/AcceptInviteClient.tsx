@@ -14,10 +14,13 @@ export function AcceptInviteClient() {
   const searchParams = useSearchParams();
   const token = searchParams.get("token")?.trim() ?? "";
   const [invitation, setInvitation] = useState<ProjectInvitation | null>(null);
+  const [signedInClient, setSignedInClient] = useState(false);
+  const [signedInMismatch, setSignedInMismatch] = useState(false);
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [needsSignIn, setNeedsSignIn] = useState(false);
 
   useEffect(() => {
     if (!token) {
@@ -27,7 +30,18 @@ export function AcceptInviteClient() {
     }
     void clarivoApi.invitations
       .get(token)
-      .then((result) => setInvitation(result.invitation))
+      .then(async (result) => {
+        setInvitation(result.invitation);
+        try {
+          const me = await clarivoApi.auth.me();
+          const matches =
+            me.user.role === "CLIENT" && me.user.email.toLowerCase() === result.invitation.email.toLowerCase();
+          setSignedInClient(matches);
+          setSignedInMismatch(!matches);
+        } catch {
+          setSignedInClient(false);
+        }
+      })
       .catch((cause) => {
         setError(cause instanceof ClarivoApiError ? cause.message : "This invitation is invalid or expired.");
       })
@@ -36,22 +50,26 @@ export function AcceptInviteClient() {
 
   async function accept(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (password.length < 12) {
+    if (!signedInClient && password.length < 12) {
       setError("Choose a password with at least 12 characters.");
       return;
     }
     setSubmitting(true);
     setError(null);
+    setNeedsSignIn(false);
     try {
-      const result = await clarivoApi.invitations.accept(token, password);
-      router.replace(`/client/dashboard?projectId=${encodeURIComponent(result.project.id)}`);
+      const result = await clarivoApi.invitations.accept(token, signedInClient ? undefined : password, signedInClient);
+      router.replace(`/client/entry?projectId=${encodeURIComponent(result.project.id)}`);
       router.refresh();
     } catch (cause) {
+      if (cause instanceof ClarivoApiError && cause.code === "AUTHENTICATION_REQUIRED") setNeedsSignIn(true);
       setError(
         cause instanceof ClarivoApiError
-          ? cause.status === 409
-            ? "This email already has an account. Sign in with that account, then ask the project owner to add it as a client."
-            : cause.message
+          ? cause.code === "AUTHENTICATION_REQUIRED"
+            ? "This email already has an account. Sign in with that Client account to accept the invitation."
+            : cause.status === 409
+              ? cause.message
+              : cause.message
           : "Unable to accept this invitation. Please retry.",
       );
     } finally {
@@ -65,7 +83,7 @@ export function AcceptInviteClient() {
       <CenterLightBeam refined className="top-[180px] z-0" />
       <header className="relative z-10 mx-auto flex max-w-[1120px] items-center justify-between px-5 pt-6 sm:px-8">
         <ClarivoLogo href="/" />
-        <Link href="/login?next=/client/dashboard" className="text-sm font-semibold text-[#2563EB] hover:underline">
+        <Link href="/login?next=/client/entry" className="text-sm font-semibold text-[#2563EB] hover:underline">
           Sign in
         </Link>
       </header>
@@ -82,37 +100,49 @@ export function AcceptInviteClient() {
           ) : invitation ? (
             <>
               <p className="mt-2 text-sm leading-6 text-[#526080]">
-                Create your client account to continue the authorized project interview.
+                {signedInClient
+                  ? "Confirm that you want to join this project using your Client account."
+                  : "Create your Client account to continue the authorized project interview."}
               </p>
               <div className="mt-5 flex items-center gap-2 rounded-xl bg-blue-50/80 px-3 py-2 text-xs text-[#334155]">
                 <Mail className="h-4 w-4 text-[#2563EB]" /> {invitation.email}
               </div>
-              <form onSubmit={accept} className="mt-5 space-y-4">
-                <label className="block text-xs font-semibold text-[#10152E]" htmlFor="invite-password">
-                  Password
-                </label>
-                <div className="relative">
-                  <Lock className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                  <input
-                    id="invite-password"
-                    type="password"
-                    minLength={12}
-                    required
-                    value={password}
-                    onChange={(event) => setPassword(event.target.value)}
-                    placeholder="At least 12 characters"
-                    className="w-full rounded-xl border border-slate-200 bg-white px-10 py-3 text-sm outline-none focus:border-[#2563EB]"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-[linear-gradient(135deg,#2563EB,#7047EB)] px-5 py-3 text-sm font-semibold text-white disabled:opacity-60"
-                >
-                  {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowRight className="h-4 w-4" />}{" "}
-                  {submitting ? "Joining…" : "Accept invitation"}
-                </button>
-              </form>
+              {signedInMismatch ? (
+                <p role="alert" className="mt-4 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
+                  Sign out and continue with the Client account invited to this project.
+                </p>
+              ) : (
+                <form onSubmit={accept} className="mt-5 space-y-4">
+                  {!signedInClient ? (
+                    <>
+                      <label className="block text-xs font-semibold text-[#10152E]" htmlFor="invite-password">
+                        Create a password
+                      </label>
+                      <div className="relative">
+                        <Lock className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                        <input
+                          id="invite-password"
+                          type="password"
+                          minLength={12}
+                          required
+                          value={password}
+                          onChange={(event) => setPassword(event.target.value)}
+                          placeholder="At least 12 characters"
+                          className="w-full rounded-xl border border-slate-200 bg-white px-10 py-3 text-sm outline-none focus:border-[#2563EB]"
+                        />
+                      </div>
+                    </>
+                  ) : null}
+                  <button
+                    type="submit"
+                    disabled={submitting || loading}
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-[linear-gradient(135deg,#2563EB,#7047EB)] px-5 py-3 text-sm font-semibold text-white disabled:opacity-60"
+                  >
+                    {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowRight className="h-4 w-4" />}{" "}
+                    {submitting ? "Joining…" : signedInClient ? "Accept project invitation" : "Create account and join"}
+                  </button>
+                </form>
+              )}
             </>
           ) : null}
           {error ? (
@@ -123,6 +153,14 @@ export function AcceptInviteClient() {
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
               {error}
             </div>
+          ) : null}
+          {needsSignIn ? (
+            <Link
+              href={`/login?role=client&next=${encodeURIComponent(`/accept-invite?token=${token}`)}`}
+              className="mt-3 inline-block text-sm font-semibold text-[#2563EB] underline"
+            >
+              Sign in to accept this invitation
+            </Link>
           ) : null}
         </section>
       </main>

@@ -13,6 +13,23 @@ enum ProjectRole {
   CLIENT
 }
 
+enum DeveloperClientConnectionStatus {
+  ACTIVE
+  REVOKED
+}
+
+enum ProjectOrigin {
+  DEVELOPER
+  CLIENT
+}
+
+enum ProjectConnectionRequestStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+  CANCELED
+}
+
 enum AnalysisStatus {
   PENDING
   RUNNING
@@ -165,10 +182,20 @@ enum ReportJobStatus {
   FAILED
 }
 
+enum AccountRole {
+  DEVELOPER
+  CLIENT
+}
+
 model User {
   id          String          @id @default(cuid())
   email       String          @unique
   passwordHash String
+  role        AccountRole     @default(DEVELOPER)
+  name        String?
+  workspaceName String?
+  workspaceHandle String? @unique
+  workspaceDiscoverable Boolean @default(false)
   createdAt   DateTime        @default(now())
   memberships ProjectMember[]
   sessions  Session[]
@@ -178,6 +205,40 @@ model User {
   ownedIntakeLinks IntakeLink[] @relation("IntakeLinkOwner")
   analystConversations AnalystConversation[]
   sentProjectInvitations ProjectInvitation[] @relation("InvitationSender")
+  developerConnections DeveloperClientConnection[] @relation("ConnectionDeveloper")
+  clientConnections DeveloperClientConnection[] @relation("ConnectionClient")
+  developerConnectionInvites DeveloperConnectionInvite[]
+  ownedClientProjects Project[] @relation("ClientOwnedProjects")
+  sentProjectConnectionRequests ProjectConnectionRequest[] @relation("ConnectionRequestClient")
+  receivedProjectConnectionRequests ProjectConnectionRequest[] @relation("ConnectionRequestDeveloper")
+  directMessages DirectProjectMessage[] @relation("DirectMessageSender")
+}
+
+model DeveloperConnectionInvite {
+  id String @id @default(cuid())
+  developerId String
+  tokenHash String @unique
+  revokedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  developer User @relation(fields: [developerId], references: [id], onDelete: Cascade)
+  @@index([developerId, revokedAt])
+}
+
+model DeveloperClientConnection {
+  id String @id @default(cuid())
+  developerId String
+  clientId String
+  tokenHash String @unique
+  status DeveloperClientConnectionStatus @default(ACTIVE)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  lastUsedAt DateTime?
+  developer User @relation("ConnectionDeveloper", fields: [developerId], references: [id], onDelete: Cascade)
+  client User @relation("ConnectionClient", fields: [clientId], references: [id], onDelete: Cascade)
+  @@unique([developerId, clientId])
+  @@index([developerId, status])
+  @@index([clientId, status])
 }
 
 model Session {
@@ -193,6 +254,8 @@ model Session {
 model Project {
   id        String          @id @default(cuid())
   name      String
+  origin    ProjectOrigin @default(DEVELOPER)
+  clientOwnerId String?
   createdAt DateTime        @default(now())
   updatedAt DateTime        @updatedAt
   members   ProjectMember[]
@@ -215,8 +278,65 @@ model Project {
   intakeSessions IntakeSession[]
   reportJobs ReportJob[]
   technicalPlans TechnicalPlan[]
+  executionPlans ExecutionPlan[]
   analystConversations AnalystConversation[]
   invitations ProjectInvitation[]
+  clientOwner User? @relation("ClientOwnedProjects", fields: [clientOwnerId], references: [id], onDelete: SetNull)
+  connectionRequests ProjectConnectionRequest[]
+  directMessages DirectProjectMessage[]
+  scopeChangeRequests ScopeChangeRequest[]
+  @@index([clientOwnerId, origin])
+}
+
+model ProjectConnectionRequest {
+  id String @id @default(cuid())
+  projectId String
+  clientId String
+  developerId String
+  status ProjectConnectionRequestStatus @default(PENDING)
+  consentedAt DateTime?
+  resolvedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  client User @relation("ConnectionRequestClient", fields: [clientId], references: [id], onDelete: Cascade)
+  developer User @relation("ConnectionRequestDeveloper", fields: [developerId], references: [id], onDelete: Cascade)
+  @@unique([projectId, developerId])
+  @@index([developerId, status, createdAt])
+  @@index([clientId, status, createdAt])
+}
+
+model DirectProjectMessage {
+  id String @id @default(cuid())
+  projectId String
+  senderId String
+  content String
+  idempotencyKey String
+  createdAt DateTime @default(now())
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  sender User @relation("DirectMessageSender", fields: [senderId], references: [id], onDelete: Cascade)
+  @@unique([projectId, senderId, idempotencyKey])
+  @@index([projectId, createdAt])
+}
+
+model ScopeChangeRequest {
+  id String @id @default(cuid())
+  projectId String
+  requestedById String
+  requestedChange String
+  explanation String?
+  impact Json?
+  status String @default("PENDING")
+  affectedRequirementId String?
+  sourceMessageId String? @unique
+  reviewedById String?
+  reviewedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  affectedRequirement Requirement? @relation(fields: [affectedRequirementId], references: [id], onDelete: SetNull)
+  sourceMessage SourceMessage? @relation(fields: [sourceMessageId], references: [id], onDelete: SetNull)
+  @@index([projectId, status, createdAt])
 }
 
 model ProjectInvitation {
@@ -256,6 +376,7 @@ model SourceMessage {
   conflictsAsSecond RequirementConflict[] @relation("ConflictSecond")
   interviewTurns InterviewTurn[]
   interviewResponse InterviewResponse?
+  scopeChangeRequest ScopeChangeRequest?
   @@index([projectId, createdAt])
 }
 
@@ -290,6 +411,7 @@ model AnalysisRun {
   idempotencyKey  String
   activeProjectId String?       @unique
   errorCode       String?
+  intelligence    Json?
   createdAt       DateTime      @default(now())
   startedAt       DateTime?
   completedAt     DateTime?
@@ -326,6 +448,10 @@ model Requirement {
   clarifications        Clarification[]
   interviewQuestions    InterviewQuestion[]
   technicalPlanReferences TechnicalPlanRequirement[]
+  executionPlanReferences ExecutionPlanRequirement[]
+  executionMilestoneReferences ExecutionMilestoneRequirement[]
+  executionTaskReferences ExecutionTaskRequirement[]
+  scopeChanges ScopeChangeRequest[]
   @@index([projectId, createdAt])
   @@index([analysisRunId])
 }
@@ -497,6 +623,129 @@ model TechnicalPlanRequirement {
   requirement     Requirement   @relation(fields: [requirementId], references: [id], onDelete: Cascade)
   @@id([technicalPlanId, requirementId, version])
   @@index([requirementId, version])
+}
+
+model ExecutionPlan {
+  id                    String                      @id @default(cuid())
+  projectId             String
+  version               Int
+  revision              Int                         @default(1)
+  status                String                      @default("DRAFT")
+  summary               String
+  implementationSummary String
+  inputFingerprint      String
+  sourceBaseline        Json
+  clientDeliverables    Json
+  prerequisites         Json
+  assumptions           Json
+  risks                  Json
+  handoverChecklist     Json
+  scopeImpact           Json?
+  createdByUserId       String
+  reviewedByUserId      String?
+  approvedAt            DateTime?
+  createdAt             DateTime                    @default(now())
+  updatedAt             DateTime                    @updatedAt
+  project               Project                     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  milestones            ExecutionMilestone[]
+  tasks                 ExecutionTask[]
+  requirements          ExecutionPlanRequirement[]
+  reviews               ExecutionPlanReview[]
+  @@unique([projectId, version])
+  @@index([projectId, status, createdAt])
+  @@index([projectId, inputFingerprint])
+}
+
+model ExecutionMilestone {
+  id           String                         @id @default(cuid())
+  planId       String
+  stableKey    String
+  title        String
+  description  String
+  objective    String
+  displayOrder Int
+  acceptance   Json
+  plan         ExecutionPlan                  @relation(fields: [planId], references: [id], onDelete: Cascade)
+  requirements ExecutionMilestoneRequirement[]
+  tasks        ExecutionTask[]
+  @@unique([planId, stableKey])
+  @@unique([planId, displayOrder])
+}
+
+model ExecutionTask {
+  id                  String                     @id @default(cuid())
+  planId              String
+  milestoneId         String
+  stableKey           String
+  title               String
+  description         String
+  responsibility      String
+  priority            String
+  acceptanceCriteria  Json
+  technicalReferences Json
+  constraints         Json
+  deliverable         String
+  rationale           String
+  plan                ExecutionPlan              @relation(fields: [planId], references: [id], onDelete: Cascade)
+  milestone           ExecutionMilestone         @relation(fields: [milestoneId], references: [id], onDelete: Cascade)
+  requirements        ExecutionTaskRequirement[]
+  dependencies        ExecutionTaskDependency[]  @relation("TaskDependsOn")
+  dependents          ExecutionTaskDependency[]  @relation("TaskDependencyOf")
+  @@unique([planId, stableKey])
+  @@index([milestoneId])
+}
+
+model ExecutionPlanRequirement {
+  planId        String
+  requirementId String
+  version       Int
+  descriptionSnapshot String
+  evidenceSnapshot Json
+  plan          ExecutionPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+  requirement   Requirement   @relation(fields: [requirementId], references: [id], onDelete: Restrict)
+  @@id([planId, requirementId])
+  @@index([requirementId, version])
+}
+
+model ExecutionMilestoneRequirement {
+  milestoneId   String
+  requirementId String
+  version       Int
+  milestone     ExecutionMilestone @relation(fields: [milestoneId], references: [id], onDelete: Cascade)
+  requirement   Requirement       @relation(fields: [requirementId], references: [id], onDelete: Restrict)
+  @@id([milestoneId, requirementId])
+  @@index([requirementId, version])
+}
+
+model ExecutionTaskRequirement {
+  taskId        String
+  requirementId String
+  version       Int
+  task          ExecutionTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  requirement   Requirement   @relation(fields: [requirementId], references: [id], onDelete: Restrict)
+  @@id([taskId, requirementId])
+  @@index([requirementId, version])
+}
+
+model ExecutionTaskDependency {
+  taskId      String
+  dependsOnId String
+  rationale   String
+  task        ExecutionTask @relation("TaskDependsOn", fields: [taskId], references: [id], onDelete: Cascade)
+  dependsOn   ExecutionTask @relation("TaskDependencyOf", fields: [dependsOnId], references: [id], onDelete: Cascade)
+  @@id([taskId, dependsOnId])
+  @@index([dependsOnId])
+}
+
+model ExecutionPlanReview {
+  id         String        @id @default(cuid())
+  planId     String
+  reviewerId String
+  decision   String
+  comment    String?
+  createdAt  DateTime      @default(now())
+  plan       ExecutionPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+  @@index([planId, createdAt])
 }
 
 model AnalystConversation {
@@ -718,6 +967,7 @@ model TelegramUpdate {
   connectionId String?
   payload      Json
   status       TelegramUpdateStatus   @default(PROCESSING)
+  attempts     Int                    @default(0)
   errorCode    String?
   receivedAt   DateTime               @default(now())
   processedAt  DateTime?

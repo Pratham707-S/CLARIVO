@@ -8,6 +8,7 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const legacy = join(root, "apps/api/prisma/migrations");
 const recovered = join(root, "apps/api/prisma/migrations-recovered");
 const pairs = [
+  ["20261204060000_sprint01_foundation_recovered", "20261204060000_sprint01_foundation_recovered"],
   ["20261204100000_sprint01_foundation", "20261204060000_sprint01_foundation_recovered"],
   ["20261204060142_sprint02_auth_projects", "20261204060142_sprint02_auth_projects"],
   ["20261204120000_sprint03_ai_requirement_intelligence", "20261204120000_sprint03_ai_requirement_intelligence"],
@@ -19,6 +20,11 @@ const pairs = [
   ["20261206103000_durable_report_jobs", "20261206103000_durable_report_jobs"],
   ["20261206120000_technical_planning", "20261206120000_technical_planning"],
   ["20261206130000_ai_analyst", "20261206130000_ai_analyst"],
+  [
+    "20261211120000_private_default_workspace_discoverability",
+    "20261211120000_private_default_workspace_discoverability",
+  ],
+  ["20261211130000_formal_scope_change", "20261211130000_formal_scope_change"],
 ];
 
 for (const [legacyName, recoveredName] of pairs) {

@@ -159,7 +159,7 @@ function StudioContent({ enlarged, onToggleEnlarged }: StudioContentProps) {
 
       {/* Top Window Bar */}
       <div className="relative flex items-center justify-between gap-2 border-b border-white/60 pb-3">
-        <div className="flex items-center gap-2.5">
+        <div className="flex min-w-0 items-center gap-2">
           <svg aria-hidden="true" viewBox="0 0 24 24" className="h-5 w-5 shrink-0" fill="none">
             <defs>
               <linearGradient id="clarivo-panel-star" x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
@@ -174,7 +174,7 @@ function StudioContent({ enlarged, onToggleEnlarged }: StudioContentProps) {
             />
           </svg>
           <span className="text-[13.5px] font-extrabold tracking-tight text-[#0f172a]">CLARIVO</span>
-          <span className="rounded-full border border-[rgba(170,183,197,0.38)] bg-white/60 px-2 py-0.5 font-mono text-[9.5px] font-medium text-[#475569]">
+          <span className="truncate rounded-full border border-[rgba(170,183,197,0.38)] bg-white/60 px-2 py-0.5 font-mono text-[9.5px] font-medium text-[#475569]">
             Interactive Demo · Sample Data
           </span>
         </div>
@@ -252,24 +252,24 @@ function StudioContent({ enlarged, onToggleEnlarged }: StudioContentProps) {
                 exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
                 transition={{ duration: 0.18 }}
               >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="text-[15px] font-bold tracking-tight text-[#0f172a]">Project Analysis</h2>
-                  <div className="flex items-center gap-1.5">
-                    {filter !== "ALL" ? (
-                      <button
-                        type="button"
-                        onClick={() => setFilter("ALL")}
-                        className="cursor-pointer rounded-full border border-[rgba(170,183,197,0.45)] bg-white/75 px-2 py-0.5 text-[10px] font-semibold text-[#527FA8]"
-                      >
-                        Show all
-                      </button>
-                    ) : null}
-                    <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200/80 bg-emerald-50/80 px-2.5 py-0.5 text-[10.5px] font-semibold text-emerald-700">
-                      <CheckCircle2 className="h-3 w-3" strokeWidth={2.2} />
-                      Analysis Complete
-                    </span>
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <h2 className="text-[14.5px] font-bold tracking-tight text-[#0f172a] sm:text-[15px]">Project Analysis</h2>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {filter !== "ALL" ? (
+                        <button
+                          type="button"
+                          onClick={() => setFilter("ALL")}
+                          className="cursor-pointer rounded-full border border-[rgba(170,183,197,0.45)] bg-white/75 px-2 py-0.5 text-[10px] font-semibold text-[#527FA8]"
+                        >
+                          Show all
+                        </button>
+                      ) : null}
+                      <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-emerald-200/80 bg-emerald-50/80 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 sm:px-2.5 sm:text-[10.5px]">
+                        <CheckCircle2 className="h-3 w-3 shrink-0" strokeWidth={2.2} />
+                        Analysis Complete
+                      </span>
+                    </div>
                   </div>
-                </div>
 
                 {/* Filterable Summary Cards */}
                 <div className="mt-3 grid grid-cols-3 gap-2">

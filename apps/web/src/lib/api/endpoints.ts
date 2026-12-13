@@ -1,12 +1,23 @@
 import type {
   CredentialsSchema,
   DemoDeveloperSessionResponseSchema,
+  ExecutionPlanEditSchema,
+  ExecutionPlanReadinessSchema,
+  ExecutionPlanReviewSchema,
+  ExecutionPlanStatusSchema,
+  ExecutionPlanVersionsResponseSchema,
+  ExecutionPlanViewSchema,
   GuestAnalysisRequestSchema,
   GuestAnalysisResponseSchema,
   HealthResponseSchema,
+  ProjectIntelligenceViewSchema,
   ReadinessResponseSchema,
+  ScopeChangeImpactSchema,
+  ScopeChangeRequestViewSchema,
 } from "@clarivo/contracts";
-import { apiRequest } from "./client";
+import { apiRequest, resolveRequestUrl } from "./client";
+import { ClarivoApiError, isBackendErrorPayload } from "./errors";
+import { clearStoredIntakeSession } from "@/lib/client/intake-session-store";
 
 export type CredentialsInput = (typeof CredentialsSchema)["_output"];
 export type DemoDeveloperSessionResult = (typeof DemoDeveloperSessionResponseSchema)["_output"];
@@ -14,10 +25,26 @@ export type GuestAnalysisInput = (typeof GuestAnalysisRequestSchema)["_output"];
 export type GuestAnalysisResult = (typeof GuestAnalysisResponseSchema)["_output"];
 export type HealthStatus = (typeof HealthResponseSchema)["_output"];
 export type ReadinessStatus = (typeof ReadinessResponseSchema)["_output"];
+export type ProjectIntelligence = (typeof ProjectIntelligenceViewSchema)["_output"];
+export type ScopeChangeImpact = (typeof ScopeChangeImpactSchema)["_output"];
+export type ScopeChangeRequestView = (typeof ScopeChangeRequestViewSchema)["_output"];
+export type ExecutionPlanStatus = (typeof ExecutionPlanStatusSchema)["_output"];
+export type ExecutionPlanReadiness = (typeof ExecutionPlanReadinessSchema)["_output"];
+export type ExecutionPlanView = (typeof ExecutionPlanViewSchema)["_output"];
+export type ExecutionPlanVersionSummary = (typeof ExecutionPlanVersionsResponseSchema)["_output"]["versions"][number];
+export type ExecutionPlanEditInput = (typeof ExecutionPlanEditSchema)["_input"];
+export type ExecutionPlanReviewInput = (typeof ExecutionPlanReviewSchema)["_output"];
 
 export interface AuthUser {
   id: string;
   email: string;
+  name?: string | null;
+  role?: "DEVELOPER" | "CLIENT";
+}
+
+export interface RegisterCredentialsInput extends CredentialsInput {
+  role?: "DEVELOPER" | "CLIENT";
+  name?: string;
 }
 
 export interface AuthResponse {
@@ -34,6 +61,8 @@ export interface ProjectSummary {
 export interface ProjectListResponse {
   projects: ProjectSummary[];
 }
+
+export type ProjectPortal = "developer" | "client";
 
 export interface ProjectInvitation {
   email: string;
@@ -134,6 +163,56 @@ export interface ProjectReadiness {
   recommendedActions: string[];
 }
 
+export interface ProjectBriefDraft {
+  id: string;
+  projectId: string;
+  version: number;
+  content: Record<string, unknown>;
+  analysisRunId?: string | null;
+  manuallyEdited?: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface ProjectReportView {
+  project: { id: string; name: string } | null;
+  role: string;
+  status: string;
+  job: { id: string; status: string; attempts: number; errorCode: string | null; updatedAt: string } | null;
+  brief: ProjectBriefDraft | null;
+}
+
+export interface ProjectAuditEvent {
+  id: string;
+  projectId: string;
+  actorId: string | null;
+  action: string;
+  metadata: unknown;
+  createdAt: string;
+}
+
+export interface BriefSnapshotView {
+  id: string;
+  projectId: string;
+  version: number;
+  content: unknown;
+  contentHash: string;
+  createdByUserId: string;
+  createdAt: string;
+  agreement?: {
+    id: string;
+    status: string;
+    decisions: Array<{
+      id: string;
+      party: string;
+      decision: string;
+      snapshotVersion: number;
+      actorId: string;
+      createdAt: string;
+    }>;
+  } | null;
+}
+
 export interface TechnicalPlanReference {
   requirementId: string;
   version: number;
@@ -229,8 +308,41 @@ export const clarivoApi = {
     ready: (signal?: AbortSignal) => apiRequest<ReadinessStatus>("/health/ready", signal ? { signal } : {}),
   },
   demo: {
-    createDeveloperSession: () =>
-      apiRequest<DemoDeveloperSessionResult>("/api/v1/demo/developer-session", {
+    createDeveloperSession: async () => {
+      clearStoredIntakeSession();
+      return apiRequest<DemoDeveloperSessionResult>("/api/v1/demo/developer-session", {
+        method: "POST",
+        includeCsrf: false,
+      });
+    },
+    enterSandbox: async (role: "DEVELOPER" | "CLIENT", pairToken?: string) => {
+      clearStoredIntakeSession();
+      return apiRequest<{
+        demo: true;
+        role: "DEVELOPER" | "CLIENT";
+        user: AuthUser;
+        project: { id: string; name: string };
+        sessionExpiresAt: string;
+      }>("/api/v1/demo/sandbox/enter", {
+        method: "POST",
+        includeCsrf: false,
+        body: { role, ...(pairToken ? { pairToken } : {}) },
+      });
+    },
+    issuePairLink: () =>
+      apiRequest<{ pairToken: string; projectId: string; expiresAt: string }>("/api/v1/demo/sandbox/pair-link", {
+        method: "POST",
+      }),
+    active: () =>
+      apiRequest<{
+        active: boolean;
+        role?: "DEVELOPER" | "CLIENT";
+        user?: AuthUser;
+        project?: { id: string; name: string } | null;
+        pairedPath?: string | null;
+      }>("/api/v1/demo/active"),
+    reset: () =>
+      apiRequest<void>("/api/v1/demo/reset", {
         method: "POST",
         includeCsrf: false,
       }),
@@ -245,22 +357,31 @@ export const clarivoApi = {
       }),
   },
   auth: {
-    register: (input: CredentialsInput) =>
-      apiRequest<AuthResponse>("/api/v1/auth/register", {
+    register: async (input: RegisterCredentialsInput) => {
+      clearStoredIntakeSession();
+      return apiRequest<AuthResponse>("/api/v1/auth/register", {
         method: "POST",
         body: input,
         includeCsrf: false,
-      }),
-    login: (input: CredentialsInput) =>
-      apiRequest<AuthResponse>("/api/v1/auth/login", {
+      });
+    },
+    login: async (input: CredentialsInput) => {
+      clearStoredIntakeSession();
+      return apiRequest<AuthResponse>("/api/v1/auth/login", {
         method: "POST",
         body: input,
         includeCsrf: false,
-      }),
-    logout: () =>
-      apiRequest<void>("/api/v1/auth/logout", {
-        method: "POST",
-      }),
+      });
+    },
+    logout: async () => {
+      try {
+        await apiRequest<void>("/api/v1/auth/logout", {
+          method: "POST",
+        });
+      } finally {
+        clearStoredIntakeSession();
+      }
+    },
     me: (signal?: AbortSignal) => apiRequest<AuthResponse>("/api/v1/auth/me", signal ? { signal } : {}),
   },
   invitations: {
@@ -269,15 +390,17 @@ export const clarivoApi = {
         `/api/v1/invitations/${encodeURIComponent(token)}`,
         signal ? { signal } : {},
       ),
-    accept: (token: string, password: string) =>
-      apiRequest<{
+    accept: async (token: string, password?: string, authenticated = false) => {
+      clearStoredIntakeSession();
+      return apiRequest<{
         user: AuthUser;
         project: { id: string; name: string };
       }>(`/api/v1/invitations/${encodeURIComponent(token)}/accept`, {
         method: "POST",
-        body: { password },
-        includeCsrf: false,
-      }),
+        body: password ? { password } : {},
+        includeCsrf: authenticated,
+      });
+    },
     create: (projectId: string, email: string, expiresInHours = 72) =>
       apiRequest<{
         member: { user: AuthUser; role: string } | null;
@@ -287,10 +410,199 @@ export const clarivoApi = {
         body: { email, expiresInHours },
       }),
   },
+  connections: {
+    workspaceDiscoverability: () =>
+      apiRequest<{
+        workspace: { workspaceName: string | null; workspaceHandle: string | null; workspaceDiscoverable: boolean };
+      }>("/api/v1/developer/workspace/discoverability"),
+    updateWorkspaceDiscoverability: (
+      input: boolean | { discoverable?: boolean; workspaceName?: string; workspaceHandle?: string },
+    ) =>
+      apiRequest<{
+        workspace: { workspaceName: string | null; workspaceHandle: string | null; workspaceDiscoverable: boolean };
+      }>("/api/v1/developer/workspace/discoverability", {
+        method: "PATCH",
+        body: typeof input === "boolean" ? { discoverable: input } : input,
+      }),
+    createDeveloperLink: () => apiRequest<{ url: string }>("/api/v1/developer/connections/link", { method: "POST" }),
+    revokeDeveloperLink: () => apiRequest<void>("/api/v1/developer/connections/link/revoke", { method: "POST" }),
+    inspectDeveloperLink: (token: string) =>
+      apiRequest<{ connection: { developerId: string; status: string } }>(
+        `/api/v1/developer/connections/${encodeURIComponent(token)}`,
+        { includeCsrf: false },
+      ),
+    acceptDeveloperLink: (
+      token: string,
+      email: string,
+      password: string,
+      projectId?: string,
+      consentToShareProject?: boolean,
+    ) =>
+      apiRequest<{ user: AuthUser; developer: AuthUser }>(
+        `/api/v1/developer/connections/${encodeURIComponent(token)}/accept`,
+        {
+          method: "POST",
+          body: {
+            email,
+            password,
+            ...(projectId ? { projectId } : {}),
+            ...(consentToShareProject ? { consentToShareProject } : {}),
+          },
+          includeCsrf: false,
+        },
+      ),
+    clientDeveloperConnections: () =>
+      apiRequest<{
+        connections: Array<{
+          id: string;
+          createdAt: string;
+          developer: { id: string; name: string | null; workspaceName: string | null; workspaceHandle: string | null };
+        }>;
+      }>("/api/v1/client/developer-connections"),
+    developerClientConnections: () =>
+      apiRequest<{
+        connections: Array<{ id: string; createdAt: string; client: { id: string; name: string | null } }>;
+      }>("/api/v1/developer/client-connections"),
+    lookupRegisteredClient: (email: string) =>
+      apiRequest<{ client: { id: string; displayName: string } | null }>("/api/v1/developer/clients/lookup", {
+        method: "POST",
+        body: { email },
+      }),
+    searchDevelopers: (query = "", page = 1, pageSize = 20) => {
+      const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
+      if (query.trim()) params.set("query", query.trim());
+      return apiRequest<{
+        developers: Array<{ id: string; displayName: string; workspaceName: string; handle: string | null }>;
+        page: number;
+        pageSize: number;
+        total: number;
+        hasMore: boolean;
+      }>(`/api/v1/client/developers/search?${params.toString()}`);
+    },
+    createDeveloperProjectRequest: (projectId: string, clientId: string, idempotencyKey: string) =>
+      apiRequest<{ request: { id: string; projectId: string; developerId: string; clientId: string; status: string } }>(
+        `/api/v1/developer/projects/${encodeURIComponent(projectId)}/client-connection-requests`,
+        { method: "POST", body: { clientId }, idempotencyKey },
+      ),
+    createProjectRequest: (projectId: string, developerId: string, idempotencyKey: string) =>
+      apiRequest<{ request: { id: string; projectId: string; developerId: string; status: string } }>(
+        `/api/v1/client/projects/${encodeURIComponent(projectId)}/connection-requests`,
+        { method: "POST", body: { developerId, consent: true }, idempotencyKey },
+      ),
+    clientRequests: () =>
+      apiRequest<{
+        requests: Array<{
+          id: string;
+          status: string;
+          createdAt: string;
+          project: { id: string; name: string; origin: "CLIENT" | "DEVELOPER" };
+          developer: { id: string; name: string | null; workspaceName: string | null; workspaceHandle: string | null };
+        }>;
+      }>("/api/v1/client/connection-requests"),
+    cancelClientRequest: (requestId: string) =>
+      apiRequest<{ request: { id: string; status: string } }>(
+        `/api/v1/client/connection-requests/${encodeURIComponent(requestId)}`,
+        { method: "DELETE" },
+      ),
+    decideClientProjectRequest: (requestId: string, decision: "ACCEPTED" | "DECLINED", idempotencyKey: string) =>
+      apiRequest<{ request: { id: string; status: string } }>(
+        `/api/v1/client/connection-requests/${encodeURIComponent(requestId)}/decision`,
+        { method: "POST", body: { decision }, idempotencyKey },
+      ),
+    developerRequests: () =>
+      apiRequest<{
+        requests: Array<{
+          id: string;
+          status: string;
+          createdAt: string;
+          project: { id: string; name: string; origin: "CLIENT" | "DEVELOPER" };
+          client: { id: string; name: string | null };
+        }>;
+      }>("/api/v1/developer/connection-requests"),
+    developerOutgoingProjectRequests: () =>
+      apiRequest<{
+        requests: Array<{
+          id: string;
+          status: string;
+          createdAt: string;
+          project: { id: string; name: string; origin: "DEVELOPER" };
+          client: { id: string; name: string | null };
+        }>;
+      }>("/api/v1/developer/outgoing-project-requests"),
+    cancelDeveloperProjectRequest: (requestId: string) =>
+      apiRequest<{ request: { id: string; status: string } }>(
+        `/api/v1/developer/outgoing-project-requests/${encodeURIComponent(requestId)}`,
+        { method: "DELETE" },
+      ),
+    decideProjectRequest: (requestId: string, decision: "ACCEPTED" | "DECLINED", idempotencyKey: string) =>
+      apiRequest<{ request: { id: string; status: string } }>(
+        `/api/v1/developer/connection-requests/${encodeURIComponent(requestId)}/decision`,
+        { method: "POST", body: { decision }, idempotencyKey },
+      ),
+  },
+  discussion: {
+    list: (projectId: string) =>
+      apiRequest<{
+        messages: Array<{
+          id: string;
+          content: string;
+          createdAt: string;
+          sender: { id: string; name: string | null; role: string };
+        }>;
+      }>(`/api/v1/projects/${encodeURIComponent(projectId)}/discussion`),
+    send: (projectId: string, content: string, idempotencyKey: string) =>
+      apiRequest<{
+        message: {
+          id: string;
+          content: string;
+          createdAt: string;
+          sender: { id: string; name: string | null; role: string };
+        };
+      }>(`/api/v1/projects/${encodeURIComponent(projectId)}/discussion`, {
+        method: "POST",
+        body: { content },
+        idempotencyKey,
+      }),
+  },
+  scopeChanges: {
+    list: (projectId: string) =>
+      apiRequest<{ requests: ScopeChangeRequestView[] }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/scope-changes`,
+      ),
+    create: (
+      projectId: string,
+      body: { requestedChange: string; explanation?: string; affectedRequirementId?: string },
+      idempotencyKey: string,
+    ) =>
+      apiRequest<{ request: ScopeChangeRequestView }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/scope-changes`,
+        {
+          method: "POST",
+          body,
+          idempotencyKey,
+        },
+      ),
+    review: (projectId: string, requestId: string, decision: "ACCEPTED" | "REJECTED") =>
+      apiRequest<{ requestId: string; status: string; revisedRequirement: unknown }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/scope-changes/${encodeURIComponent(requestId)}/review`,
+        { method: "POST", body: { decision } },
+      ),
+  },
+  intelligence: {
+    get: (projectId: string) =>
+      apiRequest<ProjectIntelligence>(`/api/v1/projects/${encodeURIComponent(projectId)}/intelligence`),
+  },
   projects: {
-    list: (signal?: AbortSignal) => apiRequest<ProjectListResponse>("/api/v1/projects", signal ? { signal } : {}),
+    list: (signal?: AbortSignal, portal: ProjectPortal = "developer") =>
+      apiRequest<ProjectListResponse>(`/api/v1/projects?portal=${portal}`, signal ? { signal } : {}),
     create: (name: string, idempotencyKey: string) =>
       apiRequest<{ project: ProjectSummary }>("/api/v1/projects", {
+        method: "POST",
+        body: { name },
+        idempotencyKey,
+      }),
+    createClient: (name: string, idempotencyKey: string) =>
+      apiRequest<{ project: ProjectSummary }>("/api/v1/client/projects", {
         method: "POST",
         body: { name },
         idempotencyKey,
@@ -300,6 +612,87 @@ export const clarivoApi = {
         `/api/v1/projects/${encodeURIComponent(projectId)}`,
         signal ? { signal } : {},
       ),
+    brief: (projectId: string, signal?: AbortSignal) =>
+      apiRequest<{ brief: ProjectBriefDraft }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/brief`,
+        signal ? { signal } : {},
+      ),
+    report: (projectId: string, signal?: AbortSignal) =>
+      apiRequest<ProjectReportView>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/report`,
+        signal ? { signal } : {},
+      ),
+    activity: (projectId: string, signal?: AbortSignal) =>
+      apiRequest<{ activity: ProjectAuditEvent[] }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/activity`,
+        signal ? { signal } : {},
+      ),
+    snapshots: (projectId: string, signal?: AbortSignal) =>
+      apiRequest<{ snapshots: BriefSnapshotView[] }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/brief-snapshots`,
+        signal ? { signal } : {},
+      ),
+    createSnapshot: (projectId: string, idempotencyKey: string) =>
+      apiRequest<{ snapshot: BriefSnapshotView }>(`/api/v1/projects/${encodeURIComponent(projectId)}/brief-snapshots`, {
+        method: "POST",
+        body: {},
+        idempotencyKey,
+      }),
+    developerApproval: (
+      projectId: string,
+      snapshotId: string,
+      input: { snapshotVersion: number; decision: "APPROVED" | "REJECTED"; reason?: string },
+      idempotencyKey: string,
+    ) =>
+      apiRequest<{
+        agreement: {
+          id: string;
+          status: string;
+          snapshotId: string;
+          clientUserId?: string | null;
+          decisions: Array<{
+            id: string;
+            party: string;
+            decision: string;
+            snapshotVersion: number;
+            reason: string | null;
+            createdAt: string;
+          }>;
+        };
+      }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/brief-snapshots/${encodeURIComponent(snapshotId)}/approval/developer`,
+        {
+          method: "POST",
+          body: input,
+          idempotencyKey,
+        },
+      ),
+    demoClientSession: (projectId: string) =>
+      apiRequest<{ ok: boolean; user: AuthUser; projectId: string }>(
+        `/api/v1/demo/projects/${encodeURIComponent(projectId)}/client-session`,
+        { method: "POST", body: {} },
+      ),
+    demoDeveloperSession: (projectId: string) =>
+      apiRequest<{ ok: boolean; user: AuthUser; projectId: string }>(
+        `/api/v1/demo/projects/${encodeURIComponent(projectId)}/developer-session`,
+        { method: "POST", body: {} },
+      ),
+    agreement: (projectId: string, signal?: AbortSignal) =>
+      apiRequest<{
+        agreement: {
+          id: string;
+          status: string;
+          snapshotId: string;
+          clientUserId?: string | null;
+          decisions: Array<{
+            party: string;
+            decision: string;
+            snapshotVersion: number;
+            actorId: string;
+            createdAt: string;
+          }>;
+        } | null;
+      }>(`/api/v1/projects/${encodeURIComponent(projectId)}/agreement`, signal ? { signal } : {}),
     addMessage: (projectId: string, content: string, idempotencyKey: string) =>
       apiRequest<{ message: { id: string; content: string; createdAt: string } }>(
         `/api/v1/projects/${encodeURIComponent(projectId)}/messages`,
@@ -328,10 +721,15 @@ export const clarivoApi = {
         signal ? { signal } : {},
       ),
     clarifications: (projectId: string, signal?: AbortSignal) =>
-      apiRequest<{ clarifications: ProjectClarificationItem[] }>(
-        `/api/v1/projects/${encodeURIComponent(projectId)}/clarifications`,
-        signal ? { signal } : {},
-      ),
+      apiRequest<{
+        clarifications: ProjectClarificationItem[];
+        counts: {
+          openBusinessQuestions: number;
+          unresolvedRequirements: number;
+          pendingApprovals: number;
+          openConflicts: number;
+        };
+      }>(`/api/v1/projects/${encodeURIComponent(projectId)}/clarifications`, signal ? { signal } : {}),
     conflicts: (projectId: string, signal?: AbortSignal) =>
       apiRequest<{ conflicts: ProjectConflictItem[] }>(
         `/api/v1/projects/${encodeURIComponent(projectId)}/conflicts`,
@@ -341,6 +739,14 @@ export const clarivoApi = {
       apiRequest<{ dependencies: ProjectDependencyItem[] }>(
         `/api/v1/projects/${encodeURIComponent(projectId)}/dependencies`,
         signal ? { signal } : {},
+      ),
+    reviewDependency: (projectId: string, dependencyId: string, status: "VALIDATED" | "REJECTED") =>
+      apiRequest<{ dependency: ProjectDependencyItem }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/dependencies/${encodeURIComponent(dependencyId)}`,
+        {
+          method: "PATCH",
+          body: { status },
+        },
       ),
     readiness: (projectId: string, signal?: AbortSignal) =>
       apiRequest<{ readiness: ProjectReadiness }>(
@@ -414,6 +820,8 @@ export const clarivoApi = {
           id: string;
           version: number;
           description: string;
+          classification: string;
+          approvalStatus: string;
           createdAt: string;
         }>;
       }>(
@@ -521,5 +929,86 @@ export const clarivoApi = {
         `/api/v1/projects/${encodeURIComponent(projectId)}/interviews/${encodeURIComponent(sessionId)}/history`,
         signal ? { signal } : {},
       ),
+  },
+  executionPlan: {
+    readiness: (projectId: string, signal?: AbortSignal) =>
+      apiRequest<{ readiness: ExecutionPlanReadiness }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/execution-plan/readiness`,
+        signal ? { signal } : {},
+      ),
+    latest: (projectId: string, signal?: AbortSignal) =>
+      apiRequest<{ plan: ExecutionPlanView | null }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/execution-plan`,
+        signal ? { signal } : {},
+      ),
+    versions: (projectId: string, signal?: AbortSignal) =>
+      apiRequest<{ versions: ExecutionPlanVersionSummary[] }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/execution-plan/versions`,
+        signal ? { signal } : {},
+      ),
+    get: (projectId: string, planId: string, signal?: AbortSignal) =>
+      apiRequest<{ plan: ExecutionPlanView }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/execution-plan/${encodeURIComponent(planId)}`,
+        signal ? { signal } : {},
+      ),
+    generate: (projectId: string, idempotencyKey: string) =>
+      apiRequest<{ plan: ExecutionPlanView }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/execution-plan/generate`,
+        { method: "POST", body: {}, idempotencyKey },
+      ),
+    revise: (projectId: string, planId: string, idempotencyKey: string) =>
+      apiRequest<{ plan: ExecutionPlanView }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/execution-plan/${encodeURIComponent(planId)}/revise`,
+        { method: "POST", body: {}, idempotencyKey },
+      ),
+    edit: (projectId: string, planId: string, body: ExecutionPlanEditInput) =>
+      apiRequest<{ plan: ExecutionPlanView }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/execution-plan/${encodeURIComponent(planId)}`,
+        { method: "PUT", body },
+      ),
+    review: (projectId: string, planId: string, body: ExecutionPlanReviewInput, idempotencyKey: string) =>
+      apiRequest<{ plan: ExecutionPlanView }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/execution-plan/${encodeURIComponent(planId)}/review`,
+        { method: "POST", body, idempotencyKey },
+      ),
+    exportDocument: async (
+      projectId: string,
+      planId: string,
+      format: "json" | "markdown",
+    ): Promise<{ contentType: string; filename: string; body: string }> => {
+      const url = resolveRequestUrl(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/execution-plan/${encodeURIComponent(planId)}/export?format=${format}`,
+      );
+      const response = await fetch(url, { credentials: "include" });
+      if (!response.ok) {
+        let payload: unknown = null;
+        try {
+          payload = await response.json();
+        } catch {
+          payload = null;
+        }
+        if (isBackendErrorPayload(payload)) {
+          throw new ClarivoApiError({
+            status: response.status,
+            code: payload.error.code,
+            message: payload.error.message,
+            requestId: payload.error.requestId,
+          });
+        }
+        throw new ClarivoApiError({
+          status: response.status,
+          code: "EXPORT_FAILED",
+          message: `Export failed with status ${response.status}.`,
+        });
+      }
+      const disposition = response.headers.get("content-disposition") ?? "";
+      const match = disposition.match(/filename="?([^"]+)"?/i);
+      const fallbackName = `clarivo-handover.${format === "json" ? "json" : "md"}`;
+      return {
+        contentType: response.headers.get("content-type") ?? (format === "json" ? "application/json" : "text/markdown"),
+        filename: match?.[1] ?? fallbackName,
+        body: await response.text(),
+      };
+    },
   },
 } as const;

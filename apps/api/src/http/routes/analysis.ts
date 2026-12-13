@@ -2,7 +2,14 @@ import { Router } from "express";
 import type { PrismaClient, Prisma } from "@prisma/client";
 import { z } from "zod";
 import { analyzeGuestRequest, runProjectAnalysis } from "../../application/analysis.js";
-import { GuestAnalysisRequestSchema, GuestAnalysisResponseSchema } from "@clarivo/contracts";
+import { ensureCanonicalBriefDraft } from "../../application/brief.js";
+import { reconcileProjectClarifications } from "../../application/clarification-reconciliation.js";
+import {
+  GuestAnalysisRequestSchema,
+  GuestAnalysisResponseSchema,
+  ProjectIntelligenceViewSchema,
+  RequirementIntelligenceSchema,
+} from "@clarivo/contracts";
 import { projectMembership, requireRole } from "../../application/projects.js";
 import { type AIProvider } from "../../integrations/ai/provider.js";
 import { requireAuth, requireCsrf } from "../auth.js";
@@ -43,10 +50,44 @@ export function analysisRouter(dependencies: { prisma: PrismaClient; provider: A
     }
   });
 
+  router.get("/api/v1/projects/:projectId/intelligence", async (request, response, next) => {
+    try {
+      const projectId = readParam(request.params.projectId);
+      const membership = await projectMembership(dependencies.prisma, projectId, request.user!.id);
+      requireRole(membership.role, ["OWNER", "COLLABORATOR", "CLIENT"]);
+      const latest = await dependencies.prisma.analysisRun.findFirst({
+        where: { projectId, status: "SUCCEEDED" },
+        orderBy: { completedAt: "desc" },
+        select: { id: true, requestHash: true, completedAt: true, createdAt: true, intelligence: true },
+      });
+      if (!latest)
+        throw new AppError("INTELLIGENCE_NOT_AVAILABLE", "Run project analysis before requesting intelligence.", 404);
+      const [sourceMessageCount, openConflicts, proposedDependencies] = await Promise.all([
+        dependencies.prisma.sourceMessage.count({ where: { projectId } }),
+        dependencies.prisma.requirementConflict.count({ where: { projectId, status: "OPEN" } }),
+        dependencies.prisma.requirementDependency.count({ where: { projectId, status: "PROPOSED" } }),
+      ]);
+      response.json(
+        ProjectIntelligenceViewSchema.parse({
+          analysisRunId: latest.id,
+          requestHash: latest.requestHash,
+          sourceMessageCount,
+          generatedAt: latest.completedAt ?? latest.createdAt,
+          result: RequirementIntelligenceSchema.parse(latest.intelligence ?? {}),
+          openConflicts,
+          proposedDependencies,
+        }),
+      );
+    } catch (error) {
+      next(error);
+    }
+  });
+
   router.get("/api/v1/projects/:projectId/analysis/:analysisId", async (request, response, next) => {
     try {
       const projectId = readParam(request.params.projectId);
-      await projectMembership(dependencies.prisma, projectId, request.user!.id);
+      const membership = await projectMembership(dependencies.prisma, projectId, request.user!.id);
+      requireRole(membership.role, ["OWNER", "COLLABORATOR"]);
       const analysis = await dependencies.prisma.analysisRun.findFirst({
         where: { id: readParam(request.params.analysisId), projectId },
         include: { requirements: { include: { evidence: true } }, clarifications: true, briefDrafts: true },
@@ -61,7 +102,8 @@ export function analysisRouter(dependencies: { prisma: PrismaClient; provider: A
   router.get("/api/v1/projects/:projectId/requirements", async (request, response, next) => {
     try {
       const projectId = readParam(request.params.projectId);
-      await projectMembership(dependencies.prisma, projectId, request.user!.id);
+      const membership = await projectMembership(dependencies.prisma, projectId, request.user!.id);
+      requireRole(membership.role, ["OWNER", "COLLABORATOR"]);
       const requirements = await dependencies.prisma.requirement.findMany({
         where: { projectId },
         orderBy: { createdAt: "asc" },
@@ -76,7 +118,8 @@ export function analysisRouter(dependencies: { prisma: PrismaClient; provider: A
   router.get("/api/v1/projects/:projectId/requirements/:requirementId/evidence", async (request, response, next) => {
     try {
       const projectId = readParam(request.params.projectId);
-      await projectMembership(dependencies.prisma, projectId, request.user!.id);
+      const membership = await projectMembership(dependencies.prisma, projectId, request.user!.id);
+      requireRole(membership.role, ["OWNER", "COLLABORATOR"]);
       const requirement = await dependencies.prisma.requirement.findFirst({
         where: { id: readParam(request.params.requirementId), projectId },
         include: { evidence: true },
@@ -95,12 +138,38 @@ export function analysisRouter(dependencies: { prisma: PrismaClient; provider: A
   router.get("/api/v1/projects/:projectId/clarifications", async (request, response, next) => {
     try {
       const projectId = readParam(request.params.projectId);
-      await projectMembership(dependencies.prisma, projectId, request.user!.id);
+      const membership = await projectMembership(dependencies.prisma, projectId, request.user!.id);
+      requireRole(membership.role, ["OWNER", "COLLABORATOR"]);
+      await reconcileProjectClarifications(dependencies.prisma, { projectId, actorId: request.user!.id });
       const clarifications = await dependencies.prisma.clarification.findMany({
         where: { projectId },
         orderBy: [{ priority: "asc" }, { createdAt: "asc" }],
       });
-      response.json({ clarifications });
+      const [unresolvedRequirementCount, pendingApprovalCount, openConflictCount] = await Promise.all([
+        dependencies.prisma.requirement.count({
+          where: {
+            projectId,
+            OR: [{ classification: { in: ["UNCLEAR", "MISSING"] } }, { clarificationStatus: "OPEN" }],
+          },
+        }),
+        dependencies.prisma.requirement.count({
+          where: {
+            projectId,
+            classification: { not: "SUGGESTED" },
+            approvalStatus: { notIn: ["APPROVED", "REJECTED"] },
+          },
+        }),
+        dependencies.prisma.requirementConflict.count({ where: { projectId, status: "OPEN" } }),
+      ]);
+      response.json({
+        clarifications,
+        counts: {
+          openBusinessQuestions: clarifications.filter((item) => item.status === "OPEN").length,
+          unresolvedRequirements: unresolvedRequirementCount,
+          pendingApprovals: pendingApprovalCount,
+          openConflicts: openConflictCount,
+        },
+      });
     } catch (error) {
       next(error);
     }
@@ -109,8 +178,9 @@ export function analysisRouter(dependencies: { prisma: PrismaClient; provider: A
   router.get("/api/v1/projects/:projectId/brief", async (request, response, next) => {
     try {
       const projectId = readParam(request.params.projectId);
-      await projectMembership(dependencies.prisma, projectId, request.user!.id);
-      const brief = await dependencies.prisma.briefDraft.findUnique({ where: { projectId } });
+      const membership = await projectMembership(dependencies.prisma, projectId, request.user!.id);
+      requireRole(membership.role, ["OWNER", "COLLABORATOR"]);
+      const brief = await ensureCanonicalBriefDraft(dependencies.prisma, projectId);
       if (!brief) throw new AppError("BRIEF_NOT_FOUND", "A project brief has not been generated yet.", 404);
       response.json({ brief });
     } catch (error) {

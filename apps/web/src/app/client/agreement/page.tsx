@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { motion, useReducedMotion } from "framer-motion";
 import {
   AlertTriangle,
@@ -19,20 +21,43 @@ import {
   XCircle,
 } from "lucide-react";
 import { ClientShell } from "@/components/client/ClientShell";
+import { ClientStepGuide } from "@/components/client/ClientStepGuide";
 import { GlassCard, GradientButton } from "@/components/dashboard/glass-primitives";
 import { useClientPortalData } from "@/hooks/use-client-portal";
 import { clientAuthenticatedApi } from "@/lib/api/client-portal";
+import { publicIntakeApi } from "@/lib/api/intake-endpoints";
+import { clarivoApi } from "@/lib/api/endpoints";
 import { ClarivoApiError } from "@/lib/api/errors";
+import { downloadSnapshotBriefPdf } from "@/lib/client/download-brief-pdf";
+import { savePendingClientAuthContext, saveStoredIntakeSession } from "@/lib/client/intake-session-store";
 import { cn } from "@/lib/utils/cn";
 
+function decisionLabel(decision?: string | null): string {
+  if (decision === "APPROVED") return "Approved";
+  if (decision === "REJECTED") return "Changes requested";
+  return "Waiting for review";
+}
+
+function agreementStatusLabel(status?: string | null): string {
+  if (status === "APPROVED") return "Ready to move forward";
+  if (status === "REJECTED" || status === "INVALIDATED") return "Needs an updated plan";
+  if (status === "PARTIALLY_APPROVED") return "Waiting for one more review";
+  return "Ready for your review";
+}
+
 export default function ClientAgreementPage() {
+  const router = useRouter();
   const prefersReducedMotion = useReducedMotion();
-  const { loading, projects, selectedProjectId, setSelectedProjectId, clientView, actions, intakeSession, refresh } =
+  const { loading, user, projects, selectedProjectId, setSelectedProjectId, clientView, actions, intakeSession, refresh } =
     useClientPortalData();
 
   const [reason, setReason] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const [linkingAccount, setLinkingAccount] = useState(false);
+  const [switchingDeveloper, setSwitchingDeveloper] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const isDemoClient = Boolean(user?.email.startsWith("judge-client-") && user?.email.endsWith("@demo.clarivo.invalid"));
 
   const activeProjectName = clientView?.project?.name ?? intakeSession?.projectName ?? "Your Project";
   const activeStatus = clientView?.session?.status ?? intakeSession?.session?.status ?? null;
@@ -50,9 +75,9 @@ export default function ClientAgreementPage() {
   const lifecycleStep = agreement?.status === "APPROVED" ? 4 : snapshot ? 2 : brief ? 1 : 0;
 
   const checklist = [
-    { label: "Project requirements confirmed", passed: confirmedCount > 0 },
-    { label: "Project brief generated", passed: Boolean(brief) },
-    { label: "Immutable snapshot shared", passed: Boolean(snapshot) },
+    { label: "Important project details confirmed", passed: confirmedCount > 0 },
+    { label: "Project plan prepared", passed: Boolean(brief) },
+    { label: "A fixed plan shared for review", passed: Boolean(snapshot) },
     {
       label: "Client & developer approvals recorded",
       passed: latestClientDecision?.decision === "APPROVED" && latestDeveloperDecision?.decision === "APPROVED",
@@ -62,16 +87,16 @@ export default function ClientAgreementPage() {
 
   const blockers: string[] = [];
   if (clarifications.length > 0) {
-    blockers.push(`${clarifications.length} open clarification(s) still awaiting an answer.`);
+    blockers.push(`${clarifications.length} question(s) still need your answer.`);
   }
   if (snapshot && latestClientDecision?.decision !== "APPROVED") {
-    blockers.push("Client approval has not been recorded for the current snapshot.");
+    blockers.push("Your review has not been recorded for the current plan.");
   }
   if (snapshot && latestDeveloperDecision?.decision !== "APPROVED") {
-    blockers.push("Developer approval is pending for the current snapshot.");
+    blockers.push("Your developer is still reviewing the current plan.");
   }
   if (agreement?.status === "REJECTED" || agreement?.status === "INVALIDATED") {
-    blockers.push(`Current agreement status is ${agreement.status}. A revised snapshot is required.`);
+    blockers.push("The plan changed, so a new version needs review.");
   }
 
   function handleDownloadSnapshot() {
@@ -104,6 +129,67 @@ export default function ClientAgreementPage() {
       setError(err instanceof ClarivoApiError ? err.message : "Could not record your agreement decision.");
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function handleDownloadBriefPdf() {
+    if (!selectedProjectId || !snapshot) return;
+    setDownloadingPdf(true);
+    setError(null);
+    try {
+      await downloadSnapshotBriefPdf({
+        projectId: selectedProjectId,
+        snapshotId: snapshot.id,
+        snapshotVersion: snapshot.version,
+        projectName: activeProjectName,
+        publicSession:
+          !user && intakeSession?.mode === "public" && intakeSession.sessionToken
+            ? { sessionId: intakeSession.sessionId, sessionToken: intakeSession.sessionToken }
+            : null,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not download the project brief PDF.");
+    } finally {
+      setDownloadingPdf(false);
+    }
+  }
+
+  async function handleLinkAccount() {
+    if (!intakeSession?.sessionId || !intakeSession?.sessionToken || !selectedProjectId) return;
+    setLinkingAccount(true);
+    setError(null);
+    try {
+      const claimed = await publicIntakeApi.claim(
+        intakeSession.sessionId,
+        intakeSession.sessionToken,
+        `/client/agreement?projectId=${encodeURIComponent(selectedProjectId)}`,
+      );
+      const rest = { ...intakeSession };
+      delete rest.sessionToken;
+      saveStoredIntakeSession({
+        ...rest,
+        mode: "authenticated",
+        projectId: claimed.projectId,
+        updatedAt: new Date().toISOString(),
+      });
+      await refresh();
+    } catch (err) {
+      setError(err instanceof ClarivoApiError ? err.message : "Could not link your account to this agreement.");
+    } finally {
+      setLinkingAccount(false);
+    }
+  }
+
+  async function handleReturnToDemoDeveloper() {
+    if (!selectedProjectId) return;
+    setSwitchingDeveloper(true);
+    setError(null);
+    try {
+      await clarivoApi.projects.demoDeveloperSession(selectedProjectId);
+      router.push(`/dashboard/brief?projectId=${encodeURIComponent(selectedProjectId)}`);
+    } catch (err) {
+      setError(err instanceof ClarivoApiError ? err.message : "Could not switch back to demo developer.");
+      setSwitchingDeveloper(false);
     }
   }
 
@@ -146,14 +232,78 @@ export default function ClientAgreementPage() {
             <div className="mt-4 h-24 w-full rounded-xl bg-slate-200/60" />
           </GlassCard>
         ) : !snapshot ? (
-          <GlassCard strong className="p-8 text-center">
-            <ShieldCheck className="mx-auto h-9 w-9 text-[#7C3AED]" />
-            <h2 className="mt-3 text-[19px] font-bold text-[#0f172a]">No Shared Snapshot Yet</h2>
-            <p className="mx-auto mt-2 max-w-md text-[13.5px] leading-relaxed text-[#475569]">
-              Once your developer reviews the AI-generated report and shares an immutable brief snapshot, you can review
-              and approve or request changes here.
-            </p>
+          <div className="space-y-4">
+            <ClientStepGuide
+              pageTitle="Project Agreement"
+              purpose="This is where you and your developer officially review and sign off on the same locked project scope."
+              actionRequired="No sign-off action is needed from you yet. While you wait, you can check your Draft Brief or answer any open questions."
+              reachesDeveloper="Everything you confirmed in AI Discovery and Next Steps is already visible to your developer to prepare Snapshot v1."
+              nextStep="Your developer is reviewing your requirements and readiness checks to publish Snapshot v1. Once shared, you can approve or request changes here."
+              nextActor="Your Developer"
+              primaryActionHref={`/client/brief${selectedProjectId ? `?projectId=${encodeURIComponent(selectedProjectId)}` : ""}`}
+              primaryActionLabel="Review Draft Brief"
+            />
+            <GlassCard strong className="space-y-5 p-6 sm:p-8">
+            <div className="text-center">
+              <ShieldCheck className="mx-auto h-9 w-9 text-[#4F46E5]" />
+              <h2 className="mt-3 text-[19px] font-bold text-[#0f172a]">No Shared Snapshot Yet</h2>
+              <p className="mx-auto mt-1.5 max-w-lg text-[13.5px] leading-relaxed text-[#475569]">
+                Your project is currently waiting for your developer to review requirements and share an immutable
+                scope snapshot for two-party approval.
+              </p>
+            </div>
+
+            <div data-tour-target="client-agreement-card" className="grid gap-2.5 sm:grid-cols-5">
+              {(() => {
+                const discoveryDone = activeStatus === "COMPLETED" || confirmedCount > 0 || Boolean(brief);
+                const devReviewDone =
+                  Boolean(snapshot) ||
+                  (requirements.length > 0 &&
+                    requirements.every((r) => r.approvalStatus === "APPROVED" || r.approvalStatus === "REJECTED"));
+                const steps = [
+                  { label: "1. Discovery complete", done: discoveryDone, current: !discoveryDone },
+                  { label: "2. Developer review", done: devReviewDone, current: discoveryDone && !devReviewDone },
+                  { label: "3. Developer shares snapshot", done: false, current: devReviewDone },
+                  { label: "4. Two-party approval", done: false, current: false },
+                  { label: "5. Finalized agreement", done: false, current: false },
+                ];
+                return steps.map((step) => (
+                  <div
+                    key={step.label}
+                    className={cn(
+                      "rounded-xl border p-3 text-left text-[12px]",
+                      step.done
+                        ? "border-emerald-200 bg-emerald-50/75 text-emerald-900"
+                        : step.current
+                          ? "border-indigo-200 bg-indigo-50/80 font-semibold text-[#4F46E5]"
+                          : "border-white/90 bg-white/70 text-[#64748B]",
+                    )}
+                  >
+                    <p className="font-bold">{step.label}</p>
+                    <p className="mt-0.5 text-[11px]">
+                      {step.done ? "Completed" : step.current ? "Current stage" : "Upcoming"}
+                    </p>
+                  </div>
+                ));
+              })()}
+            </div>
+
+            <div className="flex flex-wrap justify-center gap-2.5 pt-1">
+              <Link
+                href={selectedProjectId ? `/client/brief?projectId=${encodeURIComponent(selectedProjectId)}` : "/client/brief"}
+                className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-[12.5px] font-semibold text-[#0F172A] hover:bg-slate-50"
+              >
+                Review Draft Brief
+              </Link>
+              <Link
+                href={selectedProjectId ? `/client/actions?projectId=${encodeURIComponent(selectedProjectId)}` : "/client/actions"}
+                className="rounded-xl bg-[linear-gradient(135deg,#2563EB_0%,#7C3AED_100%)] px-4 py-2 text-[12.5px] font-semibold text-white"
+              >
+                Check Your Next Steps
+              </Link>
+            </div>
           </GlassCard>
+          </div>
         ) : (
           <>
             {/* Status Hero Banner */}
@@ -178,7 +328,7 @@ export default function ClientAgreementPage() {
 
               <span className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-full border border-amber-200 bg-amber-50 px-3.5 py-1 text-[12px] font-bold text-amber-800 sm:self-center">
                 <Clock className="h-3.5 w-3.5" />
-                <span>{agreement?.status ?? "PENDING"}</span>
+                <span>{agreementStatusLabel(agreement?.status)}</span>
               </span>
             </motion.section>
 
@@ -230,7 +380,7 @@ export default function ClientAgreementPage() {
                     <h3 className="text-[14.5px] font-bold text-[#0f172a]">Client Approval</h3>
                     <p className="text-[12px] text-[#64748b]">
                       {latestClientDecision
-                        ? `${latestClientDecision.decision} on ${new Date(latestClientDecision.createdAt).toLocaleString()}`
+                        ? `${decisionLabel(latestClientDecision.decision)} on ${new Date(latestClientDecision.createdAt).toLocaleString()}`
                         : "Awaiting your review and decision"}
                     </p>
                   </div>
@@ -245,7 +395,7 @@ export default function ClientAgreementPage() {
                         : "border-amber-200 bg-amber-50 text-amber-800",
                   )}
                 >
-                  {latestClientDecision?.decision ?? "Pending"}
+                  {decisionLabel(latestClientDecision?.decision)}
                 </span>
               </GlassCard>
 
@@ -263,7 +413,7 @@ export default function ClientAgreementPage() {
                     <h3 className="text-[14.5px] font-bold text-[#0f172a]">Developer Approval</h3>
                     <p className="text-[12px] text-[#64748b]">
                       {latestDeveloperDecision
-                        ? `${latestDeveloperDecision.decision} on ${new Date(latestDeveloperDecision.createdAt).toLocaleString()}`
+                        ? `${decisionLabel(latestDeveloperDecision.decision)} on ${new Date(latestDeveloperDecision.createdAt).toLocaleString()}`
                         : "Awaiting developer review and approval"}
                     </p>
                   </div>
@@ -278,7 +428,7 @@ export default function ClientAgreementPage() {
                         : "border-amber-200 bg-amber-50 text-amber-800",
                   )}
                 >
-                  {latestDeveloperDecision?.decision ?? "Pending"}
+                  {decisionLabel(latestDeveloperDecision?.decision)}
                 </span>
               </GlassCard>
             </div>
@@ -379,33 +529,185 @@ export default function ClientAgreementPage() {
                     <Layers className="h-5 w-5" />
                   </div>
                   <div>
-                    <h3 className="text-[14.5px] font-bold text-[#0f172a]">Agreement Snapshot v{snapshot.version}</h3>
-                    <p className="font-mono text-[11.5px] text-[#64748b]">Hash: {snapshot.contentHash.slice(0, 16)}…</p>
+                    <h3 className="text-[14.5px] font-bold text-[#0f172a]">
+                      {agreement?.status === "APPROVED"
+                        ? `Final Approved Project Plan (v${snapshot.version})`
+                        : `Shared Project Plan (v${snapshot.version})`}
+                    </h3>
+                    <p className="text-[12px] text-[#475569]">
+                      {agreement?.status === "APPROVED"
+                        ? "Both parties approved this exact plan. Download the finalized PDF below."
+                        : "Both you and your developer must approve this exact plan version before it becomes finalized."}
+                    </p>
+                    <details className="mt-1 text-[11.5px] text-[#64748b]">
+                      <summary className="cursor-pointer font-semibold text-[#5b3fd6] hover:underline">
+                        Technical Verification Details
+                      </summary>
+                      <p className="mt-1 font-mono break-all">
+                        Snapshot v{snapshot.version} · SHA-256: {snapshot.contentHash}
+                      </p>
+                    </details>
                   </div>
                 </div>
 
                 <div className="flex flex-wrap gap-2.5">
                   <button
                     type="button"
-                    disabled={submitting}
+                    disabled={downloadingPdf}
+                    onClick={() => void handleDownloadBriefPdf()}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-[10px] border border-indigo-200 bg-white px-3.5 py-2 text-[12.5px] font-semibold text-[#1e293b] hover:bg-indigo-50 disabled:opacity-50"
+                  >
+                    {downloadingPdf ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+                    <span>
+                      {agreement?.status === "APPROVED"
+                        ? "Download Final Brief (PDF)"
+                        : "Download Shared Brief (PDF)"}
+                    </span>
+                  </button>
+                  {isDemoClient && selectedProjectId ? (
+                    <button
+                      type="button"
+                      disabled={switchingDeveloper}
+                      onClick={() => void handleReturnToDemoDeveloper()}
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-[10px] border border-indigo-200 bg-white px-3.5 py-2 text-[12.5px] font-semibold text-[#5b21b6] hover:bg-indigo-50 disabled:opacity-50"
+                    >
+                      {switchingDeveloper ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                      <span>Switch to Demo Developer</span>
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    disabled={submitting || !user || Boolean(agreement && agreement.clientUserId !== user.id)}
+                    title={
+                      !user
+                        ? "Link or sign in with a registered client account to request changes."
+                        : agreement && agreement.clientUserId !== user.id
+                          ? "Only the linked registered client account can submit agreement decisions."
+                          : undefined
+                    }
                     onClick={() => void handleDecision("REJECTED")}
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-[10px] border border-rose-200 bg-white px-4 py-2 text-[13px] font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-[10px] border border-rose-200 bg-white px-4 py-2 text-[13px] font-semibold text-rose-700 hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     <XCircle className="h-4 w-4" />
                     <span>Request Changes</span>
                   </button>
-                  <GradientButton disabled={submitting} onClick={() => void handleDecision("APPROVED")}>
+                  <GradientButton
+                    disabled={
+                      submitting ||
+                      !user ||
+                      Boolean(agreement && agreement.clientUserId !== user.id) ||
+                      clientView?.readinessSummary?.status === "BLOCKED"
+                    }
+                    title={
+                      !user
+                        ? "Link or sign in with a registered client account to approve."
+                        : agreement && agreement.clientUserId !== user.id
+                          ? "Only the linked registered client account can approve."
+                          : clientView?.readinessSummary?.status === "BLOCKED"
+                            ? "Approve Agreement is disabled until readiness blockers are resolved."
+                            : undefined
+                    }
+                    onClick={() => void handleDecision("APPROVED")}
+                  >
                     {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
                     <span>Approve Agreement</span>
                   </GradientButton>
                 </div>
               </div>
 
+              {!user ? (
+                <div className="mt-3 flex flex-col justify-between gap-3 rounded-[10px] border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-[12.5px] text-amber-900 sm:flex-row sm:items-center">
+                  <span>
+                    Official agreement sign-off requires a registered, linked client account and is unavailable in guest
+                    mode. Link a client account to approve Snapshot v{snapshot.version} while preserving your discovery
+                    progress.
+                  </span>
+                  <div className="flex shrink-0 flex-wrap gap-2">
+                    <Link
+                      href={`/login?next=${encodeURIComponent(`/client/agreement${selectedProjectId ? `?projectId=${selectedProjectId}` : ""}`)}&claimIntake=1`}
+                      onClick={() =>
+                        savePendingClientAuthContext({
+                          next: `/client/agreement${selectedProjectId ? `?projectId=${selectedProjectId}` : ""}`,
+                          ...(intakeSession?.sessionId ? { sessionId: intakeSession.sessionId } : {}),
+                          ...(intakeSession?.sessionToken ? { sessionToken: intakeSession.sessionToken } : {}),
+                          ...(selectedProjectId ?? intakeSession?.projectId
+                            ? { projectId: (selectedProjectId ?? intakeSession?.projectId)! }
+                            : {}),
+                        })
+                      }
+                      className="rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-[12px] font-semibold text-[#0f172a] hover:bg-amber-100/50"
+                    >
+                      Sign In to Link
+                    </Link>
+                    <Link
+                      href={`/signup?next=${encodeURIComponent(`/client/agreement${selectedProjectId ? `?projectId=${selectedProjectId}` : ""}`)}&claimIntake=1`}
+                      onClick={() =>
+                        savePendingClientAuthContext({
+                          next: `/client/agreement${selectedProjectId ? `?projectId=${selectedProjectId}` : ""}`,
+                          ...(intakeSession?.sessionId ? { sessionId: intakeSession.sessionId } : {}),
+                          ...(intakeSession?.sessionToken ? { sessionToken: intakeSession.sessionToken } : {}),
+                          ...(selectedProjectId ?? intakeSession?.projectId
+                            ? { projectId: (selectedProjectId ?? intakeSession?.projectId)! }
+                            : {}),
+                        })
+                      }
+                      className="rounded-lg bg-[#7C3AED] px-3 py-1.5 text-[12px] font-semibold text-white hover:brightness-105"
+                    >
+                      Create Account & Link
+                    </Link>
+                  </div>
+                </div>
+              ) : agreement && agreement.clientUserId !== user.id ? (
+                <div className="mt-3 flex flex-col justify-between gap-3 rounded-[10px] border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-[12.5px] text-amber-900 sm:flex-row sm:items-center">
+                  <span>
+                    {agreement.clientUserId
+                      ? "This agreement is linked to a different registered client account."
+                      : "Your account is signed in, but not yet linked as the registered client participant on this agreement."}
+                  </span>
+                  {!agreement.clientUserId && intakeSession?.sessionId && intakeSession?.sessionToken ? (
+                    <button
+                      type="button"
+                      disabled={linkingAccount}
+                      onClick={() => void handleLinkAccount()}
+                      className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-[#7C3AED] px-3 py-1.5 text-[12px] font-semibold text-white hover:brightness-105 disabled:opacity-50"
+                    >
+                      {linkingAccount ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                      <span>Link My Account to Agreement</span>
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {clientView?.readinessSummary && clientView.readinessSummary.blockingCount > 0 ? (
+                <div className="mt-3 rounded-[10px] border border-rose-200 bg-rose-50/80 px-3.5 py-2.5 text-[12.5px] text-rose-900">
+                  <p className="font-bold">
+                    Approve Agreement is disabled ({clientView.readinessSummary.blockingCount} readiness blocker
+                    {clientView.readinessSummary.blockingCount === 1 ? "" : "s"} remaining):
+                  </p>
+                  {clientView.readinessSummary.blockingChecks?.length ? (
+                    <ul className="mt-1 space-y-1 text-[12px] text-rose-800">
+                      {clientView.readinessSummary.blockingChecks.map((check) => (
+                        <li key={check.code}>• {check.details}</li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </div>
+              ) : null}
+
               {error ? (
                 <div className="mt-3 rounded-[10px] border border-rose-200 bg-rose-50 px-3.5 py-2 text-[12.5px] text-rose-900">
                   {error}
                 </div>
               ) : null}
+
+              <div className="mt-4 rounded-xl border border-slate-200/80 bg-white/75 p-3.5 text-[12px] leading-relaxed text-[#475569]">
+                <p className="font-bold text-[#0f172a]">How this agreement works</p>
+                <ul className="mt-1.5 space-y-1">
+                  <li>• <strong>What you are approving:</strong> The fixed v{snapshot.version} project requirements, scope, budget, and timeline shown above.</li>
+                  <li>• <strong>After both parties approve:</strong> The plan becomes finalized and you can download the official signed-off Project Brief PDF.</li>
+                  <li>• <strong>If scope changes later:</strong> Any new scope revision invalidates prior approvals and requires a fresh snapshot review by both parties.</li>
+                </ul>
+              </div>
 
               <div className="mt-4">
                 <label htmlFor="agreement-notes" className="block text-[12px] font-semibold text-[#475569]">

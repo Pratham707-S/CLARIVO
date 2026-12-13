@@ -51,9 +51,10 @@ export function FooterSection() {
 
   return (
     <footer
+      id="contact"
       ref={footerRef}
       aria-label="Site footer"
-      className="relative z-10 w-full overflow-hidden pt-16 pb-8 sm:pt-24 sm:pb-10"
+      className="relative z-10 w-full scroll-mt-24 overflow-hidden pt-16 pb-8 sm:pt-24 sm:pb-10"
     >
       <div ref={curtainRef} className="mx-auto flex w-full max-w-[1200px] flex-col px-4 sm:px-6 lg:px-8">
         {/* 1. Centered Final CTA */}
@@ -76,7 +77,11 @@ export function FooterSection() {
         {/* 5. Minimal copyright row */}
         <div className="mt-6 flex flex-col items-center justify-between gap-2 border-t border-blue-900/10 pt-6 text-[12.5px] font-medium text-[#5D6B8E] sm:flex-row">
           <span>&copy; 2026 CLARIVO.</span>
-          <span>Clarity before you build.</span>
+          <div className="flex items-center gap-4">
+            <span id="privacy">Privacy-first evidence storage</span>
+            <span aria-hidden="true">·</span>
+            <span id="terms">Clarity before you build.</span>
+          </div>
         </div>
       </div>
     </footer>

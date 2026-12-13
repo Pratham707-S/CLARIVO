@@ -26,9 +26,15 @@ import {
 import { DashboardBackground } from "@/components/dashboard/DashboardBackground";
 import { GradientButton } from "@/components/dashboard/glass-primitives";
 import { ClarivoLogo } from "@/components/shared/ClarivoLogo";
+import { DemoRoleSwitcher } from "@/components/demo/DemoRoleSwitcher";
 import { publicIntakeApi } from "@/lib/api/intake-endpoints";
+import { clarivoApi, type AuthUser } from "@/lib/api/endpoints";
 import { ClarivoApiError } from "@/lib/api/errors";
-import type { PublicIntakeStartPayload } from "@/lib/api/client-portal";
+import {
+  clientAuthenticatedApi,
+  type PublicIntakeResponsePayload,
+  type PublicIntakeStartPayload,
+} from "@/lib/api/client-portal";
 import {
   createIdempotencyKey,
   loadStoredIntakeSession,
@@ -90,11 +96,13 @@ function IntakeContent() {
   const searchParams = useSearchParams();
   const prefersReducedMotion = useReducedMotion();
   const urlToken = searchParams.get("token")?.trim() ?? "";
+  const queryProjectId = searchParams.get("projectId")?.trim() ?? "";
   const telegramDeepLink = searchParams.get("telegram")?.trim() ?? "";
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const pendingStartKeyRef = useRef<{ signature: string; key: string } | null>(null);
 
   const [linkToken, setLinkToken] = useState(urlToken);
   const [showTokenRecovery, setShowTokenRecovery] = useState(false);
@@ -106,9 +114,13 @@ function IntakeContent() {
   const [submitting, setSubmitting] = useState(false);
   const [selectedChannel, setSelectedChannel] = useState<"website" | "telegram" | null>(null);
   const [telegramPlaneActive, setTelegramPlaneActive] = useState(false);
+  const [telegramLoading, setTelegramLoading] = useState(false);
+  const [telegramDeepLinkUrl, setTelegramDeepLinkUrl] = useState<string | null>(null);
   const [error, setError] = useState<{ code?: string; message: string } | null>(null);
   const [telegramNotice, setTelegramNotice] = useState<string | null>(null);
   const [existingStatus, setExistingStatus] = useState<"NONE" | "ACTIVE" | "COMPLETED">("NONE");
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(queryProjectId || null);
 
   // Subtle mouse-responsive parallax for 3D floating cards
   const mouseX = useMotionValue(0);
@@ -128,7 +140,20 @@ function IntakeContent() {
     const existing = loadStoredIntakeSession();
     if (existing) {
       setExistingStatus(existing.session?.status === "COMPLETED" ? "COMPLETED" : "ACTIVE");
+      if (existing.projectId) setActiveProjectId(existing.projectId);
     }
+    let cancelled = false;
+    void clarivoApi.auth
+      .me()
+      .then(({ user }) => {
+        if (!cancelled) setAuthUser(user);
+      })
+      .catch(() => {
+        if (!cancelled) setAuthUser(null);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [urlToken]);
 
   useEffect(() => {
@@ -226,10 +251,10 @@ function IntakeContent() {
     const combinedDesc = `${description.trim()}${attachmentText}`.trim();
     const resolvedName = projectName.trim() || deriveProjectName(description.trim() || attachments[0]?.name || "");
 
-    if (!trimmedToken) {
+    if (!trimmedToken && authUser?.role !== "CLIENT") {
       setShowTokenRecovery(true);
       setError({
-        message: "An authorized intake invitation link is required. Paste your intake token below to continue.",
+        message: "Sign in as a Client to start a private project, or paste an authorized invitation link.",
       });
       return;
     }
@@ -242,16 +267,40 @@ function IntakeContent() {
     }
 
     setSubmitting(true);
-    const idempotencyKey = createIdempotencyKey("intake-start");
+    const signature = `${trimmedToken}::${combinedDesc}`;
+    const idempotencyKey =
+      pendingStartKeyRef.current?.signature === signature
+        ? pendingStartKeyRef.current.key
+        : createIdempotencyKey("intake-start");
+    pendingStartKeyRef.current = { signature, key: idempotencyKey };
 
     try {
-      const payload = (await publicIntakeApi.start(
-        trimmedToken,
-        { projectName: resolvedName, content: combinedDesc },
-        idempotencyKey,
-      )) as PublicIntakeStartPayload;
+      let response: PublicIntakeResponsePayload;
+      let sessionToken: string | undefined;
+      if (authUser?.role === "CLIENT" && !trimmedToken) {
+        const project = (await clarivoApi.projects.createClient(resolvedName, idempotencyKey)).project;
+        const interview = await clientAuthenticatedApi.createInterview(
+          project.id,
+          createIdempotencyKey("intake-interview"),
+        );
+        response = await clientAuthenticatedApi.submitInterviewResponse(
+          project.id,
+          interview.session.id,
+          { content: combinedDesc, expectedStateVersion: interview.session.stateVersion },
+          createIdempotencyKey("intake-message"),
+        );
+        setActiveProjectId(project.id);
+      } else {
+        const payload = (await publicIntakeApi.start(
+          trimmedToken,
+          { projectName: resolvedName, content: combinedDesc },
+          idempotencyKey,
+        )) as PublicIntakeStartPayload;
+        response = payload.response;
+        sessionToken = payload.sessionToken;
+      }
+      pendingStartKeyRef.current = null;
 
-      const { sessionToken, response } = payload;
       const now = new Date().toISOString();
       const interpretation = response.response?.interpretation;
 
@@ -286,9 +335,9 @@ function IntakeContent() {
       ];
 
       saveStoredIntakeSession({
-        mode: "public",
-        linkToken: trimmedToken,
-        sessionToken,
+        mode: authUser?.role === "CLIENT" && !trimmedToken ? "authenticated" : "public",
+        ...(trimmedToken ? { linkToken: trimmedToken } : {}),
+        ...(sessionToken ? { sessionToken } : {}),
         sessionId: response.session.id,
         projectId: response.session.projectId,
         projectName: resolvedName,
@@ -316,10 +365,23 @@ function IntakeContent() {
             message:
               "An intake session was already started with this request. You can resume your active session or adjust your description.",
           });
-        } else if (err.status === 503 || err.code.startsWith("AI_")) {
+        } else if (err.code === "AI_NOT_CONFIGURED") {
           setError({
             code: err.code,
-            message: "CLARIVO AI is temporarily busy. Your description is preserved below — please retry.",
+            message:
+              "AI Discovery is not configured on this local server yet. Ask the workspace owner to add the Gemini API key, then retry.",
+          });
+        } else if (err.code === "AI_QUOTA_EXCEEDED") {
+          setError({
+            code: err.code,
+            message:
+              "AI Discovery has reached its current usage limit. Your description is preserved; please try again later.",
+          });
+        } else if (err.code === "AI_TIMEOUT" || err.code === "AI_UNAVAILABLE" || err.status === 503) {
+          setError({
+            code: err.code,
+            message:
+              "CLARIVO AI could not complete the request right now. Your description is preserved below — please retry.",
           });
         } else {
           setError({ code: err.code, message: err.message });
@@ -340,41 +402,116 @@ function IntakeContent() {
   function handleWebsiteCardClick() {
     setSelectedChannel("website");
     setTelegramNotice(null);
+    const qs = activeProjectId ? `?projectId=${encodeURIComponent(activeProjectId)}` : "";
     if (existingStatus === "COMPLETED") {
-      router.push("/client/summary");
+      router.push(`/client/summary${qs}`);
       return;
     }
-    if (existingStatus === "ACTIVE" && !description.trim()) {
-      router.push("/client/interview");
+    if (existingStatus === "ACTIVE") {
+      router.push(`/client/interview${qs}`);
+      return;
+    }
+    if (authUser?.role === "CLIENT" && activeProjectId && description.trim().length < 20) {
+      router.push(`/client/interview?projectId=${encodeURIComponent(activeProjectId)}`);
       return;
     }
     if (description.trim().length >= 20 && linkToken.trim()) {
       void startWebsiteDiscovery();
-    } else if (!linkToken.trim() && description.trim().length >= 20) {
+    } else if (!linkToken.trim() && authUser?.role !== "CLIENT" && description.trim().length >= 20) {
       setShowTokenRecovery(true);
       setError({
-        message: "An authorized intake invitation link is required. Paste your intake token below to continue.",
+        message: "Sign in as a Client to start a private project, or paste an authorized invitation link.",
       });
     } else {
       textareaRef.current?.focus();
     }
   }
 
-  function handleTelegramCardClick() {
+  async function handleTelegramCardClick() {
     setSelectedChannel("telegram");
     setError(null);
+    setTelegramNotice(null);
     setTelegramPlaneActive(true);
     window.setTimeout(() => setTelegramPlaneActive(false), 600);
 
     // Open only a project-specific @GetClarivoBot deep link when provided; never use an unlinked generic bot URL.
     if (telegramDeepLink && /^https:\/\/t\.me\/GetClarivoBot\?start=/i.test(telegramDeepLink)) {
+      setTelegramDeepLinkUrl(telegramDeepLink);
       window.open(telegramDeepLink, "_blank", "noopener,noreferrer");
       return;
     }
 
-    setTelegramNotice(
-      "A project-specific @GetClarivoBot deep link is required to continue on Telegram. Public intake Telegram link generation is not yet exposed by the backend (POST /api/v1/projects/:projectId/telegram/link-tokens currently requires OWNER/COLLABORATOR auth). Please use the Telegram invite link from your developer or Continue on Website above.",
-    );
+    const stored = loadStoredIntakeSession();
+    setTelegramLoading(true);
+    try {
+      if (stored?.mode === "public" && stored.sessionToken) {
+        const res = await publicIntakeApi.telegramLinkFromSession(stored.sessionId, stored.sessionToken);
+        setTelegramDeepLinkUrl(res.telegram.deepLink);
+        window.open(res.telegram.deepLink, "_blank", "noopener,noreferrer");
+        return;
+      }
+
+      if (authUser && activeProjectId) {
+        const res = await clarivoApi.projects.createClientTelegramLink(
+          activeProjectId,
+          createIdempotencyKey("tg-auth"),
+        );
+        const deepLink = `https://t.me/GetClarivoBot?start=${encodeURIComponent(res.telegram.token)}`;
+        setTelegramDeepLinkUrl(deepLink);
+        window.open(deepLink, "_blank", "noopener,noreferrer");
+        return;
+      }
+
+      const activeToken = linkToken.trim();
+      if (!activeToken) {
+        setShowTokenRecovery(true);
+        setTelegramNotice(
+          "To connect this project on Telegram, please open your invite link or paste your project intake token above first.",
+        );
+        return;
+      }
+
+      const resolvedProjectName =
+        projectName.trim() || deriveProjectName(description.trim() || "Telegram Discovery Project");
+      const res = await publicIntakeApi.telegramLinkFromToken(
+        activeToken,
+        createIdempotencyKey("tg-intake"),
+        resolvedProjectName,
+      );
+      saveStoredIntakeSession({
+        mode: "public",
+        linkToken: activeToken,
+        sessionToken: res.sessionToken,
+        sessionId: res.session.id,
+        projectId: res.project.id,
+        projectName: res.project.name ?? resolvedProjectName,
+        session: res.session,
+        requirements: [],
+        report: null,
+        lastInterpretation: null,
+        messages: res.session.currentQuestion
+          ? [
+              {
+                id: `q-${res.session.currentQuestion.id}`,
+                role: "ASSISTANT",
+                content: res.session.currentQuestion.question,
+                createdAt: new Date().toISOString(),
+              },
+            ]
+          : [],
+        updatedAt: new Date().toISOString(),
+      });
+      setTelegramDeepLinkUrl(res.telegram.deepLink);
+      window.open(res.telegram.deepLink, "_blank", "noopener,noreferrer");
+    } catch (err) {
+      setTelegramNotice(
+        err instanceof ClarivoApiError
+          ? err.message
+          : "We couldn’t generate your Telegram link right now. Please try again or continue on the website above.",
+      );
+    } finally {
+      setTelegramLoading(false);
+    }
   }
 
   return (
@@ -439,14 +576,14 @@ function IntakeContent() {
             aria-label="Primary"
             className="hidden items-center gap-7 text-[13.5px] font-medium text-[#334155] md:flex"
           >
-            <Link href="/#for-clients" className="transition hover:text-[#0B1026]">
-              For Clients
+            <Link href="/#features" className="transition hover:text-[#0B1026]">
+              Features
             </Link>
-            <Link href="/#for-developers" className="transition hover:text-[#0B1026]">
-              For Developers
+            <Link href="/#use-cases" className="transition hover:text-[#0B1026]">
+              Use Cases
             </Link>
-            <Link href="/#about" className="transition hover:text-[#0B1026]">
-              About
+            <Link href="/#how-it-works" className="transition hover:text-[#0B1026]">
+              How it Works
             </Link>
           </nav>
 
@@ -454,19 +591,24 @@ function IntakeContent() {
             {existingStatus !== "NONE" ? (
               <button
                 type="button"
-                onClick={() => router.push(existingStatus === "COMPLETED" ? "/client/summary" : "/client/interview")}
+                onClick={() => {
+                  const qs = activeProjectId ? `?projectId=${encodeURIComponent(activeProjectId)}` : "";
+                  router.push(existingStatus === "COMPLETED" ? `/client/summary${qs}` : `/client/interview${qs}`);
+                }}
                 className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#ddd6fe] bg-white/85 px-3.5 py-1.5 text-[12.5px] font-semibold text-[#5b3fd6] shadow-xs backdrop-blur-md transition hover:bg-white"
               >
                 <span>{existingStatus === "COMPLETED" ? "View Summary" : "Resume Discovery"}</span>
                 <ArrowRight className="h-3.5 w-3.5" />
               </button>
             ) : null}
-            <Link
-              href="/login?next=/client"
-              className="inline-flex items-center rounded-full border border-slate-300/80 bg-white/75 px-5 py-1.5 text-[13.5px] font-semibold text-[#0B1026] shadow-[0_6px_18px_-8px_rgba(112,71,235,0.28)] backdrop-blur-md transition hover:border-[#7047EB]/45 hover:bg-white"
-            >
-              Sign In
-            </Link>
+            {authUser ? (
+              <Link
+                href={`/client/dashboard${activeProjectId ? `?projectId=${encodeURIComponent(activeProjectId)}` : ""}`}
+                className="inline-flex items-center rounded-full border border-slate-300/80 bg-white/75 px-5 py-1.5 text-[13.5px] font-semibold text-[#0B1026] shadow-[0_6px_18px_-8px_rgba(112,71,235,0.28)] backdrop-blur-md transition hover:border-[#7047EB]/45 hover:bg-white"
+              >
+                My Dashboard
+              </Link>
+            ) : null}
           </div>
         </div>
       </motion.header>
@@ -784,6 +926,7 @@ function IntakeContent() {
 
               <textarea
                 ref={textareaRef}
+                data-tour-target="client-intake-input"
                 rows={4}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
@@ -914,6 +1057,7 @@ function IntakeContent() {
               >
                 <motion.button
                   type="button"
+                  data-tour-target="client-intake-submit"
                   disabled={submitting}
                   {...(!prefersReducedMotion ? { whileHover: { y: -2 }, whileTap: { scale: 0.985 } } : {})}
                   onClick={handleWebsiteCardClick}
@@ -970,9 +1114,35 @@ function IntakeContent() {
                 </motion.button>
               </motion.div>
 
+              {telegramDeepLinkUrl ? (
+                <div className="mt-3 rounded-[10px] border border-sky-200 bg-sky-50/90 px-3.5 py-2.5 text-[12px] leading-relaxed text-sky-900">
+                  <p className="font-semibold">Your secure Telegram connection link is ready (valid for 15 minutes):</p>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-3">
+                    <a
+                      href={telegramDeepLinkUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 font-semibold text-[#0284c7] underline hover:text-[#0369a1]"
+                    >
+                      <span>Open @GetClarivoBot in Telegram</span>
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </a>
+                    <Link href="/client/interview" className="font-semibold text-[#5b3fd6] hover:underline">
+                      Or open Website Workspace →
+                    </Link>
+                  </div>
+                </div>
+              ) : null}
+
               {telegramNotice ? (
                 <div className="mt-3 rounded-[10px] border border-sky-200 bg-sky-50/90 px-3.5 py-2.5 text-[12px] leading-relaxed text-sky-900">
                   {telegramNotice}
+                </div>
+              ) : null}
+              {telegramLoading ? (
+                <div className="mt-3 flex items-center gap-2 text-[12px] font-medium text-[#0284c7]">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <span>Generating your secure @GetClarivoBot connection link...</span>
                 </div>
               ) : null}
             </form>
@@ -1008,6 +1178,7 @@ function IntakeContent() {
           </div>
         </motion.div>
       </main>
+      <DemoRoleSwitcher />
     </div>
   );
 }

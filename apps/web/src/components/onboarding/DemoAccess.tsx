@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { AlertCircle, ArrowRight, Code2, KeyRound, Loader2, MessageSquare, Play, Sparkles, Zap } from "lucide-react";
+import { AlertCircle, ArrowRight, Code2, Compass, Loader2, MessageSquare, Play, Sparkles, Zap } from "lucide-react";
+import { useJudgeGuide } from "@/components/judge-guide/JudgeGuideProvider";
 import { ClarivoApiError, clarivoApi } from "@/lib/api";
 import { cn } from "@/lib/utils/cn";
 
@@ -12,6 +13,7 @@ export const DEMO_SESSION_STORAGE_KEY = "clarivo_demo_session";
 export function DemoAccess() {
   const router = useRouter();
   const prefersReducedMotion = useReducedMotion();
+  const { startGuide, state: guideState, resumeGuide, clearGuide, markActionCorroborated, nextStep } = useJudgeGuide();
   const [expanded, setExpanded] = useState(false);
   const [activeTab, setActiveTab] = useState<"developer" | "client">("developer");
 
@@ -21,34 +23,30 @@ export function DemoAccess() {
   const [coldStartNotice, setColdStartNotice] = useState(false);
   const [demoError, setDemoError] = useState<string | null>(null);
 
-  // Optional existing intake token input
-  const [clientToken, setClientToken] = useState("");
-  const [tokenError, setTokenError] = useState<string | null>(null);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const demoPair = params.get("demoPair")?.trim();
+    const rawRole = params.get("demoRole")?.trim().toUpperCase();
+    if (!demoPair || (rawRole !== "DEVELOPER" && rawRole !== "CLIENT")) return;
+    void clarivoApi.demo.enterSandbox(rawRole, demoPair).then((res) => {
+      router.push(
+        rawRole === "CLIENT" ? `/client/intake?projectId=${encodeURIComponent(res.project.id)}` : "/dashboard",
+      );
+    });
+  }, [router]);
 
-  async function handleTryAsDeveloper() {
+  async function handleTryAsDeveloper(guided = false) {
+    if (!guided) {
+      clearGuide();
+    }
     setLaunchingDeveloper(true);
     setColdStartNotice(false);
     setDemoError(null);
     const timer = setTimeout(() => setColdStartNotice(true), 4000);
 
     try {
-      const session = await clarivoApi.demo.createDeveloperSession();
-      await clarivoApi.auth.me();
-
-      if (typeof window !== "undefined") {
-        window.sessionStorage.setItem(
-          DEMO_SESSION_STORAGE_KEY,
-          JSON.stringify({
-            demo: session.demo,
-            userId: session.user.id,
-            userEmail: session.user.email,
-            projectId: session.project.id,
-            intakeToken: session.intakeLink.token,
-            sessionExpiresAt: session.sessionExpiresAt,
-          }),
-        );
-      }
-
+      await clarivoApi.demo.enterSandbox("DEVELOPER");
       clearTimeout(timer);
       router.push("/dashboard");
     } catch (err) {
@@ -64,15 +62,16 @@ export function DemoAccess() {
   }
 
   async function handleTryAsClient() {
+    clearGuide();
     setLaunchingClient(true);
     setColdStartNotice(false);
     setDemoError(null);
     const timer = setTimeout(() => setColdStartNotice(true), 4000);
 
     try {
-      const session = await clarivoApi.demo.createDeveloperSession();
+      const session = await clarivoApi.demo.enterSandbox("CLIENT");
       clearTimeout(timer);
-      router.push(`/client/intake?token=${encodeURIComponent(session.intakeLink.token)}`);
+      router.push(`/client/intake?projectId=${encodeURIComponent(session.project.id)}`);
     } catch (err) {
       clearTimeout(timer);
       setColdStartNotice(false);
@@ -80,19 +79,9 @@ export function DemoAccess() {
       setDemoError(
         err instanceof ClarivoApiError || err instanceof Error
           ? err.message
-          : "Unable to provision demo client intake session. Please retry.",
+          : "Unable to start demo client workspace. Please retry.",
       );
     }
-  }
-
-  function handleLaunchClientToken() {
-    const trimmed = clientToken.trim();
-    if (!trimmed) {
-      setTokenError("Paste a valid intake link token or click Try as Client above for an instant demo session.");
-      return;
-    }
-    setTokenError(null);
-    router.push(`/client/intake?token=${encodeURIComponent(trimmed)}`);
   }
 
   return (
@@ -120,7 +109,15 @@ export function DemoAccess() {
           <span className="hidden h-8 w-px bg-slate-300/60 sm:inline-block" aria-hidden="true" />
           <button
             type="button"
-            onClick={() => setExpanded((prev) => !prev)}
+            data-tour-target="entry-demo-toggle"
+            onClick={() => {
+              const next = !expanded;
+              setExpanded(next);
+              if (next && guideState?.active && guideState.currentStepId === "step-01") {
+                markActionCorroborated("step-01", "Demo role choices expanded");
+                nextStep();
+              }
+            }}
             aria-expanded={expanded}
             className="inline-flex h-11 w-full shrink-0 cursor-pointer items-center justify-center gap-2 rounded-full border border-white/90 bg-white/65 px-5 text-[14px] font-semibold text-[#10152E] shadow-[0_8px_20px_-10px_rgba(37,99,235,0.22),inset_0_1px_0_rgba(255,255,255,0.95)] backdrop-blur-md transition-all duration-200 hover:-translate-y-0.5 hover:bg-white/90 hover:text-[#2563EB] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] sm:w-auto"
           >
@@ -200,13 +197,65 @@ export function DemoAccess() {
                 </div>
                 <button
                   type="button"
-                  onClick={activeTab === "developer" ? handleTryAsDeveloper : handleTryAsClient}
+                  onClick={() => {
+                    if (activeTab === "developer") void handleTryAsDeveloper(false);
+                    else void handleTryAsClient();
+                  }}
                   className="shrink-0 cursor-pointer font-semibold text-rose-700 underline"
                 >
                   Retry
                 </button>
               </div>
             ) : null}
+
+            {/* Guided Walkthrough Modes (Interactive Demo Only) */}
+            <div className="mt-4 flex flex-col justify-between gap-3 rounded-2xl border border-[#DBEAFE] bg-[linear-gradient(135deg,rgba(239,246,255,0.9)_0%,rgba(245,243,255,0.85)_100%)] p-3.5 sm:flex-row sm:items-center">
+              <div className="flex items-start gap-2.5">
+                <Compass className="mt-0.5 h-4 w-4 shrink-0 text-[#2563EB]" />
+                <div>
+                  <p className="text-[12.5px] font-bold text-[#0F172A]">Guided Judge Walkthrough</p>
+                  <p className="text-[11.5px] text-[#475569]">
+                    Step-by-step arrows across Developer and Client portals using real AI and persisted data.
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {guideState?.active ? (
+                  <button
+                    type="button"
+                    onClick={resumeGuide}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#2563EB]/30 bg-white px-3 py-1.5 text-[12px] font-semibold text-[#2563EB] shadow-xs hover:bg-blue-50"
+                  >
+                    <Compass className="h-3.5 w-3.5" />
+                    <span>Resume Guide</span>
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => {
+                    startGuide("quick", "step-03");
+                    setActiveTab("developer");
+                    void handleTryAsDeveloper(true);
+                  }}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[linear-gradient(135deg,#2563EB_0%,#7C3AED_100%)] px-3.5 py-1.5 text-[12px] font-semibold text-white shadow-xs hover:brightness-105"
+                >
+                  <Zap className="h-3.5 w-3.5" />
+                  <span>Quick Guided Demo (4–6 min)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    startGuide("complete", "step-03");
+                    setActiveTab("developer");
+                    void handleTryAsDeveloper(true);
+                  }}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#7C3AED]/30 bg-white px-3.5 py-1.5 text-[12px] font-semibold text-[#7C3AED] shadow-xs hover:bg-violet-50"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>Complete Guided Demo</span>
+                </button>
+              </div>
+            </div>
 
             {activeTab === "developer" ? (
               <div className="mt-4 flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
@@ -221,7 +270,8 @@ export function DemoAccess() {
 
                 <button
                   type="button"
-                  onClick={handleTryAsDeveloper}
+                  data-tour-target="entry-open-dev-demo"
+                  onClick={() => void handleTryAsDeveloper(false)}
                   disabled={launchingDeveloper}
                   className="inline-flex shrink-0 cursor-pointer items-center gap-2 rounded-full bg-[linear-gradient(135deg,#2563EB_0%,#7047EB_100%)] px-6 py-3 text-[13.5px] font-semibold text-white shadow-[0_10px_24px_-6px_rgba(37,99,235,0.45)] transition-all hover:-translate-y-0.5 hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-65 disabled:hover:translate-y-0"
                 >
@@ -233,7 +283,7 @@ export function DemoAccess() {
                   ) : (
                     <>
                       <Sparkles className="h-4 w-4" />
-                      <span>Open Demo Developer Dashboard</span>
+                      <span>Open Developer Demo</span>
                       <ArrowRight className="h-4 w-4" />
                     </>
                   )}
@@ -264,39 +314,11 @@ export function DemoAccess() {
                     ) : (
                       <>
                         <MessageSquare className="h-4 w-4" />
-                        <span>Open Demo Client Intake</span>
+                        <span>Open Client Demo</span>
                         <ArrowRight className="h-4 w-4" />
                       </>
                     )}
                   </button>
-                </div>
-
-                <div className="border-t border-slate-200/70 pt-3">
-                  <p className="mb-2 text-[12px] font-medium text-[#526080]">
-                    Or resume with an existing intake token:
-                  </p>
-                  <div className="flex flex-col gap-2 sm:flex-row">
-                    <div className="relative flex-1">
-                      <KeyRound className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                      <input
-                        type="text"
-                        value={clientToken}
-                        onChange={(e) => setClientToken(e.target.value)}
-                        placeholder="Paste an existing intake link token..."
-                        aria-label="Demo intake token"
-                        className="w-full rounded-xl border border-slate-200 bg-white py-2 pr-3.5 pl-10 text-[13px] text-[#10152E] focus:border-[#7047EB] focus:outline-none"
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      onClick={handleLaunchClientToken}
-                      className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 text-[12.5px] font-semibold text-[#10152E] hover:bg-slate-50"
-                    >
-                      <span>Open Token</span>
-                      <ArrowRight className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                  {tokenError ? <p className="mt-1.5 text-[12px] font-medium text-rose-600">{tokenError}</p> : null}
                 </div>
               </div>
             )}

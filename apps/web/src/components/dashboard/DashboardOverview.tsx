@@ -171,12 +171,12 @@ export function DashboardOverview({
     null;
 
   const handleViewReportsAction = () => {
-    if (latestReportProjectId) {
-      router.push(`/dashboard/reports?projectId=${encodeURIComponent(latestReportProjectId)}`);
+    const targetProjectId = latestReportProjectId ?? selectedProjectId;
+    if (targetProjectId) {
+      router.push(`/dashboard/reports?projectId=${encodeURIComponent(targetProjectId)}`);
       return;
     }
-    const target = document.getElementById("incoming-ai-reports");
-    target?.scrollIntoView({ behavior: "smooth", block: "center" });
+    router.push("/dashboard/reports");
   };
 
   return (

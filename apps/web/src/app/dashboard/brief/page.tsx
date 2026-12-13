@@ -1,11 +1,10 @@
-import { PortalPlaceholder } from "@/components/shared/PortalPlaceholder";
+import { Suspense } from "react";
+import { BriefWorkspaceClient } from "@/components/brief/BriefWorkspaceClient";
 
 export default function BriefPage() {
   return (
-    <PortalPlaceholder
-      area="Developer Portal"
-      title="Project brief"
-      description="Draft reports and immutable snapshots will be connected here."
-    />
+    <Suspense fallback={<div className="min-h-dvh" />}>
+      <BriefWorkspaceClient />
+    </Suspense>
   );
 }

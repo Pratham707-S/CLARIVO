@@ -35,17 +35,19 @@ export interface ClientSidebarProps {
 }
 
 const navItems = [
-  { href: "/client/home", label: "My Workspace", icon: FolderKanban },
-  { href: "/client/connect-developer", label: "Connect Developer", icon: UserRoundPlus },
-  { href: "/client/interview", label: "AI Discovery", icon: Sparkles },
-  { href: "/client/dashboard", label: "Project Overview", icon: LayoutDashboard },
-  { href: "/client/actions", label: "Your Next Steps", icon: BellDot, showBadge: true },
-  { href: "/client/requirements", label: "Requirements", icon: CheckSquare },
-  { href: "/client/blueprint", label: "Visual Blueprint", icon: Layers },
-  { href: "/client/brief", label: "Project Brief", icon: FileText },
-  { href: "/client/agreement", label: "Agreement", icon: ShieldCheck },
-  { href: "/client/updates", label: "What Changed", icon: Activity },
+  { href: "/client/home", label: "My Workspace", icon: FolderKanban, group: "Workspace" },
+  { href: "/client/connect-developer", label: "Connect Developer", icon: UserRoundPlus, group: "Workspace" },
+  { href: "/client/interview", label: "AI Discovery", icon: Sparkles, group: "Discovery" },
+  { href: "/client/dashboard", label: "Project Overview", icon: LayoutDashboard, group: "Discovery" },
+  { href: "/client/actions", label: "Your Next Steps", icon: BellDot, showBadge: true, group: "Discovery" },
+  { href: "/client/requirements", label: "Requirements", icon: CheckSquare, group: "Scope & Agreement" },
+  { href: "/client/blueprint", label: "Visual Blueprint", icon: Layers, group: "Scope & Agreement" },
+  { href: "/client/brief", label: "Project Brief", icon: FileText, group: "Scope & Agreement" },
+  { href: "/client/agreement", label: "Agreement", icon: ShieldCheck, group: "Scope & Agreement" },
+  { href: "/client/updates", label: "What Changed", icon: Activity, group: "Scope & Agreement" },
 ] as const;
+
+const CLIENT_GROUPS = ["Workspace", "Discovery", "Scope & Agreement"] as const;
 
 function statusLabel(status?: InterviewStatus | null): { text: string; dot: string } {
   switch (status) {
@@ -171,45 +173,59 @@ export function ClientSidebar({
           </div>
         ) : null}
 
-        <nav aria-label="Client portal navigation" className="space-y-1">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const href = selectedProjectId
-              ? `${item.href}?projectId=${encodeURIComponent(selectedProjectId)}`
-              : item.href;
-            const active =
-              pathname === item.href || (item.href === "/client/interview" && pathname === "/client/summary");
+        <nav aria-label="Client portal navigation" className="space-y-3">
+          {CLIENT_GROUPS.map((group) => {
+            const items = navItems.filter((item) => item.group === group);
             return (
-              <Link
-                key={item.href}
-                href={href}
-                {...(onNavigate ? { onClick: onNavigate } : {})}
-                title={collapsed ? item.label : undefined}
-                aria-label={item.label}
-                aria-current={active ? "page" : undefined}
-                className={cn(
-                  "group flex items-center rounded-[10px] py-2 text-[13px] font-medium transition-all",
-                  collapsed ? "justify-center px-0" : "justify-between px-2.5",
-                  active
-                    ? "border border-white/95 bg-white/92 font-semibold text-[#0F172A] shadow-[0_4px_14px_-4px_rgba(79,70,229,0.18)]"
-                    : "border border-transparent text-[#64748B] hover:bg-white/65 hover:text-[#0f172a]",
-                )}
-              >
-                <span className={cn("flex items-center", collapsed ? "" : "gap-2.5 min-w-0")}>
-                  <Icon
-                    className={cn(
-                      "h-4 w-4 shrink-0 transition-colors",
-                      active ? "text-[#4F46E5]" : "text-[#64748b] group-hover:text-[#2563EB]",
-                    )}
-                  />
-                  {!collapsed ? <span className="truncate">{item.label}</span> : null}
-                </span>
-                {!collapsed && "showBadge" in item && item.showBadge && actionCount > 0 ? (
-                  <span className="rounded-full bg-[#4F46E5] px-2 py-0.5 text-[10.5px] font-bold text-white">
-                    {actionCount}
-                  </span>
+              <div key={group}>
+                {!collapsed ? (
+                  <p className="mb-1 px-2.5 text-[10px] font-bold tracking-[0.12em] text-[#64748b]/90 uppercase">
+                    {group}
+                  </p>
                 ) : null}
-              </Link>
+                <div className="space-y-0.5">
+                  {items.map((item) => {
+                    const Icon = item.icon;
+                    const href = selectedProjectId
+                      ? `${item.href}?projectId=${encodeURIComponent(selectedProjectId)}`
+                      : item.href;
+                    const active =
+                      pathname === item.href || (item.href === "/client/interview" && pathname === "/client/summary");
+                    return (
+                      <Link
+                        key={item.href}
+                        href={href}
+                        {...(onNavigate ? { onClick: onNavigate } : {})}
+                        title={collapsed ? item.label : undefined}
+                        aria-label={item.label}
+                        aria-current={active ? "page" : undefined}
+                        className={cn(
+                          "group flex items-center rounded-[10px] py-1.5 text-[13px] font-medium transition-all",
+                          collapsed ? "justify-center px-0" : "justify-between px-2.5",
+                          active
+                            ? "border border-white/95 bg-white/92 font-semibold text-[#0F172A] shadow-[0_4px_14px_-4px_rgba(79,70,229,0.18)]"
+                            : "border border-transparent text-[#64748B] hover:bg-white/65 hover:text-[#0f172a]",
+                        )}
+                      >
+                        <span className={cn("flex items-center", collapsed ? "" : "gap-2.5 min-w-0")}>
+                          <Icon
+                            className={cn(
+                              "h-4 w-4 shrink-0 transition-colors",
+                              active ? "text-[#4F46E5]" : "text-[#64748b] group-hover:text-[#2563EB]",
+                            )}
+                          />
+                          {!collapsed ? <span className="truncate">{item.label}</span> : null}
+                        </span>
+                        {!collapsed && "showBadge" in item && item.showBadge && actionCount > 0 ? (
+                          <span className="rounded-full bg-[#4F46E5] px-2 py-0.5 text-[10.5px] font-bold text-white">
+                            {actionCount}
+                          </span>
+                        ) : null}
+                      </Link>
+                    );
+                  })}
+                </div>
+              </div>
             );
           })}
         </nav>

@@ -562,7 +562,6 @@ export function DashboardWorkspaceClient() {
             }
           />
         </div>
-        <DeveloperConnectionRequestsPanel onChanged={() => loadWorkspaceData()} />
         <DashboardOverview
           user={user}
           isDemoWorkspace={isDemoWorkspace}
@@ -571,6 +570,9 @@ export function DashboardWorkspaceClient() {
           telegramConnectionsByProject={telegramConnectionsByProject}
           requirementChanges={requirementChanges}
           selectedProjectId={selectedProjectId}
+          pendingRequestsSlot={
+            <DeveloperConnectionRequestsPanel compactPendingOnly onChanged={() => loadWorkspaceData()} />
+          }
           onSelectProject={(id) => {
             setSelectedProjectId(id);
             setStoredDeveloperProjectId(id);

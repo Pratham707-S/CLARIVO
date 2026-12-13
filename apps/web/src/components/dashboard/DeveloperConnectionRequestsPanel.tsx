@@ -7,8 +7,10 @@ import { createIdempotencyKey } from "@/lib/client/intake-session-store";
 
 export function DeveloperConnectionRequestsPanel({
   onChanged,
+  compactPendingOnly = false,
 }: {
   onChanged?: () => Promise<void> | void;
+  compactPendingOnly?: boolean;
 } = {}) {
   const [requests, setRequests] = useState<
     Array<{
@@ -161,7 +163,12 @@ export function DeveloperConnectionRequestsPanel({
 
   const pending = requests.filter((request) => request.status === "PENDING");
   const outgoingPending = outgoingRequests.filter((item) => item.status === "PENDING");
-  const showExpandedAccess = showAccessTools || pending.length > 0 || outgoingPending.length > 0;
+
+  if (compactPendingOnly && (!loaded || (pending.length === 0 && outgoingPending.length === 0 && !justAcceptedName && !error))) {
+    return null;
+  }
+
+  const showExpandedAccess = !compactPendingOnly && (showAccessTools || pending.length > 0 || outgoingPending.length > 0);
   return (
     <section className="mb-4 rounded-2xl border border-indigo-200/80 bg-indigo-50/70 px-4 py-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -174,7 +181,7 @@ export function DeveloperConnectionRequestsPanel({
             </span>
           ) : null}
         </div>
-        {projects.length > 0 && pending.length === 0 && outgoingPending.length === 0 ? (
+        {!compactPendingOnly && projects.length > 0 && pending.length === 0 && outgoingPending.length === 0 ? (
           <button
             type="button"
             onClick={() => setShowAccessTools((prev) => !prev)}

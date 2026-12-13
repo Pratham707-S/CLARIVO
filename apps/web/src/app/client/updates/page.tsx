@@ -180,6 +180,8 @@ export default function ClientUpdatesPage() {
           }
           primaryActionHref={`/client/agreement${selectedProjectId ? `?projectId=${encodeURIComponent(selectedProjectId)}` : ""}`}
           primaryActionLabel="Open Agreement"
+          secondaryActionHref={`/client/dashboard${selectedProjectId ? `?projectId=${encodeURIComponent(selectedProjectId)}` : ""}#project-conversation`}
+          secondaryActionLabel="Message Developer"
         />
         {selectedProjectId ? (
           <ScopeChangePanel

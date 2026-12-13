@@ -402,11 +402,13 @@ export default function ClientDashboardPage() {
         </div>
 
         {user ? (
-          <ProjectConversationPanel
-            projectId={selectedProjectId ?? intakeSession?.projectId ?? null}
-            currentUserId={user.id}
-            currentRole="CLIENT"
-          />
+          <div id="project-conversation">
+            <ProjectConversationPanel
+              projectId={selectedProjectId ?? intakeSession?.projectId ?? null}
+              currentUserId={user.id}
+              currentRole="CLIENT"
+            />
+          </div>
         ) : null}
       </div>
     </ClientShell>

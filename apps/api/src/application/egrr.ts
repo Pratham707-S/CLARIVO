@@ -21,7 +21,7 @@ export async function reviseRequirement(
   input: {
     projectId: string;
     requirementId: string;
-    userId: string;
+    userId: string | null;
     revision: RequirementRevision;
     transaction?: Tx;
   },
@@ -113,7 +113,11 @@ export async function reviseRequirement(
       throw new AppError("PROJECT_UPDATE_CONFLICT", "The project changed at the same time. Refresh and retry.", 409);
     throw error;
   }
-  if (!input.transaction) await recomputeBlockers(prisma, { projectId: input.projectId, userId: input.userId });
+  if (!input.transaction)
+    await recomputeBlockers(prisma, {
+      projectId: input.projectId,
+      ...(input.userId ? { userId: input.userId } : {}),
+    });
   return result;
 }
 
@@ -132,7 +136,7 @@ export async function reviewRequirement(
     reason?: string;
   },
 ) {
-  return prisma.$transaction(async (transaction) => {
+  const result = await prisma.$transaction(async (transaction) => {
     const current = await transaction.requirement.findFirst({
       where: { id: input.requirementId, projectId: input.projectId },
       include: { evidence: { where: { version: input.expectedVersion } }, conflicts: { where: { status: "OPEN" } } },
@@ -163,6 +167,10 @@ export async function reviewRequirement(
     });
     if (updated.count !== 1)
       throw new AppError("REQUIREMENT_VERSION_CONFLICT", "The requirement changed before your review was saved.", 409);
+    await transaction.requirementVersion.updateMany({
+      where: { requirementId: input.requirementId, version: current.version },
+      data: { approvalStatus: input.decision, decision: input.decision },
+    });
     const requirement = await transaction.requirement.findUniqueOrThrow({ where: { id: input.requirementId } });
     await transaction.auditEvent.create({
       data: {
@@ -174,6 +182,10 @@ export async function reviewRequirement(
     });
     return { requirement, evidence: current.evidence };
   });
+  // A review changes whether the requirement contributes a blocker. Reconcile
+  // immediately so clients do not have to rerun AI analysis to see the result.
+  await recomputeBlockers(prisma, { projectId: input.projectId, userId: input.userId });
+  return result;
 }
 
 export async function updateClarification(
@@ -412,9 +424,10 @@ export async function recomputeBlockers(prisma: PrismaClient, input: { projectId
     const blockers = [];
     for (const requirement of requirements)
       if (
-        requirement.classification === "MISSING" ||
-        requirement.classification === "UNCLEAR" ||
-        requirement.validationStatus === "INVALID"
+        requirement.approvalStatus !== "REJECTED" &&
+        (requirement.classification === "MISSING" ||
+          requirement.classification === "UNCLEAR" ||
+          requirement.validationStatus === "INVALID")
       )
         blockers.push({
           projectId: input.projectId,

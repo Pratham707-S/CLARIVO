@@ -106,4 +106,18 @@ describe("execution handover validation", () => {
     uncovered.milestones[0]!.requirementReferences = ["req-1"];
     expect(validateExecutionPlanOutput(ExecutionPlanGeneratedSchema.parse(uncovered), refs, [])).toHaveLength(1);
   });
+
+  it.each([
+    ["Do not include native mobile apps.", "Implement native mobile apps for the project."],
+    ["No online payments.", "Build online payments for the project."],
+    ["Exclude delivery functionality.", "Implement delivery functionality for the project."],
+    ["We only support pickup.", "Implement delivery functionality for the project."],
+    ["Mobile applications are out of scope.", "Develop mobile applications for the project."],
+  ])("rejects execution tasks that implement explicit exclusion: %s", (exclusion, description) => {
+    const plan = validPlan();
+    plan.tasks[0]!.description = description;
+    expect(() => validateExecutionPlanOutput(ExecutionPlanGeneratedSchema.parse(plan), refs, [exclusion])).toThrow(
+      /explicit project exclusion/,
+    );
+  });
 });

@@ -69,6 +69,7 @@ export function demoRouter(dependencies: { prisma: PrismaClient; secureCookies: 
           result.sessionToken,
           randomBytes(32).toString("base64url"),
           dependencies.secureCookies,
+          true,
         );
         response.json({
           ok: true,
@@ -99,6 +100,7 @@ export function demoRouter(dependencies: { prisma: PrismaClient; secureCookies: 
           result.sessionToken,
           randomBytes(32).toString("base64url"),
           dependencies.secureCookies,
+          true,
         );
         response.json({
           ok: true,
@@ -162,6 +164,7 @@ export function demoRouter(dependencies: { prisma: PrismaClient; secureCookies: 
         result.sessionToken,
         randomBytes(32).toString("base64url"),
         dependencies.secureCookies,
+        Boolean(pairToken || existingDemoTag),
       );
       response.status(200).json({
         demo: true,

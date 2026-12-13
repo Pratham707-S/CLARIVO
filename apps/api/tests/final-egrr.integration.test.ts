@@ -228,7 +228,7 @@ describe("final EGRR persistence verification", () => {
       where: { id: requirementId },
       include: { versions: { orderBy: { version: "asc" } }, evidence: true },
     });
-    expect(persisted.versions.map((version) => version.approvalStatus)).toEqual(["PENDING", "PENDING"]);
+    expect(persisted.versions.map((version) => version.approvalStatus)).toEqual(["APPROVED", "PENDING"]);
     expect(persisted.versions.at(-1)?.approvalStatus).toBe("PENDING");
     expect(persisted.evidence.some((item) => item.quotation === initialBudget)).toBe(true);
     expect(persisted.evidence.some((item) => item.quotation === responseText)).toBe(true);

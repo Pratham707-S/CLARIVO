@@ -74,8 +74,11 @@ export function DashboardWorkspaceClient() {
       const { projects: fetchedProjects } = await clarivoApi.projects.list(signal);
       setProjects(fetchedProjects);
       setSelectedProjectId((prev) => {
+        const urlProjectId =
+          typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("projectId") : null;
         const stored = getStoredDeveloperProjectId();
         const next =
+          (urlProjectId && fetchedProjects.some((p) => p.id === urlProjectId) ? urlProjectId : null) ??
           (prev && fetchedProjects.some((p) => p.id === prev) ? prev : null) ??
           (stored && fetchedProjects.some((p) => p.id === stored) ? stored : null) ??
           fetchedProjects[0]?.id ??
@@ -300,6 +303,12 @@ export function DashboardWorkspaceClient() {
     try {
       const { project } = await clarivoApi.projects.create(trimmed, makeIdempotencyKey("proj"));
       setSelectedProjectId(project.id);
+      setStoredDeveloperProjectId(project.id);
+      if (typeof window !== "undefined" && new URLSearchParams(window.location.search).has("projectId")) {
+        const nextParams = new URLSearchParams(window.location.search);
+        nextParams.set("projectId", project.id);
+        window.history.replaceState({}, "", `${window.location.pathname}?${nextParams.toString()}`);
+      }
       reportProjectContext(project.id, project.name);
       markActionCorroborated("step-03", `Created ${project.name}`);
       if (typeof window !== "undefined") {
@@ -462,7 +471,18 @@ export function DashboardWorkspaceClient() {
           telegramConnectionsByProject={telegramConnectionsByProject}
           requirementChanges={requirementChanges}
           selectedProjectId={selectedProjectId}
-          onSelectProject={setSelectedProjectId}
+          onSelectProject={(id) => {
+            setSelectedProjectId(id);
+            setStoredDeveloperProjectId(id);
+            if (typeof window !== "undefined") {
+              if (new URLSearchParams(window.location.search).has("projectId")) {
+                const nextParams = new URLSearchParams(window.location.search);
+                nextParams.set("projectId", id);
+                window.history.replaceState({}, "", `${window.location.pathname}?${nextParams.toString()}`);
+              }
+              window.dispatchEvent(new CustomEvent("clarivo:demo-project-updated"));
+            }
+          }}
           searchQuery={searchQuery}
           loadingData={loadingData}
           workspaceTab={workspaceTab}

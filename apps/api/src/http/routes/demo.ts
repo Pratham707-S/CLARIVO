@@ -199,22 +199,17 @@ export function demoRouter(dependencies: { prisma: PrismaClient; secureCookies: 
       let project: { id: string; name: string } | null = null;
       let pairedPath: string | null = null;
       if (tag) {
-        const clientUser = await dependencies.prisma.user.findUnique({
-          where: { email: `judge-client-${tag}@demo.clarivo.invalid` },
-          select: { id: true },
+        project = await dependencies.prisma.project.findFirst({
+          where: { members: { some: { userId: request.user.id } } },
+          orderBy: { createdAt: "desc" },
+          select: { id: true, name: true },
         });
-        if (clientUser) {
-          project = await dependencies.prisma.project.findFirst({
-            where: { clientOwnerId: clientUser.id },
-            orderBy: { createdAt: "desc" },
-            select: { id: true, name: true },
-          });
-        }
         const pair = await issueDemoSandboxPairToken(dependencies.prisma, request.user.email, request.user.id);
+        const targetProjectId = project?.id ?? pair.projectId;
         pairedPath =
           request.user.role === "DEVELOPER"
-            ? `/client/intake?projectId=${encodeURIComponent(pair.projectId)}&demoPair=${encodeURIComponent(pair.pairToken)}&demoRole=client`
-            : `/dashboard?demoPair=${encodeURIComponent(pair.pairToken)}&demoRole=developer`;
+            ? `/client/intake?projectId=${encodeURIComponent(targetProjectId)}&demoPair=${encodeURIComponent(pair.pairToken)}&demoRole=client`
+            : `/dashboard?projectId=${encodeURIComponent(targetProjectId)}&demoPair=${encodeURIComponent(pair.pairToken)}&demoRole=developer`;
       }
       response.json({
         active: true,

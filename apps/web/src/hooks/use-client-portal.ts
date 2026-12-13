@@ -193,10 +193,18 @@ export function useClientPortalData(): ClientPortalState {
       const allProjects = listResult.value.projects;
       setProjects(allProjects);
 
-      const activeId =
-        preferredProjectId && allProjects.some((p) => p.id === preferredProjectId)
-          ? preferredProjectId
-          : (allProjects[0]?.id ?? null);
+      if (preferredProjectId && !allProjects.some((p) => p.id === preferredProjectId)) {
+        setSelectedProjectId(null);
+        setClientView(null);
+        setActions([]);
+        setError(
+          "This project is not linked to this client account yet. Connect or invite the client from the Developer Portal, or choose an authorized project.",
+        );
+        setLoading(false);
+        return;
+      }
+
+      const activeId = preferredProjectId ?? allProjects[0]?.id ?? null;
 
       setSelectedProjectId(activeId);
 

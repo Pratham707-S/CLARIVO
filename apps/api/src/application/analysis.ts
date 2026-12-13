@@ -338,12 +338,6 @@ async function persistAnalysis(
       });
       const createdRequirements = [];
       for (const candidate of output.requirements) {
-        const proposedRevision = intelligence.contradictions.find(
-          (relation) =>
-            relation.kind === "REVISION" &&
-            relation.proposedDescription &&
-            relation.proposedDescription.trim() === candidate.description.trim(),
-        );
         const normalizedEvidence = candidate.evidence.map((evidence) =>
           resolveEvidenceOffsets(
             evidence,
@@ -358,6 +352,20 @@ async function persistAnalysis(
           ),
         );
         const validEvidence = validations.filter((item) => item.status === "VALID");
+        const candidateSourceIds = new Set(
+          normalizedEvidence.flatMap((evidence, index) =>
+            validations[index]?.status === "VALID" ? [evidence.sourceMessageId] : [],
+          ),
+        );
+        const matchingRevisions = intelligence.contradictions.filter(
+          (relation) =>
+            relation.kind === "REVISION" &&
+            relation.proposedDescription &&
+            candidateSourceIds.has(relation.sourceMessageId) &&
+            (relation.proposedDescription.trim() === candidate.description.trim() ||
+              isSemanticallySimilar(relation.proposedDescription, candidate.description)),
+        );
+        const proposedRevision = matchingRevisions.length === 1 ? matchingRevisions[0] : undefined;
         const clientUnresolvedDecisions = candidate.unresolvedDecisions.filter(
           (decision) =>
             !isDeveloperOwnedTechnicalDecision(decision) &&
@@ -615,16 +623,26 @@ async function persistAnalysis(
           select: { description: true },
         }),
       ]);
-      const prioritizedQuestions = output.clarificationQuestions.map((question) => ({
-        ...question,
-        priority: prioritizeClarification(
-          question.question,
-          question.priority,
-          intelligence,
-          allProjectRequirements,
-          allProjectConflicts,
-        ),
-      }));
+      const revisionSubjects = intelligence.contradictions
+        .filter((relation) => relation.kind === "REVISION" && relation.proposedDescription)
+        .map((relation) => {
+          const previous = currentRequirements.find((requirement) => requirement.id === relation.requirementId);
+          return `${previous?.description ?? ""} ${relation.proposedDescription ?? ""}`.trim();
+        });
+      const prioritizedQuestions = output.clarificationQuestions
+        .filter(
+          (question) => !revisionSubjects.some((subject) => isSemanticallySimilarQuestion(question.question, subject)),
+        )
+        .map((question) => ({
+          ...question,
+          priority: prioritizeClarification(
+            question.question,
+            question.priority,
+            intelligence,
+            allProjectRequirements,
+            allProjectConflicts,
+          ),
+        }));
       const filteredClarifications = filterNewClarifications(
         prioritizedQuestions.filter((q) => !isDeveloperOwnedTechnicalDecision(q.question)),
         existingClarifications,
@@ -684,6 +702,60 @@ async function persistAnalysis(
       if (decisionClarifications.length > 0) {
         await transaction.clarification.createMany({ data: decisionClarifications });
       }
+      // Every persisted contradiction needs an actionable client decision, even
+      // when Gemini emits the conflict signal but omits clarificationQuestions.
+      const persistedConflicts = await transaction.requirementConflict.findMany({
+        where: { projectId, status: "OPEN" },
+        include: {
+          firstMessage: { select: { content: true } },
+          secondMessage: { select: { content: true } },
+        },
+      });
+      const openClarificationsForConflicts = await transaction.clarification.findMany({
+        where: { projectId, status: "OPEN" },
+        select: { id: true, question: true, requirementId: true },
+      });
+      const conflictClarifications: Array<{
+        projectId: string;
+        analysisRunId: string;
+        requirementId: string | null;
+        question: string;
+        priority: "HIGH";
+      }> = [];
+      for (const conflict of persistedConflicts) {
+        const question = `These client statements conflict: “${truncateEvidence(conflict.firstMessage.content)}” and “${truncateEvidence(conflict.secondMessage.content)}”. Which rule should the project follow?`;
+        const allOpenConflictClarifications = [...openClarificationsForConflicts, ...conflictClarifications];
+        const covering =
+          allOpenConflictClarifications.find(
+            (item) =>
+              item.requirementId === conflict.requirementId && /^please clarify or decide:/i.test(item.question),
+          ) ??
+          allOpenConflictClarifications.find((item) =>
+            hasConflictQuestionOverlap(item.question, conflict.firstMessage.content, conflict.secondMessage.content),
+          ) ??
+          allOpenConflictClarifications.find(
+            (item) =>
+              (item.requirementId === conflict.requirementId &&
+                isSemanticallySimilarQuestion(item.question, question)) ||
+              isSemanticallySimilarQuestion(item.question, conflict.description),
+          );
+        if (covering) {
+          if ("id" in covering)
+            await transaction.clarification.update({
+              where: { id: covering.id },
+              data: { question, priority: "HIGH", requirementId: conflict.requirementId },
+            });
+        } else
+          conflictClarifications.push({
+            projectId,
+            analysisRunId: runId,
+            requirementId: conflict.requirementId,
+            question,
+            priority: "HIGH",
+          });
+      }
+      if (conflictClarifications.length > 0)
+        await transaction.clarification.createMany({ data: conflictClarifications });
       const [existingDraft, latestMessages, latestClarifications] = await Promise.all([
         transaction.briefDraft.findUnique({ where: { projectId } }),
         transaction.sourceMessage.findMany({ where: { projectId }, orderBy: { createdAt: "asc" } }),
@@ -824,7 +896,7 @@ async function validateAndPersistIntelligence(
   const [requirements, dependencies, plans] = await Promise.all([
     transaction.requirement.findMany({
       where: { projectId },
-      include: { evidence: { where: { validationStatus: "VALID" } } },
+      include: { evidence: true },
     }),
     transaction.requirementDependency.findMany({
       where: { projectId },
@@ -844,10 +916,21 @@ async function validateAndPersistIntelligence(
   for (const relation of proposed.contradictions) {
     const requirement = requirementById.get(relation.requirementId);
     if (!requirement || !hasExactEvidence(relation.sourceMessageId, relation.evidenceQuotation)) continue;
-    contradictions.push(relation);
-    if (relation.kind !== "CONTRADICTION") continue;
+    // Model labels cannot turn an unmarked new policy into an approved
+    // replacement. Preserve it as a conflict unless the source message
+    // explicitly signals a correction or replacement.
+    const sourceText = messageById.get(relation.sourceMessageId)?.content ?? relation.evidenceQuotation;
+    const normalizedRelation =
+      relation.kind === "REVISION" && !hasExplicitRevisionCue(sourceText)
+        ? { ...relation, kind: "CONTRADICTION" as const }
+        : relation;
+    contradictions.push(normalizedRelation);
+    if (normalizedRelation.kind !== "CONTRADICTION") continue;
     const priorEvidence = requirement.evidence.find(
-      (evidence) => evidence.version === requirement.version && evidence.sourceMessageId !== relation.sourceMessageId,
+      (evidence) =>
+        evidence.version === requirement.version &&
+        evidence.sourceMessageId !== relation.sourceMessageId &&
+        hasExactEvidence(evidence.sourceMessageId, evidence.quotation),
     );
     if (!priorEvidence) continue;
     const pair = [priorEvidence.sourceMessageId, relation.sourceMessageId].sort();
@@ -855,6 +938,10 @@ async function validateAndPersistIntelligence(
     const existing = await transaction.requirementConflict.findFirst({
       where: { projectId, firstMessageId, secondMessageId, requirementId: requirement.id },
     });
+    // Re-analysis can return a stale contradiction signal after the client has
+    // resolved that exact pair. Do not reopen the authoritative requirement;
+    // a new conflicting message produces a different pair and is still gated.
+    if (existing?.status === "RESOLVED") continue;
     if (!existing)
       await transaction.requirementConflict.create({
         data: {
@@ -960,6 +1047,17 @@ async function validateAndPersistIntelligence(
   });
   const facts = proposed.facts.filter((fact) => hasExactEvidence(fact.sourceMessageId, fact.evidenceQuotation));
   return { contradictions, dependencies: acceptedDependencies, scopeImpacts, facts };
+}
+
+function hasExplicitRevisionCue(text: string): boolean {
+  return /\b(?:actually|instead|replace(?:d|ment)?|change(?:d)?\s+(?:the\s+)?(?:rule|policy|requirement)?\s*(?:to|with)|update(?:d)?\s+(?:the\s+)?(?:rule|policy|requirement)?|correction|no\s+longer|rather\s+than|from\s+now\s+on|going\s+forward|make\s+that|switch\s+to|the\s+new\s+(?:rule|policy)\s+is)\b/i.test(
+    text,
+  );
+}
+
+function truncateEvidence(text: string, maximum = 180): string {
+  const normalized = text.replace(/\s+/g, " ").trim();
+  return normalized.length <= maximum ? normalized : `${normalized.slice(0, maximum - 1)}…`;
 }
 
 async function materializeRequirementDependencies(
@@ -1237,6 +1335,17 @@ function tokenizeDescription(value: string): Set<string> {
       .map((token) => synonyms[token] ?? token)
       .filter((token) => token.length > 2 && !stopWords.has(token)),
   );
+}
+
+function hasConflictQuestionOverlap(question: string, firstEvidence: string, secondEvidence: string): boolean {
+  const questionTokens = tokenizeDescription(question);
+  const evidenceTokens = new Set([...tokenizeDescription(firstEvidence), ...tokenizeDescription(secondEvidence)]);
+  let overlap = 0;
+  for (const token of questionTokens) {
+    if (evidenceTokens.has(token)) overlap += 1;
+    if (overlap >= 2) return true;
+  }
+  return false;
 }
 
 export function isCompoundRedundantCandidate(

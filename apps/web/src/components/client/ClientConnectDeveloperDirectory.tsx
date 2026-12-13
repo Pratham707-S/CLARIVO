@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Loader2, Users } from "lucide-react";
 import { ClientShell } from "@/components/client/ClientShell";
@@ -78,8 +79,14 @@ export function ClientConnectDeveloperDirectory() {
             <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Loading your projects…
           </div>
         ) : error ? (
-          <GlassCard className="p-5" role="alert">
+          <GlassCard className="flex flex-wrap items-center justify-between gap-3 p-5" role="alert">
             <p className="text-sm text-rose-700">{error}</p>
+            <Link
+              href="/login?next=/client/connect-developer"
+              className="inline-flex items-center rounded-full bg-[linear-gradient(135deg,#2563EB_0%,#7047EB_100%)] px-4 py-1.5 text-xs font-semibold text-white"
+            >
+              Sign In
+            </Link>
           </GlassCard>
         ) : (
           <div className="space-y-3">

@@ -31,6 +31,7 @@ import {
 import { DashboardBackground } from "@/components/dashboard/DashboardBackground";
 import { GradientButton } from "@/components/dashboard/glass-primitives";
 import { ClientSidebar } from "@/components/client/ClientSidebar";
+import { DemoRoleSwitcher } from "@/components/demo/DemoRoleSwitcher";
 import { MarkdownMessage } from "@/components/client/MarkdownMessage";
 import { publicIntakeApi } from "@/lib/api/intake-endpoints";
 import { clarivoApi, type ProjectSummary } from "@/lib/api/endpoints";
@@ -1362,9 +1363,26 @@ export default function ClientInterviewPage() {
                       <span className="font-semibold text-[#1e293b]">Finish Discovery</span> prepares your summary &amp; brief.
                     </div>
                     <AnimatePresence initial={false}>
-                      {messages.map((msg) => {
+                      {messages.map((msg, msgIndex) => {
                         const isClient = msg.role === "CLIENT";
                         const delivery = messageStatusMap[msg.id];
+                        const activeQuestionText =
+                          session?.currentQuestion && session.status === "ACTIVE" && !sending && !locallyPaused
+                            ? session.currentQuestion.question.trim()
+                            : "";
+                        const isLastAssistantBubble = !isClient && msgIndex === messages.length - 1;
+                        let renderedAssistantContent = msg.content;
+                        if (isLastAssistantBubble && activeQuestionText) {
+                          const trimmed = renderedAssistantContent.trim();
+                          if (trimmed === activeQuestionText) {
+                            return null;
+                          }
+                          if (trimmed.endsWith(activeQuestionText)) {
+                            renderedAssistantContent = trimmed
+                              .slice(0, trimmed.length - activeQuestionText.length)
+                              .trim();
+                          }
+                        }
                         if (isClient) {
                           return (
                             <motion.div
@@ -1417,7 +1435,7 @@ export default function ClientInterviewPage() {
                                   })}
                                 </span>
                               </div>
-                              <MarkdownMessage content={msg.content} stream={msg.id === latestStreamedId} />
+                              <MarkdownMessage content={renderedAssistantContent} stream={msg.id === latestStreamedId} />
                             </div>
                           </motion.div>
                         );
@@ -1698,6 +1716,7 @@ export default function ClientInterviewPage() {
           </section>
         </div>
       </div>
+      <DemoRoleSwitcher />
     </div>
   );
 }

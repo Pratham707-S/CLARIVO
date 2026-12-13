@@ -25,6 +25,7 @@ import { ClientShell } from "@/components/client/ClientShell";
 import { ClientStepGuide } from "@/components/client/ClientStepGuide";
 import { GlassCard, GradientButton } from "@/components/dashboard/glass-primitives";
 import { useClientPortalData } from "@/hooks/use-client-portal";
+import { computeClientOpenCounts, sanitizeClientFacingText } from "@/lib/client/clarification-counts";
 import {
   clientAuthenticatedApi,
   type ClientRequirement,
@@ -91,9 +92,9 @@ export default function ClientRequirementsPage() {
   const totalCount = requirements.length;
   const confirmedCount = requirements.filter((r) => r.classification === "CONFIRMED").length;
   const developerReviewedCount = requirements.filter((r) => r.approvalStatus === "APPROVED").length;
-  const unresolvedCount = requirements.filter(
-    (r) => r.classification === "UNCLEAR" || r.classification === "MISSING",
-  ).length;
+  const openCounts = computeClientOpenCounts(clientView, actions, selectedProjectId);
+  const unresolvedCount = openCounts.openQuestionsCount;
+  const totalNextStepsCount = openCounts.totalNextStepsCount;
   const suggestedCount = requirements.filter((r) => r.classification === "SUGGESTED").length;
   const excludedCount = requirements.filter((r) => isExcludedOrFuture(r.description)).length;
 
@@ -203,7 +204,7 @@ export default function ClientRequirementsPage() {
       subtitle="Browse, search, and inspect confirmed requirements and supporting evidence."
       projectName={activeProjectName}
       interviewStatus={activeStatus}
-      actionCount={actions.length}
+      actionCount={totalNextStepsCount}
       projects={projects}
       selectedProjectId={selectedProjectId}
       onSelectProject={setSelectedProjectId}
@@ -594,7 +595,8 @@ function ClientRequirementInspector({
 
       {requirement.unresolvedDecisions && requirement.unresolvedDecisions.length > 0 ? (
         <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-3 text-[12px] text-amber-900">
-          <strong>Unresolved decisions:</strong> {requirement.unresolvedDecisions.join(" · ")}
+          <strong>Unresolved decisions:</strong>{" "}
+          {requirement.unresolvedDecisions.map((item) => sanitizeClientFacingText(item)).join(" · ")}
         </div>
       ) : null}
     </GlassCard>

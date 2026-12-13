@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -75,6 +75,38 @@ export function ClientSidebar({
   const pathname = usePathname();
   const router = useRouter();
   const [signingOut, setSigningOut] = useState(false);
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null);
+  const [connectedDeveloperLabel, setConnectedDeveloperLabel] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    void clarivoApi.auth
+      .me()
+      .then(async (me) => {
+        if (!alive) return;
+        setIsAuthenticated(Boolean(me.user));
+        if (me.user?.role === "CLIENT") {
+          const { connections } = await clarivoApi.connections.clientDeveloperConnections().catch(() => ({ connections: [] }));
+          if (!alive) return;
+          const match = connections[0];
+          if (match) {
+            const devName = match.developer.name?.trim() || match.developer.workspaceHandle || "your developer";
+            const ws = match.developer.workspaceName?.trim();
+            setConnectedDeveloperLabel(ws ? `${devName} (${ws})` : devName);
+          } else {
+            setConnectedDeveloperLabel(null);
+          }
+        }
+      })
+      .catch(() => {
+        if (!alive) return;
+        setIsAuthenticated(false);
+        setConnectedDeveloperLabel(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [selectedProjectId]);
 
   async function handleSignOut() {
     if (signingOut) return;
@@ -193,23 +225,29 @@ export function ClientSidebar({
             <p className="mt-1 text-[11px] leading-snug text-[#475569]">
               Your developer reviews confirmed requirements and shares the final agreement here.
             </p>
-            <p className="mt-2 text-[11px] text-[#64748B]">Once connected, your developer will appear here.</p>
+            <p className="mt-2 text-[11px] text-[#64748B]">
+              {connectedDeveloperLabel
+                ? `Connected with ${connectedDeveloperLabel}.`
+                : "Once connected, your developer will appear here."}
+            </p>
           </div>
         ) : null}
 
-        <button
-          type="button"
-          onClick={() => void handleSignOut()}
-          disabled={signingOut}
-          title="Sign Out"
-          aria-label="Sign Out"
-          className={cn(
-            "flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-[10px] border border-[#e2e8f0] bg-white/75 px-2.5 py-2 text-[12px] font-semibold text-[#475569] transition hover:border-rose-200 hover:bg-rose-50/70 hover:text-rose-700 disabled:opacity-60",
-          )}
-        >
-          <LogOut className="h-3.5 w-3.5 shrink-0" />
-          {!collapsed ? <span>{signingOut ? "Signing out..." : "Sign Out"}</span> : null}
-        </button>
+        {isAuthenticated ? (
+          <button
+            type="button"
+            onClick={() => void handleSignOut()}
+            disabled={signingOut}
+            title="Sign Out"
+            aria-label="Sign Out"
+            className={cn(
+              "flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-[10px] border border-[#e2e8f0] bg-white/75 px-2.5 py-2 text-[12px] font-semibold text-[#475569] transition hover:border-rose-200 hover:bg-rose-50/70 hover:text-rose-700 disabled:opacity-60",
+            )}
+          >
+            <LogOut className="h-3.5 w-3.5 shrink-0" />
+            {!collapsed ? <span>{signingOut ? "Signing out..." : "Sign Out"}</span> : null}
+          </button>
+        ) : null}
       </div>
     </aside>
   );

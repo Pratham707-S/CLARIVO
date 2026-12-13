@@ -24,6 +24,7 @@ import {
 import { SystemDesignDiagram } from "@/components/blueprint/SystemDesignDiagram";
 import { GlassCard } from "@/components/dashboard/glass-primitives";
 import { useClientPortalData } from "@/hooks/use-client-portal";
+import { computeClientOpenCounts } from "@/lib/client/clarification-counts";
 import type { ClientRequirement } from "@/lib/api/client-portal";
 import type { TechnicalPlanView } from "@/lib/api/endpoints";
 import { cn } from "@/lib/utils/cn";
@@ -244,21 +245,66 @@ export default function ClientBlueprintPage() {
     }
 
     if (tab === "screens") {
-      // Role-specific screen flows derived only from matched active requirements
-      const buckets = [
-        { id: "scr-portal", role: "Customer / Member", title: "Member & Booking View", match: /book|schedule|browse|check-in|qr|profile|membership/i },
-        { id: "scr-billing", role: "Customer / Member", title: "Billing & Payments View", match: /pay|razorpay|invoice|billing|renewal|subscription/i },
-        { id: "scr-staff", role: "Staff / Specialist", title: "Trainer & Attendance View", match: /trainer|attendance|workout|session|coach/i },
-        { id: "scr-admin", role: "Owner / Admin", title: "Branch & Operations Dashboard", match: /dashboard|branch|admin|owner|report|analytics|reminder/i },
-      ];
-      const matchedScreens = buckets
-        .map((b) => ({ ...b, items: activeRequirements.filter((r) => b.match.test(r.description)) }))
-        .filter((b) => b.items.length > 0);
+      const planModules = Array.isArray(approvedPlan?.recommendations.modules)
+        ? (approvedPlan.recommendations.modules as Array<{ name: string; recommendation: string }>)
+        : [];
+      if (planModules.length > 0) {
+        const nodes: Node<ClientGraphNodeData>[] = planModules.map((mod, idx) => {
+          const keywords = mod.name
+            .toLowerCase()
+            .split(/[^a-z0-9]+/)
+            .filter((word) => word.length >= 4);
+          const linked = activeRequirements.filter((r) =>
+            keywords.some((kw) => r.description.toLowerCase().includes(kw)),
+          );
+          const id = `scr-mod-${idx}`;
+          details.set(id, {
+            title: mod.name,
+            subtitle: `Project Screen · ${mod.recommendation || "Approved module"}`,
+            ...(linked[0] ? { req: linked[0] } : {}),
+            deps: linked.length > 0 ? linked.slice(0, 6).map((r) => r.description) : [mod.recommendation],
+          });
+          return {
+            id,
+            type: "clientNode",
+            position: { x: (idx % 2) * 300, y: 20 + Math.floor(idx / 2) * 140 },
+            data: {
+              title: mod.name,
+              roleLabel: "Project Module",
+              badge: "Approved",
+              tone: "emerald",
+              isValidated: true,
+            },
+          };
+        });
+        return { graphNodes: nodes, graphEdges: [] as Edge[], nodeDetailMap: details };
+      }
 
-      const nodes: Node<ClientGraphNodeData>[] = matchedScreens.map((scr, idx) => {
+      const groups = [
+        {
+          id: "scr-functional",
+          role: "Core Experience",
+          title: "Primary User Workflows",
+          items: activeRequirements.filter((r) => r.category === "FUNCTIONAL"),
+        },
+        {
+          id: "scr-rules",
+          role: "Rules & Standards",
+          title: "Policies, Access & Quality",
+          items: activeRequirements.filter((r) => r.category === "NON_FUNCTIONAL"),
+        },
+        {
+          id: "scr-deliverables",
+          role: "Outputs & Handover",
+          title: "Deliverables & Milestones",
+          items: activeRequirements.filter((r) => r.category === "DELIVERABLE"),
+        },
+      ].filter((group) => group.items.length > 0);
+
+      const nodes: Node<ClientGraphNodeData>[] = groups.map((scr, idx) => {
         details.set(scr.id, {
           title: scr.title,
-          subtitle: `${scr.role} · Proposed Screen (${scr.items.length} linked features)`,
+          subtitle: `${scr.role} · Derived from ${scr.items.length} project requirements`,
           ...(scr.items[0] ? { req: scr.items[0] } : {}),
           deps: scr.items.slice(0, 6).map((r) => r.description),
         });
@@ -319,7 +365,7 @@ export default function ClientBlueprintPage() {
       subtitle="Role-based journeys, modules, and architecture on a clear light canvas"
       projectName={activeProjectName}
       interviewStatus={activeStatus}
-      actionCount={actions.length}
+      actionCount={computeClientOpenCounts(clientView, actions, selectedProjectId).totalNextStepsCount}
       projects={projects}
       selectedProjectId={selectedProjectId}
       onSelectProject={setSelectedProjectId}

@@ -17,6 +17,7 @@ import { ClientShell } from "@/components/client/ClientShell";
 import { ClientStepGuide } from "@/components/client/ClientStepGuide";
 import { GlassCard, GradientButton } from "@/components/dashboard/glass-primitives";
 import { useClientPortalData } from "@/hooks/use-client-portal";
+import { computeClientOpenCounts } from "@/lib/client/clarification-counts";
 import { clientAuthenticatedApi } from "@/lib/api/client-portal";
 import { publicIntakeApi } from "@/lib/api/intake-endpoints";
 import { ClarivoApiError } from "@/lib/api/errors";
@@ -42,42 +43,16 @@ export default function ClientActionsPage() {
     () => clientView?.requirements ?? intakeSession?.requirements ?? [],
     [clientView?.requirements, intakeSession?.requirements],
   );
-  const clarifications = clientView?.clarifications ?? [];
-  const clarificationIds = new Set(clarifications.map((item) => item.id));
-
-  const businessQuestions = useMemo(
-    () => [
-      ...clarifications.filter((c) => c.status === "OPEN"),
-      ...actions
-        .filter((action) => action.type === "ANSWER_CLARIFICATION" && !clarificationIds.has(action.sourceId))
-        .map((action) => ({
-          id: action.sourceId,
-          projectId: selectedProjectId ?? "",
-          requirementId: null,
-          question: action.description,
-          priority: "MEDIUM" as const,
-          status: "OPEN" as const,
-          answer: null,
-          createdAt: new Date(0).toISOString(),
-        })),
-    ],
-    [actions, clarificationIds, clarifications, selectedProjectId],
-  );
-
-  const deferredQuestions = useMemo(
-    () => actions.filter((action) => action.type === "REVISIT_SKIPPED_QUESTION"),
-    [actions],
-  );
-  const reviewActions = useMemo(
-    () => actions.filter((action) => action.type !== "ANSWER_CLARIFICATION" && action.type !== "REVISIT_SKIPPED_QUESTION"),
-    [actions],
-  );
+  const {
+    openBusinessQuestions: businessQuestions,
+    deferredQuestions,
+    reviewActions,
+    totalNextStepsCount: totalPendingCount,
+  } = useMemo(() => computeClientOpenCounts(clientView, actions, selectedProjectId), [actions, clientView, selectedProjectId]);
   const optionalSuggestions = useMemo(
     () => requirements.filter((r) => r.classification === "SUGGESTED"),
     [requirements],
   );
-
-  const totalPendingCount = businessQuestions.length + deferredQuestions.length + reviewActions.length;
   const qs = selectedProjectId ? `?projectId=${encodeURIComponent(selectedProjectId)}` : "";
 
   async function handleAnswerClarification(clarificationId: string) {
@@ -167,7 +142,7 @@ export default function ClientActionsPage() {
       subtitle="Clear business questions, deferred items, and approvals waiting for your input"
       projectName={activeProjectName}
       interviewStatus={activeStatus}
-      actionCount={actions.length}
+      actionCount={totalPendingCount}
       projects={projects}
       selectedProjectId={selectedProjectId}
       onSelectProject={setSelectedProjectId}

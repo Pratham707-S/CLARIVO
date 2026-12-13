@@ -16,6 +16,7 @@ import {
 import { ProjectStatsGrid } from "@/components/client/overview/ProjectStatsGrid";
 import { ProjectSummaryHero } from "@/components/client/overview/ProjectSummaryHero";
 import { useClientPortalData } from "@/hooks/use-client-portal";
+import { computeClientOpenCounts } from "@/lib/client/clarification-counts";
 import { extractRecordedProjectFacts } from "@/lib/client/extract-project-facts";
 
 export default function ClientDashboardPage() {
@@ -57,9 +58,9 @@ export default function ClientDashboardPage() {
   const totalRequirements = requirements.length;
   const confirmedRequirements = requirements.filter((r) => r.classification === "CONFIRMED").length;
   const aiSuggestions = requirements.filter((r) => r.classification === "SUGGESTED").length;
-  const pendingDecisions =
-    clarifications.length +
-    requirements.filter((r) => r.classification === "UNCLEAR" || r.classification === "MISSING").length;
+  const openCounts = computeClientOpenCounts(clientView, actions, selectedProjectId);
+  const pendingDecisions = openCounts.openQuestionsCount;
+  const totalNextStepsCount = openCounts.totalNextStepsCount;
 
   // Derive lifecycle stage index strictly from backend states
   const activeStageIndex =
@@ -283,7 +284,7 @@ export default function ClientDashboardPage() {
       subtitle="Everything about your project in one place."
       projectName={activeProjectName}
       interviewStatus={activeStatus}
-      actionCount={actions.length}
+      actionCount={totalNextStepsCount}
       projects={projects}
       selectedProjectId={selectedProjectId}
       onSelectProject={setSelectedProjectId}
@@ -306,8 +307,8 @@ export default function ClientDashboardPage() {
           pageTitle="Project Overview"
           purpose="Shows your project's current stage, recorded scope, and any pending decisions in one plain-language dashboard."
           actionRequired={
-            actions.length > 0
-              ? `Complete your ${actions.length} open next step(s) so your developer has everything needed.`
+            totalNextStepsCount > 0
+              ? `Complete your ${totalNextStepsCount} open next step(s) so your developer has everything needed.`
               : latestSharedSnapshot && agreement?.status !== "APPROVED"
                 ? "Review the shared project brief on the Agreement page."
                 : "Check your project summary or continue discovery if anything is missing."
@@ -325,19 +326,19 @@ export default function ClientDashboardPage() {
           nextActor={
             agreement?.status === "APPROVED"
               ? "Complete"
-              : actions.length > 0 || Boolean(latestSharedSnapshot)
+              : totalNextStepsCount > 0 || Boolean(latestSharedSnapshot)
                 ? "You (Client)"
                 : "Your Developer"
           }
           primaryActionHref={
             latestSharedSnapshot
               ? `/client/agreement${selectedProjectId ? `?projectId=${encodeURIComponent(selectedProjectId)}` : ""}`
-              : actions.length > 0
+              : totalNextStepsCount > 0
                 ? `/client/actions${selectedProjectId ? `?projectId=${encodeURIComponent(selectedProjectId)}` : ""}`
                 : `/client/interview${selectedProjectId ? `?projectId=${encodeURIComponent(selectedProjectId)}` : ""}`
           }
           primaryActionLabel={
-            latestSharedSnapshot ? "Open Agreement" : actions.length > 0 ? "Review Next Steps" : "Continue Discovery"
+            latestSharedSnapshot ? "Open Agreement" : totalNextStepsCount > 0 ? "Review Next Steps" : "Continue Discovery"
           }
         />
         <ProjectSummaryHero

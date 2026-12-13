@@ -58,6 +58,7 @@ import {
 } from "@/lib/developer/selected-project";
 import { TechStackBrandIcon } from "./TechStackBrandIcon";
 import { SystemDesignDiagram } from "./SystemDesignDiagram";
+import { stripInternalIdsFromRationale } from "@/lib/client/clarification-counts";
 
 type BlueprintTab = "blueprint" | "decisions" | "dependencies" | "tech-stack" | "system-design";
 type ModuleStatus = "CONFIRMED" | "NEEDS_DECISION" | "SUGGESTED";
@@ -306,6 +307,7 @@ export function BlueprintStudioClient() {
   const [readiness, setReadiness] = useState<ProjectReadiness | null>(null);
   const [technicalPlan, setTechnicalPlan] = useState<TechnicalPlanView | null>(null);
   const [planning, setPlanning] = useState(false);
+  const [errorSource, setErrorSource] = useState<"load" | "plan" | null>(null);
   const [selectedModuleCategory, setSelectedModuleCategory] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<BlueprintTab>("blueprint");
   const [blueprintViewMode, setBlueprintViewMode] = useState<"canvas" | "list">("canvas");
@@ -372,10 +374,12 @@ export function BlueprintStudioClient() {
     if (!selectedProjectId) return;
     setPlanning(true);
     setError(null);
+    setErrorSource(null);
     try {
       const result = await clarivoApi.projects.generateTechnicalPlan(selectedProjectId);
       setTechnicalPlan(result.plan);
     } catch (err) {
+      setErrorSource("plan");
       setError(err instanceof Error ? err.message : "Unable to generate technical recommendations.");
     } finally {
       setPlanning(false);
@@ -654,8 +658,15 @@ export function BlueprintStudioClient() {
             <span>{error}</span>
             <button
               type="button"
-              onClick={() => selectedProjectId && void loadProject(selectedProjectId)}
-              className="font-bold underline"
+              onClick={() => {
+                if (!selectedProjectId) return;
+                if (errorSource === "plan") {
+                  void handleGenerateTechnicalPlan();
+                } else {
+                  void loadProject(selectedProjectId);
+                }
+              }}
+              className="cursor-pointer font-bold underline"
             >
               Retry
             </button>
@@ -1206,7 +1217,9 @@ export function BlueprintStudioClient() {
                           </span>
                         </div>
                         <p className="mt-2.5 text-[14px] font-bold text-[#0F172A]">{item.recommendation}</p>
-                        <p className="mt-1 text-[12px] leading-relaxed text-[#64748B]">{item.reasoning}</p>
+                        <p className="mt-1 text-[12px] leading-relaxed text-[#64748B]">
+                          {stripInternalIdsFromRationale(item.reasoning)}
+                        </p>
                         {item.alternatives.length ? (
                           <p className="mt-2.5 text-[11px] font-medium text-[#4F46E5]">
                             Alternatives: {item.alternatives.join(", ")}
@@ -1241,7 +1254,9 @@ export function BlueprintStudioClient() {
                             <p className="text-[12.5px] font-semibold text-[#0F172A]">
                               {item.name}: {item.recommendation}
                             </p>
-                            <p className="mt-0.5 text-[11.5px] text-[#64748B]">{item.reasoning}</p>
+                            <p className="mt-0.5 text-[11.5px] text-[#64748B]">
+                              {stripInternalIdsFromRationale(item.reasoning)}
+                            </p>
                           </div>
                         </div>
                       ))}

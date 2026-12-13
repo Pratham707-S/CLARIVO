@@ -23,6 +23,8 @@ import {
   XCircle,
 } from "lucide-react";
 import { DEMO_SESSION_STORAGE_KEY } from "@/components/onboarding/DemoAccess";
+import { PageGuidance, PageGuidanceTrigger } from "@/components/shared/PageGuidance";
+import { useDemoGuidanceContext } from "@/lib/demo/use-demo-guidance";
 import { DashboardBackground } from "@/components/dashboard/DashboardBackground";
 import { DashboardShell } from "@/components/dashboard/DashboardShell";
 import { GlassCard, GradientButton } from "@/components/dashboard/glass-primitives";
@@ -114,6 +116,8 @@ export function ClientInterviewsClient() {
   const [sessionFilter, setSessionFilter] = useState<SessionFilter>("ALL");
   const [channelFilter, setChannelFilter] = useState<ChannelFilter>("ALL");
   const [search, setSearch] = useState("");
+  const [guidanceOpen, setGuidanceOpen] = useState(false);
+  const demoCtx = useDemoGuidanceContext();
   const [creating, setCreating] = useState(false);
   const [linking, setLinking] = useState(false);
   const requestSequence = useRef(0);
@@ -381,6 +385,7 @@ export function ClientInterviewsClient() {
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <PageGuidanceTrigger open={guidanceOpen} onToggle={() => setGuidanceOpen((prev) => !prev)} />
             <div className="flex h-9 items-center gap-2 rounded-[10px] border border-white/95 bg-white/85 px-3">
               <FolderKanban className="h-4 w-4 text-[#4F46E5]" />
               <select
@@ -421,6 +426,31 @@ export function ClientInterviewsClient() {
             </GradientButton>
           </div>
         </GlassCard>
+
+        <PageGuidance
+          controlledOpen={guidanceOpen}
+          onControlledToggle={() => setGuidanceOpen((prev) => !prev)}
+          hideTrigger
+          pageTitle="Client Interviews"
+          purpose="Monitor live client discovery conversations across Website and Telegram and inspect extracted requirements as messages arrive."
+          connectionHeading="How it connects to the project"
+          connectionDetail="Every client message and AI follow-up from the Client Portal synchronizes here, updating requirements, evidence, and clarifications automatically."
+          nextStep={
+            selectedProjectId
+              ? "Review extracted requirements, check original source evidence, and investigate open clarifications or contradictions."
+              : "Select a project to monitor its client interview sessions."
+          }
+          primaryAction={
+            selectedProjectId
+              ? { href: `/dashboard/requirements?projectId=${encodeURIComponent(selectedProjectId)}`, label: "Review Requirements" }
+              : { href: "/dashboard", label: "Go to Overview" }
+          }
+          secondaryAction={
+            demoCtx.isDemo && demoCtx.pairedPath
+              ? { href: demoCtx.pairedPath, label: "Open Paired Client", externalTab: true }
+              : null
+          }
+        />
 
         {actionError ? (
           <PageMessage error>

@@ -9,6 +9,7 @@ import { ClarivoApiError } from "@/lib/api/errors";
 import { ClientShell } from "@/components/client/ClientShell";
 import { ClientProjectAccessRequestsPanel } from "@/components/client/ClientProjectAccessRequestsPanel";
 import { GlassCard } from "@/components/dashboard/glass-primitives";
+import { PageGuidance, PageGuidanceTrigger } from "@/components/shared/PageGuidance";
 
 type DeveloperConnection = Awaited<
   ReturnType<typeof clarivoApi.connections.clientDeveloperConnections>
@@ -21,6 +22,7 @@ export function ClientAccountHome() {
   const [connections, setConnections] = useState<DeveloperConnection[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [guidanceOpen, setGuidanceOpen] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -71,6 +73,7 @@ export function ClientAccountHome() {
             <p className="mt-2 text-sm text-[#526080]">Choose a project or start a new conversation with CLARIVO.</p>
           </div>
           <div className="flex flex-wrap gap-2">
+            <PageGuidanceTrigger open={guidanceOpen} onToggle={() => setGuidanceOpen((prev) => !prev)} />
             <button
               type="button"
               onClick={() => void load()}
@@ -89,6 +92,31 @@ export function ClientAccountHome() {
             ) : null}
           </div>
         </div>
+
+        <PageGuidance
+          controlledOpen={guidanceOpen}
+          onControlledToggle={() => setGuidanceOpen((prev) => !prev)}
+          hideTrigger
+          pageTitle="My Workspace"
+          purpose="See all of your projects, pending developer access requests, and connected developers in one place."
+          actionRequired={
+            projects.length === 0
+              ? "Start your first project with CLARIVO AI."
+              : "Open a project to continue AI Discovery or connect with a developer."
+          }
+          connectionHeading="What reaches your developer"
+          connectionDetail="Your projects stay private to you until you explicitly send a connection request or accept a developer's access request."
+          nextStep={
+            projects.length === 0
+              ? "Start AI Discovery to describe what you want to build."
+              : "Open Project Overview or Connect Developer for your selected project."
+          }
+          primaryAction={
+            projects.length === 0
+              ? { href: "/client/intake", label: "Start AI Discovery" }
+              : { href: `/client/dashboard?projectId=${encodeURIComponent(projects[0]!.id)}`, label: "Open Project Overview" }
+          }
+        />
 
         {!loading && !error ? <ClientProjectAccessRequestsPanel onChanged={() => void load()} /> : null}
 

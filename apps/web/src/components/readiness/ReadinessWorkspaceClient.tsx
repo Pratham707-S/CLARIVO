@@ -17,6 +17,8 @@ import {
   XCircle,
 } from "lucide-react";
 import { DEMO_SESSION_STORAGE_KEY } from "@/components/onboarding/DemoAccess";
+import { PageGuidance, PageGuidanceTrigger } from "@/components/shared/PageGuidance";
+import { useDemoGuidanceContext } from "@/lib/demo/use-demo-guidance";
 import { DashboardShell } from "@/components/dashboard/DashboardShell";
 import { DASHBOARD_NAV_ITEMS, type DashboardNavId } from "@/components/dashboard/DashboardSidebar";
 import { GlassCard, GradientButton } from "@/components/dashboard/glass-primitives";
@@ -64,6 +66,8 @@ function statusMeta(status: ProjectReadiness["status"]) {
 
 export function ReadinessWorkspaceClient() {
   const router = useRouter();
+  const [guidanceOpen, setGuidanceOpen] = useState(false);
+  const demoCtx = useDemoGuidanceContext();
   const searchParams = useSearchParams();
   const queryProjectId = searchParams.get("projectId");
   const [authChecked, setAuthChecked] = useState(false);
@@ -201,7 +205,8 @@ export function ReadinessWorkspaceClient() {
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <PageGuidanceTrigger open={guidanceOpen} onToggle={() => setGuidanceOpen((prev) => !prev)} />
             <select
               aria-label="Select project"
               value={selectedProjectId ?? ""}
@@ -229,6 +234,31 @@ export function ReadinessWorkspaceClient() {
             </button>
           </div>
         </GlassCard>
+
+        <PageGuidance
+          controlledOpen={guidanceOpen}
+          onControlledToggle={() => setGuidanceOpen((prev) => !prev)}
+          hideTrigger
+          pageTitle="Project Readiness & Agreement"
+          purpose="Check requirement approvals, open contradictions, and readiness blockers before publishing and approving an immutable agreement snapshot."
+          connectionHeading="What reaches your client"
+          connectionDetail="When you share a brief snapshot and approve it, your client reviews the exact same immutable version and hash in their Agreement page."
+          nextStep={
+            !selectedProjectId
+              ? "Select a project in Overview first."
+              : "Resolve any listed readiness blockers, share the agreement snapshot, and approve it so your client can co-sign."
+          }
+          primaryAction={
+            selectedProjectId
+              ? { href: `/dashboard/requirements?projectId=${encodeURIComponent(selectedProjectId)}`, label: "Review Requirements" }
+              : { href: "/dashboard", label: "Go to Overview" }
+          }
+          secondaryAction={
+            demoCtx.isDemo && demoCtx.pairedPath
+              ? { href: demoCtx.pairedPath.replace("/client/intake?", "/client/agreement?"), label: "Open Paired Client Agreement", externalTab: true }
+              : null
+          }
+        />
 
         {!selectedProjectId ? (
           <GlassCard strong className="p-8 text-center">

@@ -22,6 +22,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { DEMO_SESSION_STORAGE_KEY } from "@/components/onboarding/DemoAccess";
+import { PageGuidance, PageGuidanceTrigger } from "@/components/shared/PageGuidance";
 import { DashboardBackground } from "@/components/dashboard/DashboardBackground";
 import { DashboardShell } from "@/components/dashboard/DashboardShell";
 import { GlassCard, GradientButton } from "@/components/dashboard/glass-primitives";
@@ -85,6 +86,7 @@ function Notice({ children, error = false }: { children: ReactNode; error?: bool
 
 export function TelegramIntegrationClient() {
   const router = useRouter();
+  const [guidanceOpen, setGuidanceOpen] = useState(false);
   const params = useSearchParams();
   const initialProject = useRef(params.get("projectId"));
   const [user, setUser] = useState<AuthUser | null>(null);
@@ -423,6 +425,7 @@ export function TelegramIntegrationClient() {
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <PageGuidanceTrigger open={guidanceOpen} onToggle={() => setGuidanceOpen((prev) => !prev)} />
             <PortalStatusPill tone={bot?.configured ? "emerald" : "amber"} dot>
               Config: {bot ? (bot.configured ? "Configured" : "Not configured") : botError ? "Unavailable" : "Checking"}
             </PortalStatusPill>
@@ -464,6 +467,26 @@ export function TelegramIntegrationClient() {
             </button>
           </div>
         </GlassCard>
+
+        <PageGuidance
+          controlledOpen={guidanceOpen}
+          onControlledToggle={() => setGuidanceOpen((prev) => !prev)}
+          hideTrigger
+          pageTitle="Telegram Integration"
+          purpose="Check Telegram bot status, generate project-bound Telegram links for authorized clients, and monitor Telegram interview turns."
+          connectionHeading="How it connects to the project"
+          connectionDetail="Messages sent through @GetClarivoBot write to the same project transcript and requirement extraction pipeline as Website Discovery."
+          nextStep={
+            projectId
+              ? "Share a generated Telegram link with your client or inspect incoming messages in Client Interviews."
+              : "Select a project to manage its Telegram client connections."
+          }
+          primaryAction={
+            projectId
+              ? { href: `/dashboard/interviews?projectId=${encodeURIComponent(projectId)}`, label: "Open Client Interviews" }
+              : { href: "/dashboard", label: "Go to Overview" }
+          }
+        />
 
         <GlassCard className="flex flex-col gap-4 px-5 py-4 lg:flex-row lg:items-center lg:px-6">
           <div className="flex items-center gap-3 lg:min-w-[260px]">

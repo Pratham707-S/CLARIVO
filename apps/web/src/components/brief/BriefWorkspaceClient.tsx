@@ -28,6 +28,7 @@ import {
   ProjectSelector,
   useDeveloperProjectData,
 } from "@/components/developer/DeveloperProjectPage";
+import { PageGuidance, PageGuidanceTrigger } from "@/components/shared/PageGuidance";
 import { GlassCard } from "@/components/dashboard/glass-primitives";
 import {
   clarivoApi,
@@ -71,6 +72,7 @@ type BriefTab =
 export function BriefWorkspaceClient() {
   const router = useRouter();
   const data = useDeveloperProjectData();
+  const [guidanceOpen, setGuidanceOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<BriefTab>("overview");
   const [brief, setBrief] = useState<ProjectBriefDraft | null>(null);
   const [requirements, setRequirements] = useState<ProjectRequirementItem[]>([]);
@@ -324,6 +326,7 @@ export function BriefWorkspaceClient() {
           subtitle="Structured summary of the selected project."
           actions={
             <>
+              <PageGuidanceTrigger open={guidanceOpen} onToggle={() => setGuidanceOpen((prev) => !prev)} />
               <ProjectSelector
                 projects={data.projects}
                 selectedProjectId={data.selectedProjectId}
@@ -356,6 +359,30 @@ export function BriefWorkspaceClient() {
                 </>
               ) : null}
             </>
+          }
+        />
+
+        <PageGuidance
+          controlledOpen={guidanceOpen}
+          onControlledToggle={() => setGuidanceOpen((prev) => !prev)}
+          hideTrigger
+          pageTitle="Project Brief"
+          purpose="Review the structured executive summary of scope, exclusions, budget, timeline, target users, and open risks."
+          connectionHeading="How it connects to the project"
+          connectionDetail="Facts are grounded in confirmed requirements and client statements, and stay synchronized with the Client Portal brief."
+          nextStep={
+            !data.selectedProjectId
+              ? "Select a project in Overview first."
+              : brief
+                ? "Verify readiness and agreement status in Project Readiness, or export reports in AI Reports."
+                : "Run requirement analysis in Discovery Studio or monitor Client Interviews to populate the brief."
+          }
+          primaryAction={
+            !data.selectedProjectId
+              ? { href: "/dashboard", label: "Go to Overview" }
+              : brief
+                ? { href: `/dashboard/readiness?projectId=${encodeURIComponent(data.selectedProjectId)}`, label: "Open Project Readiness" }
+                : { href: `/dashboard/discovery?projectId=${encodeURIComponent(data.selectedProjectId)}`, label: "Open Discovery Studio" }
           }
         />
         {!data.selectedProjectId ? (

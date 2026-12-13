@@ -21,6 +21,7 @@ import {
   ProjectSelector,
   useDeveloperProjectData,
 } from "@/components/developer/DeveloperProjectPage";
+import { PageGuidance, PageGuidanceTrigger } from "@/components/shared/PageGuidance";
 import { GlassCard } from "@/components/dashboard/glass-primitives";
 import Link from "next/link";
 import { clarivoApi, type ExecutionPlanVersionSummary, type ProjectAuditEvent } from "@/lib/api/endpoints";
@@ -76,6 +77,7 @@ function WordDiff({ text, otherText, mode }: { text: string; otherText: string; 
 
 export function VersionHistoryWorkspaceClient() {
   const data = useDeveloperProjectData();
+  const [guidanceOpen, setGuidanceOpen] = useState(false);
   const [rows, setRows] = useState<HistoryRow[]>([]);
   const [executionVersions, setExecutionVersions] = useState<ExecutionPlanVersionSummary[]>([]);
   const [activity, setActivity] = useState<ProjectAuditEvent[]>([]);
@@ -186,6 +188,7 @@ export function VersionHistoryWorkspaceClient() {
           subtitle="Compare scope revisions side-by-side and separate business changes from audit events."
           actions={
             <>
+              <PageGuidanceTrigger open={guidanceOpen} onToggle={() => setGuidanceOpen((prev) => !prev)} />
               <ProjectSelector
                 projects={data.projects}
                 selectedProjectId={data.selectedProjectId}
@@ -200,6 +203,31 @@ export function VersionHistoryWorkspaceClient() {
                 <RefreshCw className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} /> Refresh
               </button>
             </>
+          }
+        />
+
+        <PageGuidance
+          controlledOpen={guidanceOpen}
+          onControlledToggle={() => setGuidanceOpen((prev) => !prev)}
+          hideTrigger
+          pageTitle="Version History"
+          purpose="Compare previous requirement, scope, and plan versions side-by-side and separate business changes from audit events."
+          connectionHeading="How it connects to the project"
+          connectionDetail="Every client revision, developer approval, and accepted scope change is recorded here so historical versions remain traceable."
+          nextStep={
+            !data.selectedProjectId
+              ? "Select a project to inspect its version history."
+              : "Review pending or revised requirements, or update affected technical and execution plans."
+          }
+          primaryAction={
+            data.selectedProjectId
+              ? { href: `/dashboard/requirements?projectId=${encodeURIComponent(data.selectedProjectId)}`, label: "Review Requirements" }
+              : { href: "/dashboard", label: "Go to Overview" }
+          }
+          secondaryAction={
+            data.selectedProjectId
+              ? { href: `/dashboard/execution-plan?projectId=${encodeURIComponent(data.selectedProjectId)}`, label: "Check Execution Plan" }
+              : null
           }
         />
 

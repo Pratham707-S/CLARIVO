@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { ExecutionPlanGeneratedSchema, type ExecutionPlanGenerated } from "@clarivo/contracts";
 import { AppError } from "../http/errors.js";
+import { exclusionSubjectForValidation } from "./project-facts.js";
 import { AIProviderError, type AIProvider } from "../integrations/ai/provider.js";
 
 type Db = PrismaClient | Prisma.TransactionClient;
@@ -255,13 +256,7 @@ export function validateExecutionPlanOutput(
       .join(" ")
       .toLowerCase();
     for (const exclusion of exclusions) {
-      const subject = exclusion
-        .toLowerCase()
-        .replace(/^(?:no|do not|don't|exclude|excluded:?|native)\s+/, "")
-        .replace(/\s+(?:is|are)\s+(?:explicitly\s+)?excluded.*$/, "")
-        .replace(/\s+(?:in|for)\s+(?:the\s+)?(?:current|this)\s+(?:release|scope).*$/, "")
-        .replace(/[.!?]+$/, "")
-        .trim();
+      const subject = exclusionSubjectForValidation(exclusion).toLowerCase();
       if (!subject || subject.length < 4) continue;
       const escaped = subject.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       const implementsExcludedScope = new RegExp(

@@ -25,8 +25,10 @@ const INCIDENTAL_TIME_CONTEXT =
   /\b(?:reminder|reminders|before\s+(?:membership\s+)?expiry|after\s+expiry|prior\s+to|notice|notification|notifications|grace|trial|billing|renewal|subscription|every\s+\d+\s+days?)\b/i;
 
 const EXCLUSION_TRIGGER =
-  /\b(?:exclude|excluded|explicitly\s+exclude|do\s+not\s+want|don't\s+want|do\s+not\s+need|don't\s+need|do\s+not\s+support|not\s+required|not\s+needed|out\s+of\s+scope|without\b|no\s+(?:separate\s+)?(?:native\s+mobile|mobile\s+app|sms|whatsapp|debit|credit|scheduled\s+automatic))\b/i;
-const FUTURE_TRIGGER = /\b(?:phase\s*(?:2|two)|future\s+(?:release|phase|scope)|later\s+phase|deferred|considered\s+later|post-launch)\b/i;
+  /\b(?:exclude|excluded|explicitly\s+exclude|do\s+not\s+(?:include|want|need|support|provide|offer|implement|build)|don't\s+(?:include|want|need|support|provide|offer|implement|build)|not\s+required|not\s+needed|out\s+of\s+scope|without\b|no\s+(?:separate\s+)?[\p{L}\p{N}][\p{L}\p{N}\s-]{1,80})\b/iu;
+const FUTURE_TRIGGER =
+  /\b(?:phase\s*(?:2|two)|future\s+(?:release|phase|scope)|later\s+phase|deferred|considered\s+later|post-launch)\b/i;
+const EXCLUSION_ONLY_SCOPE = /\b(?:we|the\s+system)\s+only\s+(?:support|offer|provide|allow)\s+pickup\b/i;
 
 const ROLE_PATTERNS: Array<{ pattern: RegExp; label: string }> = [
   { pattern: /\bgym\s+members?\b/i, label: "Gym Members" },
@@ -48,9 +50,7 @@ const ROLE_PATTERNS: Array<{ pattern: RegExp; label: string }> = [
  * Extracts deterministic structured project facts (latest explicit budget, latest explicit deadline,
  * scale, target users, current-release exclusions, and future-phase scope) from immutable client source messages.
  */
-export function extractStructuredProjectFacts(
-  messages: Array<{ content: string }>,
-): StructuredProjectFacts {
+export function extractStructuredProjectFacts(messages: Array<{ content: string }>): StructuredProjectFacts {
   let explicitBudget: string | null = null;
   let fallbackBudget: string | null = null;
   let explicitTimeline: string | null = null;
@@ -111,11 +111,13 @@ export function extractStructuredProjectFacts(
 
       if (FUTURE_TRIGGER.test(clean)) {
         futureSet.add(clean);
-      } else if (
-        EXCLUSION_TRIGGER.test(clean) ||
-        /^no\s+[^.!?]+\b(?:required|needed|in\s+the\s+first\s+release|supported|allowed)\b/i.test(clean)
-      ) {
-        exclusionSet.add(clean);
+      } else if (EXCLUSION_ONLY_SCOPE.test(clean)) {
+        // "Pickup only" explicitly excludes delivery while preserving the
+        // client's positive scope boundary for downstream plan validation.
+        exclusionSet.add("Delivery functionality (pickup only)");
+      } else if (EXCLUSION_TRIGGER.test(clean)) {
+        const subject = exclusionSubject(clean);
+        if (subject) exclusionSet.add(subject);
       }
     }
   }
@@ -128,4 +130,36 @@ export function extractStructuredProjectFacts(
     exclusions: Array.from(exclusionSet),
     futureScope: Array.from(futureSet),
   };
+}
+
+export function exclusionSubjectForValidation(value: string): string {
+  const normalized = value
+    .replace(/\s*\([^)]*\)\s*$/, "")
+    .replace(/\s+(?:is|are)\s+(?:explicitly\s+)?(?:out\s+of\s+scope|excluded).*$/i, "")
+    .replace(/[.!?]+$/, "")
+    .trim();
+  if (EXCLUSION_ONLY_SCOPE.test(normalized)) return "delivery functionality";
+  return exclusionSubject(normalized);
+}
+
+export function isExplicitExclusionEvidence(quote: string): boolean {
+  return extractStructuredProjectFacts([{ content: quote }]).exclusions.length > 0;
+}
+
+function exclusionSubject(clause: string): string {
+  const normalized = clause.replace(/[.!?]+$/, "").trim();
+  const patterns = [
+    /^(?:please\s+)?(?:do\s+not|don't|never)\s+(?:include|want|need|support|provide|offer|implement|build)\s+(?:any\s+)?(.+)$/i,
+    /^(?:please\s+)?(?:exclude|excluded|explicitly\s+exclude)\s+(.+)$/i,
+    /^no\s+(.+)$/i,
+    /^(.+?)\s+(?:is|are)\s+(?:explicitly\s+)?out\s+of\s+scope$/i,
+    /^(.+?)\s+(?:is|are)\s+not\s+(?:required|needed|supported|included)$/i,
+    /^without\s+(.+)$/i,
+  ];
+  for (const pattern of patterns) {
+    const match = normalized.match(pattern);
+    const subject = match?.[1]?.trim().replace(/^(?:any|a|an)\s+/i, "");
+    if (subject && subject.length > 1) return subject;
+  }
+  return normalized;
 }

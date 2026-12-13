@@ -31,20 +31,27 @@ export function setDemoRoleCookies(
   sessionToken: string,
   csrfToken: string,
   secure: boolean,
+  preservePairedRole = false,
 ): void {
-  // Entering/switching the isolated Judge Demo is explicit and must not leave
-  // a registered account cookie competing with the demo identity.
-  clearAuthCookies(response, secure);
+  // Demo entry must not sign a registered user out. The real-account cookie
+  // remains authoritative in auth resolution; demo pages select their role
+  // with the portal header. Keep the paired role only when this entry is
+  // explicitly tied to the same sandbox.
   const sName = role === "DEVELOPER" ? demoDevSessionCookieName : demoClientSessionCookieName;
   const cName = role === "DEVELOPER" ? demoDevCsrfCookieName : demoClientCsrfCookieName;
   const otherSessionName = role === "DEVELOPER" ? demoClientSessionCookieName : demoDevSessionCookieName;
   const otherCsrfName = role === "DEVELOPER" ? demoClientCsrfCookieName : demoDevCsrfCookieName;
   const maxAge = 60 * 60 * 2;
-  response.appendHeader(
-    "Set-Cookie",
-    serialize(otherSessionName, "", { httpOnly: true, secure, sameSite: "lax", path: "/", maxAge: 0 }),
-  );
-  response.appendHeader("Set-Cookie", serialize(otherCsrfName, "", { secure, sameSite: "lax", path: "/", maxAge: 0 }));
+  if (!preservePairedRole) {
+    response.appendHeader(
+      "Set-Cookie",
+      serialize(otherSessionName, "", { httpOnly: true, secure, sameSite: "lax", path: "/", maxAge: 0 }),
+    );
+    response.appendHeader(
+      "Set-Cookie",
+      serialize(otherCsrfName, "", { secure, sameSite: "lax", path: "/", maxAge: 0 }),
+    );
+  }
   response.appendHeader(
     "Set-Cookie",
     serialize(sName, sessionToken, { httpOnly: true, secure, sameSite: "lax", path: "/", maxAge }),

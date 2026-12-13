@@ -432,11 +432,19 @@ describe("AI requirement intelligence", () => {
       proposedDescription: revisedDescription,
     });
     expect(await prisma.requirementConflict.count({ where: { projectId: project.projectId, status: "OPEN" } })).toBe(0);
-    // The proposal is evidence-backed but remains pending developer review; it does not silently overwrite scope.
+    // The evidence-backed revision becomes the current proposed version and
+    // remains outside the approved baseline until a developer reviews it.
     expect(await prisma.requirement.findUniqueOrThrow({ where: { id: requirement.id } })).toMatchObject({
-      description: originalText,
-      version: 1,
+      description: revisedDescription,
+      version: 2,
+      approvalStatus: "PENDING",
     });
+    expect(
+      await prisma.requirementVersion.findMany({
+        where: { requirementId: requirement.id },
+        orderBy: { version: "asc" },
+      }),
+    ).toHaveLength(2);
     expect(
       await prisma.clarification.count({
         where: { id: actionableClarification!.id, status: "OPEN" },
@@ -934,8 +942,9 @@ describe("AI requirement intelligence", () => {
       "Customers can check out as guests without signing in.",
     );
     expect(await prisma.requirement.findUniqueOrThrow({ where: { id: loginRequirement.id } })).toMatchObject({
-      description: "Customers can sign in.",
-      version: 1,
+      description: "Customers can check out as guests without signing in.",
+      version: 2,
+      approvalStatus: "PENDING",
     });
     expect(intelligence.dependencies).toHaveLength(1);
     expect(intelligence.scopeImpacts[0]).toMatchObject({

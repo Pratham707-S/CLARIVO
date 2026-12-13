@@ -154,12 +154,14 @@ export function JudgeGuideOverlay() {
     }
   });
 
+  const isMobile = viewport.width < 640;
+
   if (!state?.active || isSuppressedRoute) return null;
 
   // Closed state: compact floating Resume pill
   if (state.closed) {
     return (
-      <div className={cn("fixed right-4 z-[70]", isClientInterview ? "top-20" : "bottom-4")}>
+      <div className={cn("fixed right-4 z-[70]", isClientInterview || isMobile ? "top-20" : "bottom-16")}>
         <button
           type="button"
           onClick={resumeGuide}
@@ -175,7 +177,6 @@ export function JudgeGuideOverlay() {
 
   if (!currentStep) return null;
 
-  const isMobile = viewport.width < 640;
   const portalBadge =
     currentStep.portal === "developer"
       ? "Demo Developer"
@@ -321,7 +322,14 @@ export function JudgeGuideOverlay() {
     };
 
     const isClientFormStep = currentStep.id === "step-08" || currentStep.id === "step-10";
-    if (isClientFormStep && fitsLeft) placeLeft();
+    const isModalInputStep =
+      currentStep.id === "step-03" &&
+      typeof document !== "undefined" &&
+      Boolean(document.querySelector('[data-tour-target="dev-create-project-btn"]'));
+    if (isModalInputStep && fitsRight) placeRight();
+    else if (isModalInputStep && fitsLeft) placeLeft();
+    else if (isModalInputStep && fitsAbove) placeAbove();
+    else if (isClientFormStep && fitsLeft) placeLeft();
     else if (isClientFormStep && fitsRight) placeRight();
     else if (currentStep.id === "step-06" && fitsAbove) placeAbove();
     else if (currentStep.id === "step-06" && fitsBelow) placeBelow();
@@ -339,7 +347,7 @@ export function JudgeGuideOverlay() {
       pointerSide = currentStep.arrow;
     }
 
-    top = Math.max(12, Math.min(viewport.height - cardHeight - 12, top));
+    top = Math.max(12, Math.min(viewport.height - cardHeight - 72, top));
     left = Math.max(12, Math.min(viewport.width - cardWidth - 12, left));
     tooltipStyle = { top, left, width: cardWidth };
 

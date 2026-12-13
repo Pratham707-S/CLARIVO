@@ -8,9 +8,10 @@ import {
   reconcileProjectClarifications,
 } from "./clarification-reconciliation.js";
 import { evidenceAdjustedClassification, resolveEvidenceOffsets, validateEvidence } from "./evidence.js";
+import { reviseRequirement } from "./egrr.js";
 import { AIProviderError, type AIProvider } from "../integrations/ai/provider.js";
 import { recomputeBlockers, writeVersion } from "./egrr.js";
-import { extractStructuredProjectFacts } from "./project-facts.js";
+import { extractStructuredProjectFacts, isExplicitExclusionEvidence } from "./project-facts.js";
 
 type Dependencies = { prisma: PrismaClient; provider: AIProvider; model: string };
 
@@ -339,9 +340,10 @@ async function persistAnalysis(
       for (const candidate of output.requirements) {
         const proposedRevision = intelligence.contradictions.find(
           (relation) =>
-            relation.proposedDescription && relation.proposedDescription.trim() === candidate.description.trim(),
+            relation.kind === "REVISION" &&
+            relation.proposedDescription &&
+            relation.proposedDescription.trim() === candidate.description.trim(),
         );
-        if (proposedRevision) continue;
         const normalizedEvidence = candidate.evidence.map((evidence) =>
           resolveEvidenceOffsets(
             evidence,
@@ -382,6 +384,29 @@ async function persistAnalysis(
         if (!existingRequirement) {
           existingRequirement =
             projectRequirements.find((item) => isSemanticallySimilar(item.description, candidate.description)) ?? null;
+        }
+        if (proposedRevision) {
+          const target = projectRequirements.find((item) => item.id === proposedRevision.requirementId);
+          if (target && target.description !== candidate.description.trim()) {
+            const revisionClassification = classification === "SUGGESTED" ? "UNCLEAR" : classification;
+            await reviseRequirement(prisma, {
+              projectId,
+              requirementId: target.id,
+              userId: null,
+              transaction,
+              revision: {
+                description: candidate.description,
+                classification: revisionClassification,
+                evidence: normalizedEvidence,
+                unresolvedDecisions: clientUnresolvedDecisions,
+                changeReason: "Evidence-backed client revision proposed by AI; developer approval is required.",
+                expectedVersion: target.version,
+              },
+            });
+          }
+          // A revision is reconciled against its existing requirement, never
+          // persisted as a second overlapping requirement.
+          continue;
         }
         if (existingRequirement) {
           const existingTokens = tokenizeDescription(existingRequirement.description);
@@ -667,7 +692,23 @@ async function persistAnalysis(
           orderBy: [{ priority: "asc" }, { createdAt: "asc" }],
         }),
       ]);
-      const structuredFacts = extractStructuredProjectFacts(latestMessages);
+      const extractedFacts = extractStructuredProjectFacts(latestMessages);
+      const groundedExclusionFacts = intelligence.facts
+        .filter((fact) => fact.kind === "EXCLUSION")
+        .filter((fact) => {
+          const source = latestMessages.find((message) => message.id === fact.sourceMessageId);
+          return Boolean(
+            source &&
+            source.content.includes(fact.evidenceQuotation) &&
+            isExplicitExclusionEvidence(fact.evidenceQuotation),
+          );
+        })
+        .map((fact) => fact.value.trim())
+        .filter(Boolean);
+      const structuredFacts = {
+        ...extractedFacts,
+        exclusions: [...new Set([...extractedFacts.exclusions, ...groundedExclusionFacts])],
+      };
       const briefContent = {
         ...output.briefDraft,
         objective: output.briefDraft.objective ?? output.projectObjective,

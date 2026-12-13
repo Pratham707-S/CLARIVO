@@ -46,6 +46,7 @@ export function DemoAccess() {
     const timer = setTimeout(() => setColdStartNotice(true), 4000);
 
     try {
+      await clarivoApi.auth.logout().catch(() => undefined);
       await clarivoApi.demo.enterSandbox("DEVELOPER");
       clearTimeout(timer);
       router.push("/dashboard");
@@ -69,6 +70,7 @@ export function DemoAccess() {
     const timer = setTimeout(() => setColdStartNotice(true), 4000);
 
     try {
+      await clarivoApi.auth.logout().catch(() => undefined);
       const session = await clarivoApi.demo.enterSandbox("CLIENT");
       clearTimeout(timer);
       router.push(`/client/intake?projectId=${encodeURIComponent(session.project.id)}`);
@@ -92,8 +94,8 @@ export function DemoAccess() {
       className="mx-auto mt-7 w-full max-w-[960px]"
     >
       {/* Floating Glass Capsule */}
-      <div className="flex flex-col items-start justify-between gap-4 rounded-[26px] border border-white/85 bg-[linear-gradient(135deg,rgba(238,245,255,0.52)_0%,rgba(235,233,254,0.38)_100%)] px-6 py-4 shadow-[0_18px_44px_-18px_rgba(37,99,235,0.2),inset_0_1px_1px_rgba(255,255,255,0.92)] backdrop-blur-2xl sm:flex-row sm:items-center sm:rounded-full sm:px-7">
-        <div className="flex items-center gap-4">
+      <div className="flex flex-col items-start justify-between gap-4 overflow-hidden rounded-[26px] border border-white/85 bg-[linear-gradient(135deg,rgba(238,245,255,0.52)_0%,rgba(235,233,254,0.38)_100%)] px-6 py-4 shadow-[0_18px_44px_-18px_rgba(37,99,235,0.2),inset_0_1px_1px_rgba(255,255,255,0.92)] backdrop-blur-2xl sm:flex-row sm:items-center sm:rounded-full sm:px-6">
+        <div className="flex min-w-0 items-center gap-4">
           <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-white/90 bg-[linear-gradient(135deg,rgba(147,197,253,0.9)_0%,rgba(167,139,250,0.9)_100%)] text-white shadow-[0_8px_20px_-6px_rgba(59,130,246,0.38),inset_0_1px_0_rgba(255,255,255,0.8)]">
             <Zap className="h-4.5 w-4.5" />
           </div>
@@ -105,7 +107,7 @@ export function DemoAccess() {
           </div>
         </div>
 
-        <div className="flex w-full items-center gap-5 sm:w-auto">
+        <div className="flex w-full shrink-0 items-center gap-4 sm:w-auto">
           <span className="hidden h-8 w-px bg-slate-300/60 sm:inline-block" aria-hidden="true" />
           <button
             type="button"

@@ -35,6 +35,7 @@ export type AIInterviewInput = {
 export type AITechnicalPlanningInput = {
   projectId: string;
   objective: string | null;
+  exclusions: string[];
   requirements: Array<{
     reference: string;
     id: string;

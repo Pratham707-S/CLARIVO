@@ -3,6 +3,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import type { TechnicalPlanOutput } from "@clarivo/contracts";
 import { AIProviderError, type AIProvider } from "../integrations/ai/provider.js";
 import { AppError } from "../http/errors.js";
+import { exclusionSubjectForValidation } from "./project-facts.js";
 
 type TechnicalPlanningDependencies = { prisma: PrismaClient; provider: AIProvider; model: string };
 
@@ -27,6 +28,8 @@ export async function generateTechnicalPlan(
     );
   }
 
+  const exclusions = readStringArray(readBriefArray(project.briefDraft?.content, "exclusions"));
+
   const objective = readObjective(project.briefDraft?.content);
   const requirements = project.requirements.map((requirement, index) => ({
     reference: `req-${index + 1}`,
@@ -47,7 +50,7 @@ export async function generateTechnicalPlan(
       : null,
   }));
   const inputHash = createHash("sha256")
-    .update(JSON.stringify({ objective, requirements, dependencies: dependenciesForPrompt }))
+    .update(JSON.stringify({ objective, exclusions, requirements, dependencies: dependenciesForPrompt }))
     .digest("hex");
 
   const existing = await dependencies.prisma.technicalPlan.findUnique({
@@ -74,9 +77,11 @@ export async function generateTechnicalPlan(
     const output = await dependencies.provider.technicalPlan({
       projectId: input.projectId,
       objective,
+      exclusions,
       requirements,
       dependencies: dependenciesForPrompt,
     });
+    assertNoExcludedScope(output, exclusions);
     const adapted = adaptTechnicalPlan(
       scrubInternalRequirementIds(
         output,
@@ -124,6 +129,41 @@ export async function generateTechnicalPlan(
           : 502,
       );
     throw error;
+  }
+}
+
+function readBriefArray(value: unknown, key: string): unknown[] {
+  if (!value || typeof value !== "object" || !(key in value)) return [];
+  const items = (value as Record<string, unknown>)[key];
+  return Array.isArray(items) ? items : [];
+}
+
+function assertNoExcludedScope(output: TechnicalPlanOutput, exclusions: string[]): void {
+  const recommendations = [
+    output.frontend.recommendation,
+    output.backend.recommendation,
+    output.database.recommendation,
+    output.architecture.recommendation,
+    ...output.integrations.flatMap((item) => [item.name, item.recommendation]),
+    ...output.modules.flatMap((item) => [item.name, item.description, item.recommendation]),
+    ...output.technicalDependencies.flatMap((item) => [item.fromModule, item.toModule, item.description]),
+  ]
+    .join(" ")
+    .toLocaleLowerCase();
+  const action = String.raw`(?:build|implement|develop|create|add|launch|deliver|support|enable|integrate|provide)`;
+  for (const exclusion of exclusions) {
+    const subject = exclusionSubjectForValidation(exclusion);
+    if (subject.length < 4) continue;
+    const escaped = subject.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const proposesImplementation = new RegExp(`\\b${action}\\b[^.!?]{0,100}\\b${escaped}\\b`, "i").test(
+      recommendations,
+    );
+    if (proposesImplementation)
+      throw new AppError(
+        "TECHNICAL_PLAN_EXCLUSION_CONFLICT",
+        "The proposed technical plan conflicts with an explicit project scope exclusion.",
+        422,
+      );
   }
 }
 

@@ -31,6 +31,7 @@ import { ClarivoApiError } from "@/lib/api/errors";
 import { downloadSnapshotBriefPdf } from "@/lib/client/download-brief-pdf";
 import { savePendingClientAuthContext, saveStoredIntakeSession } from "@/lib/client/intake-session-store";
 import { cn } from "@/lib/utils/cn";
+import { humanizeCode } from "@/lib/utils/humanize";
 
 function decisionLabel(decision?: string | null): string {
   if (decision === "APPROVED") return "Approved";
@@ -433,13 +434,13 @@ export default function ClientAgreementPage() {
               </GlassCard>
             </div>
 
-            {/* Details + Checklist & Blockers */}
+            {/* Agreement Summary + Deliverables (Client-First Simplified View) */}
             <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
               <GlassCard className="p-5">
                 <div className="flex items-center justify-between">
                   <h3 className="flex items-center gap-2 text-[15px] font-bold text-[#0f172a]">
                     <FileText className="h-4.5 w-4.5 text-[#7C3AED]" />
-                    <span>Agreement Details</span>
+                    <span>What You Are Agreeing To</span>
                   </h3>
                   <span className="text-[12px] font-semibold text-[#64748b]">Version {snapshot.version}</span>
                 </div>
@@ -451,6 +452,14 @@ export default function ClientAgreementPage() {
                   <div className="flex justify-between gap-4 border-b border-white/80 pb-2">
                     <dt className="text-[#64748b]">Confirmed Scope</dt>
                     <dd className="font-semibold text-[#0f172a]">{confirmedCount} confirmed requirements</dd>
+                  </div>
+                  <div className="flex justify-between gap-4 border-b border-white/80 pb-2">
+                    <dt className="text-[#64748b]">Budget &amp; Timeline</dt>
+                    <dd className="text-right font-medium text-[#334155]">
+                      {brief?.budget || brief?.timeline
+                        ? `${brief?.budget ?? "Budget undecided"} · ${brief?.timeline ?? "Timeline undecided"}`
+                        : "Not yet specified"}
+                    </dd>
                   </div>
                   <div className="flex justify-between gap-4 border-b border-white/80 pb-2">
                     <dt className="text-[#64748b]">Deliverables</dt>
@@ -470,39 +479,12 @@ export default function ClientAgreementPage() {
               </GlassCard>
 
               <div className="space-y-4">
-                <GlassCard className="p-5">
-                  <div className="flex items-center justify-between">
-                    <h3 className="flex items-center gap-2 text-[15px] font-bold text-[#0f172a]">
-                      <ListChecks className="h-4.5 w-4.5 text-[#7C3AED]" />
-                      <span>Readiness Checklist</span>
-                    </h3>
-                    <span className="text-[12px] font-semibold text-[#64748b]">
-                      {passedChecks} of {checklist.length} completed
-                    </span>
-                  </div>
-                  <ul className="mt-3 space-y-2 text-[13px]">
-                    {checklist.map((item) => (
-                      <li key={item.label} className="flex items-center gap-2.5">
-                        <span
-                          className={cn(
-                            "flex h-4.5 w-4.5 items-center justify-center rounded-full",
-                            item.passed ? "bg-emerald-500 text-white" : "border border-slate-300 bg-white",
-                          )}
-                        >
-                          {item.passed ? <Check className="h-3 w-3" /> : null}
-                        </span>
-                        <span className={item.passed ? "text-[#0f172a]" : "text-[#64748b]"}>{item.label}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </GlassCard>
-
                 {blockers.length > 0 ? (
                   <GlassCard className="border-rose-200/80 bg-rose-50/55 p-5">
                     <div className="flex items-center justify-between">
                       <h3 className="flex items-center gap-2 text-[14.5px] font-bold text-rose-900">
                         <AlertTriangle className="h-4.5 w-4.5 text-rose-600" />
-                        <span>Blocking Issues</span>
+                        <span>What Must Be Resolved Before Final Approval</span>
                       </h3>
                       <span className="rounded-full bg-rose-100 px-2.5 py-0.5 text-[11px] font-bold text-rose-800">
                         {blockers.length}
@@ -512,12 +494,58 @@ export default function ClientAgreementPage() {
                       {blockers.map((b) => (
                         <li key={b} className="flex items-start gap-2">
                           <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-rose-600" />
-                          <span>{b}</span>
+                          <span>{humanizeCode(b)}</span>
                         </li>
                       ))}
                     </ul>
                   </GlassCard>
-                ) : null}
+                ) : (
+                  <GlassCard className="border-emerald-200/80 bg-emerald-50/55 p-5">
+                    <h3 className="flex items-center gap-2 text-[14.5px] font-bold text-emerald-900">
+                      <CheckCircle2 className="h-4.5 w-4.5 text-emerald-600" />
+                      <span>
+                        {agreement?.status === "APPROVED" ? "Agreement Finalized" : "Ready for Approval"}
+                      </span>
+                    </h3>
+                    <p className="mt-1.5 text-[12.5px] text-emerald-800">
+                      {agreement?.status === "APPROVED"
+                        ? "Both parties have co-signed this exact project snapshot."
+                        : "All readiness checks passed. Review the scope and submit your decision below."}
+                    </p>
+                  </GlassCard>
+                )}
+
+                <GlassCard className="p-4">
+                  <details>
+                    <summary className="flex cursor-pointer items-center justify-between text-[13px] font-bold text-[#0f172a]">
+                      <span className="flex items-center gap-2">
+                        <ListChecks className="h-4 w-4 text-[#7C3AED]" />
+                        <span>Technical Verification &amp; Readiness Details</span>
+                      </span>
+                      <span className="text-[11.5px] font-semibold text-[#64748b]">
+                        {passedChecks} of {checklist.length} passed
+                      </span>
+                    </summary>
+                    <ul className="mt-3 space-y-2 border-t border-slate-200/70 pt-3 text-[12.5px]">
+                      {checklist.map((item) => (
+                        <li key={item.label} className="flex items-center gap-2.5">
+                          <span
+                            className={cn(
+                              "flex h-4 w-4 items-center justify-center rounded-full",
+                              item.passed ? "bg-emerald-500 text-white" : "border border-slate-300 bg-white",
+                            )}
+                          >
+                            {item.passed ? <Check className="h-2.5 w-2.5" /> : null}
+                          </span>
+                          <span className={item.passed ? "text-[#0f172a]" : "text-[#64748b]"}>{item.label}</span>
+                        </li>
+                      ))}
+                    </ul>
+                    <p className="mt-3 font-mono text-[11px] break-all text-[#64748b]">
+                      Snapshot v{snapshot.version} · SHA-256: {snapshot.contentHash}
+                    </p>
+                  </details>
+                </GlassCard>
               </div>
             </div>
 
@@ -560,8 +588,8 @@ export default function ClientAgreementPage() {
                     {downloadingPdf ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
                     <span>
                       {agreement?.status === "APPROVED"
-                        ? "Download Final Brief (PDF)"
-                        : "Download Shared Brief (PDF)"}
+                        ? "Download Final Approved Agreement (PDF)"
+                        : "Download Shared Review Copy (PDF)"}
                     </span>
                   </button>
                   {isDemoClient && selectedProjectId ? (

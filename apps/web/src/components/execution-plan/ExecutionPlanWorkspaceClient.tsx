@@ -30,6 +30,7 @@ import {
   useDeveloperProjectData,
 } from "@/components/developer/DeveloperProjectPage";
 import { PageGuidance, PageGuidanceTrigger } from "@/components/shared/PageGuidance";
+import { humanizeCode } from "@/lib/utils/humanize";
 import { GlassCard, GradientButton } from "@/components/dashboard/glass-primitives";
 import {
   clarivoApi,
@@ -369,10 +370,10 @@ export function ExecutionPlanWorkspaceClient() {
                         <strong className="text-[#0F172A]">{readiness.unresolvedRequirementCount}</strong>
                       </span>
                       <span className="rounded-lg bg-white/80 px-2.5 py-1 font-medium">
-                        Technical plan: <strong className="text-[#0F172A]">{readiness.technicalPlanStatus}</strong>
+                        Technical plan: <strong className="text-[#0F172A]">{humanizeCode(readiness.technicalPlanStatus)}</strong>
                       </span>
                       <span className="rounded-lg bg-white/80 px-2.5 py-1 font-medium">
-                        Agreement: <strong className="text-[#0F172A]">{readiness.agreementStatus}</strong>
+                        Agreement: <strong className="text-[#0F172A]">{humanizeCode(readiness.agreementStatus)}</strong>
                       </span>
                     </div>
                   ) : null}
@@ -404,7 +405,7 @@ export function ExecutionPlanWorkspaceClient() {
                   <ul className="mt-1.5 list-disc space-y-1 pl-5 text-[12.5px] text-amber-900">
                     {readiness.blockers.map((blocker, idx) => (
                       <li key={idx} className="break-words [overflow-wrap:anywhere]">
-                        {blocker}
+                        {humanizeCode(blocker)}
                       </li>
                     ))}
                   </ul>

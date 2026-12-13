@@ -5,6 +5,7 @@ import { motion, useReducedMotion } from "framer-motion";
 import { AlertCircle, ArrowRight, FolderKanban, Lock, RefreshCw, Sparkles } from "lucide-react";
 import { ClientShell } from "@/components/client/ClientShell";
 import { ClientStepGuide } from "@/components/client/ClientStepGuide";
+import { ProjectConversationPanel } from "@/components/shared/ProjectConversationPanel";
 import { GlassCard, GradientButton } from "@/components/dashboard/glass-primitives";
 import { ProjectJourneyStepper, PROJECT_STAGES } from "@/components/client/overview/ProjectJourneyStepper";
 import { ProjectOverviewSkeleton } from "@/components/client/overview/ProjectOverviewSkeleton";
@@ -399,6 +400,14 @@ export default function ClientDashboardPage() {
           <CoreFeaturesCard requirements={requirements} />
           <RecentActivityCard activity={activity} />
         </div>
+
+        {user ? (
+          <ProjectConversationPanel
+            projectId={selectedProjectId ?? intakeSession?.projectId ?? null}
+            currentUserId={user.id}
+            currentRole="CLIENT"
+          />
+        ) : null}
       </div>
     </ClientShell>
   );

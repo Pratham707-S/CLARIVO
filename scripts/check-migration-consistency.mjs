@@ -8,6 +8,7 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const legacy = join(root, "apps/api/prisma/migrations");
 const recovered = join(root, "apps/api/prisma/migrations-recovered");
 const pairs = [
+  ["20261204060000_sprint01_foundation_recovered", "20261204060000_sprint01_foundation_recovered"],
   ["20261204100000_sprint01_foundation", "20261204060000_sprint01_foundation_recovered"],
   ["20261204060142_sprint02_auth_projects", "20261204060142_sprint02_auth_projects"],
   ["20261204120000_sprint03_ai_requirement_intelligence", "20261204120000_sprint03_ai_requirement_intelligence"],

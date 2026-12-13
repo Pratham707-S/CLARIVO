@@ -201,6 +201,39 @@ export async function reviewScopeChangeRequest(
             revisedRequirement ??= requirement;
             structuredChangeApplied = true;
           }
+          if (!structuredChangeApplied && current.affectedRequirement && current.sourceMessage) {
+            // A stale or incomplete impact proposal must not strand an explicit
+            // client revision of a known requirement. The exact requested text
+            // is persisted source evidence, so route it through normal EGRR
+            // revision validation instead of accepting it as an unstructured edit.
+            const revised = await reviseRequirement(prisma, {
+              projectId: input.projectId,
+              requirementId: current.affectedRequirement.id,
+              userId: input.developerId,
+              transaction: tx,
+              revision: {
+                description: current.requestedChange,
+                classification: "CONFIRMED",
+                evidence: [
+                  {
+                    sourceMessageId: current.sourceMessage.id,
+                    quotation: current.requestedChange,
+                    startOffset: 0,
+                    endOffset: Array.from(current.requestedChange).length,
+                  },
+                ],
+                unresolvedDecisions: Array.isArray(current.affectedRequirement.unresolvedDecisions)
+                  ? current.affectedRequirement.unresolvedDecisions.filter(
+                      (item): item is string => typeof item === "string",
+                    )
+                  : [],
+                changeReason: current.explanation?.trim() || "Client scope change accepted by the developer.",
+                expectedVersion: current.affectedRequirement.version,
+              },
+            });
+            revisedRequirement = revised.requirement;
+            structuredChangeApplied = true;
+          }
           if (!structuredChangeApplied)
             throw new AppError(
               "SCOPE_PROPOSAL_EVIDENCE_INVALID",

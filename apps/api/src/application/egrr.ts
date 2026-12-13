@@ -157,32 +157,22 @@ export async function reviewRequirement(
           422,
         );
     }
-    const nextVersion = current.version + 1;
     const updated = await transaction.requirement.updateMany({
       where: { id: input.requirementId, projectId: input.projectId, version: input.expectedVersion },
-      data: { approvalStatus: input.decision, version: { increment: 1 } },
+      data: { approvalStatus: input.decision },
     });
     if (updated.count !== 1)
       throw new AppError("REQUIREMENT_VERSION_CONFLICT", "The requirement changed before your review was saved.", 409);
-    const evidence = await copyEvidence(transaction, input.requirementId, nextVersion, current.evidence);
     const requirement = await transaction.requirement.findUniqueOrThrow({ where: { id: input.requirementId } });
-    await writeVersion(
-      transaction,
-      requirement,
-      evidence,
-      input.userId,
-      input.decision,
-      input.reason ?? `Requirement ${input.decision.toLowerCase()}`,
-    );
     await transaction.auditEvent.create({
       data: {
         projectId: input.projectId,
         actorId: input.userId,
         action: `REQUIREMENT_${input.decision}`,
-        metadata: { requirementId: input.requirementId, version: nextVersion, reason: input.reason },
+        metadata: { requirementId: input.requirementId, version: current.version, reason: input.reason },
       },
     });
-    return { requirement, evidence };
+    return { requirement, evidence: current.evidence };
   });
 }
 
@@ -212,24 +202,33 @@ export async function updateClarification(
       throw new AppError("CLARIFICATION_EVIDENCE_REQUIRED", "A resolved clarification needs an answer.", 422);
     let sourceMessageId = input.sourceMessageId;
     let newlyCreatedMessageId: string | undefined;
+    let sourceMessage: { id: string; content: string; createdAt: Date } | null = null;
     if (sourceMessageId) {
       const message = await transaction.sourceMessage.findFirst({
         where: { id: sourceMessageId, projectId: input.projectId },
+        select: { id: true, content: true, createdAt: true },
       });
       if (!message)
         throw new AppError("SOURCE_MESSAGE_NOT_FOUND", "The source message does not belong to this project.", 404);
+      sourceMessage = message;
     } else if (input.status === "RESOLVED" && trimmedAnswer) {
       const createdMessage = await transaction.sourceMessage.create({
         data: { projectId: input.projectId, content: trimmedAnswer, channel: "client-portal" },
+        select: { id: true, content: true, createdAt: true },
       });
       sourceMessageId = createdMessage.id;
       newlyCreatedMessageId = createdMessage.id;
+      sourceMessage = createdMessage;
     }
 
     const shouldResolve =
       input.status === "DISMISSED" ||
-      Boolean(input.sourceMessageId) ||
-      (trimmedAnswer ? isAnswerRelevantToClarification(clarification.question, trimmedAnswer) : false);
+      Boolean(
+        input.status === "RESOLVED" &&
+        sourceMessage &&
+        sourceMessage.createdAt > clarification.createdAt &&
+        isAnswerRelevantToClarification(clarification.question, sourceMessage.content),
+      );
 
     let updatedRecord = clarification;
     if (shouldResolve) {
@@ -508,39 +507,6 @@ export async function writeEvidence(
       semanticSupport: validations[index]!.semanticSupport,
       sourceContentHash: validations[index]!.sourceContentHash,
       ...(validations[index]!.reason ? { validationReason: validations[index]!.reason } : {}),
-    })),
-  });
-  return transaction.requirementEvidence.findMany({ where: { requirementId, version } });
-}
-
-async function copyEvidence(
-  transaction: Tx,
-  requirementId: string,
-  version: number,
-  evidence: Array<{
-    sourceMessageId: string;
-    quotation: string;
-    startOffset: number;
-    endOffset: number;
-    sourceContentHash: string;
-    validationStatus: EvidenceValidationStatus;
-    semanticSupport: boolean;
-    validationReason: string | null;
-  }>,
-) {
-  if (evidence.length === 0) return [];
-  await transaction.requirementEvidence.createMany({
-    data: evidence.map((item) => ({
-      requirementId,
-      version,
-      sourceMessageId: item.sourceMessageId,
-      quotation: item.quotation,
-      startOffset: item.startOffset,
-      endOffset: item.endOffset,
-      sourceContentHash: item.sourceContentHash,
-      validationStatus: item.validationStatus,
-      semanticSupport: item.semanticSupport,
-      validationReason: item.validationReason ?? null,
     })),
   });
   return transaction.requirementEvidence.findMany({ where: { requirementId, version } });

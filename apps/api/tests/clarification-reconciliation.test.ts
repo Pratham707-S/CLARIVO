@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isCompoundRedundantCandidate } from "../src/application/analysis.js";
+import { deriveExplicitRequirementDependencies, isCompoundRedundantCandidate } from "../src/application/analysis.js";
 import {
   filterNewClarifications,
   hasSubstantiveAnswer,
@@ -66,6 +66,44 @@ describe("clarification reconciliation & deduplication", () => {
     );
     expect(result.answered).toBe(true);
     expect(result.excerpt).toContain("Razorpay");
+  });
+
+  it("does not resolve a business clarification from a bare acknowledgement", () => {
+    expect(isAnswerRelevantToClarification("Which courier service should handle deliveries?", "Yes")).toBe(false);
+    expect(isAnswerRelevantToClarification("Which courier service should handle deliveries?", "No, maybe later")).toBe(
+      false,
+    );
+    expect(isAnswerRelevantToClarification("Which payment gateway should process online payments?", "Razorpay")).toBe(
+      true,
+    );
+    expect(
+      isAnswerRelevantToClarification(
+        "Which courier service should handle deliveries?",
+        "Use Delhivery for deliveries and Shiprocket as a fallback.",
+      ),
+    ).toBe(true);
+  });
+
+  it("extracts only explicit prerequisite statements and preserves requirement IDs", () => {
+    const requirements = [
+      { id: "req-booking", description: "Customers can confirm appointments." },
+      { id: "req-payment", description: "Customers can complete online payment." },
+    ];
+    const dependencies = deriveExplicitRequirementDependencies(
+      [
+        { id: "msg-1", content: "Appointments can only be confirmed after online payment is captured." },
+        { id: "msg-2", content: "Customers can view appointments and payment history." },
+      ],
+      requirements,
+    );
+    expect(dependencies).toContainEqual(
+      expect.objectContaining({
+        fromRequirementId: "req-booking",
+        toRequirementId: "req-payment",
+        sourceMessageId: "msg-1",
+      }),
+    );
+    expect(dependencies).toHaveLength(1);
   });
 
   it("treats payment-method questions as one topic and suppresses semantic repeats", () => {

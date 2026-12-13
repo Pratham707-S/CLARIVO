@@ -102,9 +102,11 @@ describe("project portal role isolation", () => {
     expect(developerOnClientPortal.status).toBe(403);
     expect(developerOnClientPortal.body.error.code).toBe("CLIENT_PORTAL_ROLE_REQUIRED");
 
-    expect((await request(app).get(`/api/v1/projects/${sharedProjectId}`).set("Cookie", client.cookie)).status).toBe(
-      403,
-    );
+    const clientProjectRead = await request(app)
+      .get(`/api/v1/projects/${sharedProjectId}`)
+      .set("Cookie", client.cookie);
+    expect(clientProjectRead.status).toBe(200);
+    expect(clientProjectRead.body.project.id).toBe(sharedProjectId);
     expect(
       (await request(app).get(`/api/v1/projects/${sharedProjectId}/overview`).set("Cookie", client.cookie)).status,
     ).toBe(403);

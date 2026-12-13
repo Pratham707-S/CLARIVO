@@ -32,9 +32,19 @@ export function setDemoRoleCookies(
   csrfToken: string,
   secure: boolean,
 ): void {
+  // Entering/switching the isolated Judge Demo is explicit and must not leave
+  // a registered account cookie competing with the demo identity.
+  clearAuthCookies(response, secure);
   const sName = role === "DEVELOPER" ? demoDevSessionCookieName : demoClientSessionCookieName;
   const cName = role === "DEVELOPER" ? demoDevCsrfCookieName : demoClientCsrfCookieName;
+  const otherSessionName = role === "DEVELOPER" ? demoClientSessionCookieName : demoDevSessionCookieName;
+  const otherCsrfName = role === "DEVELOPER" ? demoClientCsrfCookieName : demoDevCsrfCookieName;
   const maxAge = 60 * 60 * 2;
+  response.appendHeader(
+    "Set-Cookie",
+    serialize(otherSessionName, "", { httpOnly: true, secure, sameSite: "lax", path: "/", maxAge: 0 }),
+  );
+  response.appendHeader("Set-Cookie", serialize(otherCsrfName, "", { secure, sameSite: "lax", path: "/", maxAge: 0 }));
   response.appendHeader(
     "Set-Cookie",
     serialize(sName, sessionToken, { httpOnly: true, secure, sameSite: "lax", path: "/", maxAge }),
@@ -44,7 +54,10 @@ export function setDemoRoleCookies(
 
 export function clearDemoRoleCookies(response: Response, secure: boolean): void {
   for (const name of [demoDevSessionCookieName, demoClientSessionCookieName]) {
-    response.appendHeader("Set-Cookie", serialize(name, "", { httpOnly: true, secure, sameSite: "lax", path: "/", maxAge: 0 }));
+    response.appendHeader(
+      "Set-Cookie",
+      serialize(name, "", { httpOnly: true, secure, sameSite: "lax", path: "/", maxAge: 0 }),
+    );
   }
   for (const name of [demoDevCsrfCookieName, demoClientCsrfCookieName]) {
     response.appendHeader("Set-Cookie", serialize(name, "", { secure, sameSite: "lax", path: "/", maxAge: 0 }));
@@ -57,4 +70,9 @@ export function clearAuthCookies(response: Response, secure: boolean): void {
     serialize(sessionCookieName, "", { httpOnly: true, secure, sameSite: "lax", path: "/", maxAge: 0 }),
   );
   response.appendHeader("Set-Cookie", serialize(csrfCookieName, "", { secure, sameSite: "lax", path: "/", maxAge: 0 }));
+}
+
+export function clearAllSessionCookies(response: Response, secure: boolean): void {
+  clearAuthCookies(response, secure);
+  clearDemoRoleCookies(response, secure);
 }

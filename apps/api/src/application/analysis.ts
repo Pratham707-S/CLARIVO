@@ -166,27 +166,54 @@ export async function runProjectAnalysis(
         409,
       );
     if (existing.status === "completed" && existing.response) return existing.response;
-    throw new AppError("ANALYSIS_IN_PROGRESS", "An analysis is already in progress for this request.", 409);
+    if (existing.status !== "failed")
+      throw new AppError("ANALYSIS_IN_PROGRESS", "An analysis is already in progress for this request.", 409);
   }
 
   let runId: string;
   try {
-    const started = await dependencies.prisma.$transaction(async (transaction) => {
-      await transaction.idempotencyRecord.create({
-        data: { scope, key: input.idempotencyKey, requestHash, status: "pending" },
+    if (existing?.status === "failed") {
+      const restarted = await dependencies.prisma.$transaction(async (transaction) => {
+        const claimed = await transaction.analysisRun.updateMany({
+          where: { projectId: input.projectId, idempotencyKey: input.idempotencyKey, status: "FAILED" },
+          data: {
+            status: "PENDING",
+            model: dependencies.model,
+            errorCode: null,
+            completedAt: null,
+            startedAt: null,
+            activeProjectId: input.projectId,
+          },
+        });
+        if (claimed.count !== 1)
+          throw new AppError("ANALYSIS_IN_PROGRESS", "This analysis retry is already being processed.", 409);
+        await transaction.idempotencyRecord.update({
+          where: { scope_key: { scope, key: input.idempotencyKey } },
+          data: { status: "pending" },
+        });
+        return transaction.analysisRun.findUniqueOrThrow({
+          where: { projectId_idempotencyKey: { projectId: input.projectId, idempotencyKey: input.idempotencyKey } },
+        });
       });
-      return transaction.analysisRun.create({
-        data: {
-          projectId: input.projectId,
-          model: dependencies.model,
-          requestHash,
-          idempotencyKey: input.idempotencyKey,
-          activeProjectId: input.projectId,
-          status: "PENDING",
-        },
+      runId = restarted.id;
+    } else {
+      const started = await dependencies.prisma.$transaction(async (transaction) => {
+        await transaction.idempotencyRecord.create({
+          data: { scope, key: input.idempotencyKey, requestHash, status: "pending" },
+        });
+        return transaction.analysisRun.create({
+          data: {
+            projectId: input.projectId,
+            model: dependencies.model,
+            requestHash,
+            idempotencyKey: input.idempotencyKey,
+            activeProjectId: input.projectId,
+            status: "PENDING",
+          },
+        });
       });
-    });
-    runId = started.id;
+      runId = started.id;
+    }
   } catch (error) {
     if (isUniqueConstraint(error))
       throw new AppError(
@@ -335,10 +362,7 @@ async function persistAnalysis(
             !resolvedClarifications.some((rc) => isSemanticallySimilarQuestion(rc.question, decision)),
         );
         let classification = evidenceAdjustedClassification(candidate.classification, validations);
-        if (
-          isDeferredScopeDescription(candidate.description) ||
-          (classification === "CONFIRMED" && isPureExclusionDescription(candidate.description))
-        ) {
+        if (isDeferredScopeDescription(candidate.description)) {
           classification = "SUGGESTED";
         }
         let existingRequirement = await transaction.requirement.findFirst({
@@ -800,6 +824,18 @@ async function validateAndPersistIntelligence(
           description: relation.rationale,
         },
       });
+    // A confirmed requirement cannot remain confirmed while its evidence is in
+    // an unresolved contradiction. Preserve both source messages and require
+    // review; an explicit REVISION is handled separately above.
+    await transaction.requirement.updateMany({
+      where: { id: requirement.id, projectId, classification: "CONFIRMED" },
+      data: {
+        classification: "UNCLEAR",
+        approvalStatus: "PENDING",
+        clarificationStatus: "OPEN",
+        unresolvedDecisions: [relation.rationale],
+      },
+    });
   }
 
   const acceptedDependencies: Intelligence["dependencies"] = [];
@@ -846,14 +882,31 @@ async function validateAndPersistIntelligence(
         .flatMap((id) => readTechnicalPlanModules(planById.get(id)?.recommendations))
         .map((name) => name.toLocaleLowerCase()),
     );
+    const evidenceWords = new Set(tokenizeDescription(impact.evidenceQuotation));
+    const projectRequirementDescriptions = requirements.map((item) => item.description);
+    const groundedModules = [...new Set(impact.affectedModules)].filter((name) => {
+      if (moduleNames.has(name.toLocaleLowerCase())) return true;
+      if (validPlans.length > 0) return false;
+      const moduleTokens = tokenizeDescription(name);
+      const supportedByEvidence = [...moduleTokens].some((token) => evidenceWords.has(token));
+      const representsExistingCapability = projectRequirementDescriptions.some((description) =>
+        [...moduleTokens].some((token) => tokenizeDescription(description).has(token)),
+      );
+      return supportedByEvidence && representsExistingCapability;
+    });
+    const proposedModules = [...new Set(impact.proposedModules)].filter((name) => {
+      const moduleTokens = tokenizeDescription(name);
+      return [...moduleTokens].some((token) => evidenceWords.has(token));
+    });
     return [
       {
         ...impact,
         affectedRequirementIds: [...new Set(impact.affectedRequirementIds.filter((id) => requirementById.has(id)))],
         affectedTechnicalPlanIds: [...new Set(validPlans)],
-        affectedModules: [
-          ...new Set(impact.affectedModules.filter((name) => moduleNames.has(name.toLocaleLowerCase()))),
-        ],
+        affectedModules: groundedModules,
+        proposedModules: proposedModules.filter(
+          (name) => !groundedModules.some((existing) => existing.toLocaleLowerCase() === name.toLocaleLowerCase()),
+        ),
         deliveryConstraints: [
           ...new Set(
             impact.deliveryConstraints.filter((constraint) =>
@@ -986,6 +1039,12 @@ export function deriveExplicitRequirementDependencies(
   const relations: Intelligence["dependencies"] = [];
   const patterns = [
     { expression: /^(.+?)\s+(?:depends on|requires|cannot\b[^.!?]{0,50}?\buntil)\s+(.+)$/i, reverse: false },
+    { expression: /^(.+?)\s+(?:is blocked|cannot proceed|can only proceed)\s+until\s+(.+)$/i, reverse: false },
+    {
+      expression:
+        /^(.+?)\s+(?:can only|must)\s+(?:happen|occur|run|start|proceed|be (?:completed|confirmed|approved))\s+after\s+(.+)$/i,
+      reverse: false,
+    },
     { expression: /^(.+?)\s+must\b[^.!?]{0,50}?\bbefore\s+(.+)$/i, reverse: true },
   ];
   for (const message of messages) {
@@ -1233,14 +1292,6 @@ function normalizeComparisonToken(token: string): string {
 
 function isDeferredScopeDescription(description: string): boolean {
   return /\b(phase\s*2|future\s+release|later\s+phase|post-launch)\b/i.test(description);
-}
-
-function isPureExclusionDescription(description: string): boolean {
-  const trimmed = description.trim();
-  return (
-    /^(no|without|exclude|excluded|out of scope)\b/i.test(trimmed) ||
-    /\b(?:is|are)\s+not\s+required(?:\s+in\s+the\s+(?:first|initial)\s+release)?\.?$/i.test(trimmed)
-  );
 }
 
 function isSemanticallySimilar(first: string, second: string): boolean {

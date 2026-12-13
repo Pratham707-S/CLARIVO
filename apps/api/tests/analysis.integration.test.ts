@@ -3,6 +3,7 @@ import request, { type Agent } from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
 import { analyzeScopeChangeImpact } from "../src/application/scope-impact.js";
+import { runProjectAnalysis } from "../src/application/analysis.js";
 import { generateTechnicalPlan } from "../src/application/technical-planning.js";
 import { reconcileProjectClarifications } from "../src/application/clarification-reconciliation.js";
 import { createPrismaClient } from "../src/infrastructure/prisma.js";
@@ -143,6 +144,200 @@ afterAll(async () => {
 });
 
 describe("AI requirement intelligence", () => {
+  it("does not resolve a new clarification from an answer that predates it", async () => {
+    const app = createApp({ prisma, aiProvider: new MutableProvider(validOutput("x", "y", "z")) });
+    const owner = await register(app, `clar-stale-${Date.now()}@example.com`);
+    const { projectId } = await projectWithMessage(
+      owner.agent,
+      owner.csrf,
+      "Clarification chronology",
+      "Project intake started.",
+      `clar-stale-${Date.now()}`,
+    );
+    const run = await prisma.analysisRun.create({
+      data: {
+        projectId,
+        status: "SUCCEEDED",
+        model: "test",
+        requestHash: `clar-stale-${Date.now()}`,
+        idempotencyKey: `clar-stale-${Date.now()}`,
+        completedAt: new Date(),
+      },
+    });
+    const oldAnswer = await prisma.sourceMessage.create({
+      data: {
+        projectId,
+        channel: "website",
+        content: "Use Delhivery for courier deliveries.",
+        createdAt: new Date(Date.now() - 5_000),
+      },
+    });
+    await prisma.clarification.create({
+      data: {
+        projectId,
+        analysisRunId: run.id,
+        question: "Which courier service should handle deliveries?",
+        priority: "HIGH",
+        status: "RESOLVED",
+        createdAt: new Date(Date.now() - 4_000),
+      },
+    });
+    const newlyOpen = await prisma.clarification.create({
+      data: {
+        projectId,
+        analysisRunId: run.id,
+        question: "Which courier provider should deliver customer orders?",
+        priority: "HIGH",
+        status: "OPEN",
+      },
+    });
+    await reconcileProjectClarifications(prisma, { projectId });
+    expect((await prisma.clarification.findUniqueOrThrow({ where: { id: newlyOpen.id } })).status).toBe("OPEN");
+    expect(oldAnswer.createdAt.getTime()).toBeLessThan(newlyOpen.createdAt.getTime());
+  });
+
+  it("moves a confirmed requirement to unresolved when later evidence contradicts it", async () => {
+    const provider = new MutableProvider({} as AnalysisOutput);
+    const app = createApp({ prisma, aiProvider: provider });
+    const owner = await register(app, `contradiction-state-${Date.now()}@example.com`);
+    const originalText = "The website must support account login for customers.";
+    const project = await projectWithMessage(
+      owner.agent,
+      owner.csrf,
+      "Contradiction state",
+      originalText,
+      `contradiction-${Date.now()}`,
+    );
+    provider.output = validOutput(project.messageId, project.messageId, originalText);
+    const first = await owner.agent
+      .post(`/api/v1/projects/${project.projectId}/analysis`)
+      .set("x-csrf-token", owner.csrf)
+      .set("idempotency-key", `contradiction-first-${Date.now()}`)
+      .send({});
+    expect(first.status).toBe(201);
+    const requirement = await prisma.requirement.findFirstOrThrow({ where: { projectId: project.projectId } });
+    const changedText = "The website must not support account login for customers.";
+    const changed = await owner.agent
+      .post(`/api/v1/projects/${project.projectId}/messages`)
+      .set("x-csrf-token", owner.csrf)
+      .set("idempotency-key", `contradiction-message-${Date.now()}`)
+      .send({ content: changedText, channel: "website" });
+    const sourceMessageId = changed.body.message.id as string;
+    provider.output = {
+      ...validOutput(sourceMessageId, sourceMessageId, changedText),
+      requirements: [],
+      intelligence: {
+        contradictions: [
+          {
+            kind: "CONTRADICTION",
+            requirementId: requirement.id,
+            proposedDescription: null,
+            sourceMessageId,
+            evidenceQuotation: changedText,
+            rationale: "The client explicitly says login must not be supported, contrary to the confirmed requirement.",
+          },
+        ],
+        dependencies: [],
+        scopeImpacts: [],
+        facts: [],
+      },
+    };
+    const second = await owner.agent
+      .post(`/api/v1/projects/${project.projectId}/analysis`)
+      .set("x-csrf-token", owner.csrf)
+      .set("idempotency-key", `contradiction-second-${Date.now()}`)
+      .send({});
+    expect(second.status).toBe(201);
+    const updated = await prisma.requirement.findUniqueOrThrow({ where: { id: requirement.id } });
+    expect(updated.classification).toBe("UNCLEAR");
+    expect(updated.approvalStatus).toBe("PENDING");
+    expect(
+      await prisma.requirementConflict.count({
+        where: { projectId: project.projectId, requirementId: requirement.id, status: "OPEN" },
+      }),
+    ).toBeGreaterThan(0);
+  });
+
+  it("persists an explicitly evidenced exclusion as a client-confirmed scope boundary", async () => {
+    const provider = new MutableProvider({} as AnalysisOutput);
+    const app = createApp({ prisma, aiProvider: provider });
+    const owner = await register(app, `exclusion-${Date.now()}@example.com`);
+    const source = "Mobile applications are explicitly out of scope for the first release.";
+    const project = await projectWithMessage(
+      owner.agent,
+      owner.csrf,
+      "Exclusion scope",
+      source,
+      `exclusion-${Date.now()}`,
+    );
+    const quote = source;
+    provider.output = {
+      ...validOutput(project.messageId, project.messageId, source),
+      requirements: [
+        {
+          description: "Mobile applications are out of scope for the first release.",
+          category: "FUNCTIONAL",
+          classification: "CONFIRMED",
+          evidence: [
+            {
+              sourceMessageId: project.messageId,
+              quotation: quote,
+              startOffset: 0,
+              endOffset: Array.from(quote).length,
+            },
+          ],
+          unresolvedDecisions: [],
+          dependencyCandidates: [],
+          contradictionCandidates: [],
+        },
+      ],
+    };
+    const result = await owner.agent
+      .post(`/api/v1/projects/${project.projectId}/analysis`)
+      .set("x-csrf-token", owner.csrf)
+      .set("idempotency-key", `exclusion-analysis-${Date.now()}`)
+      .send({});
+    expect(result.status).toBe(201);
+    const requirement = await prisma.requirement.findFirstOrThrow({ where: { projectId: project.projectId } });
+    expect(requirement.classification).toBe("CONFIRMED");
+    expect(requirement.description).toContain("out of scope");
+  });
+
+  it("recovers a failed analysis under the same idempotency key without creating another run", async () => {
+    let failOnce = true;
+    const provider: AIProvider = {
+      async analyze(input) {
+        if (failOnce) {
+          failOnce = false;
+          throw new AIProviderError("AI_UNAVAILABLE", "temporary test provider error", true);
+        }
+        return validOutput(input.messages[0]!.id, input.messages[0]!.id, input.messages[0]!.content);
+      },
+    };
+    const app = createApp({ prisma, aiProvider: provider });
+    const owner = await register(app, `analysis-retry-${Date.now()}@example.com`);
+    const project = await projectWithMessage(
+      owner.agent,
+      owner.csrf,
+      "Analysis retry",
+      "The client needs an appointment website.",
+      `analysis-retry-${Date.now()}`,
+    );
+    const dependencies = { prisma, provider, model: "test-model" };
+    const input = { projectId: project.projectId, idempotencyKey: `analysis-retry-${Date.now()}` };
+    await expect(runProjectAnalysis(dependencies, input)).rejects.toMatchObject({ code: "AI_UNAVAILABLE" });
+    const retried = await runProjectAnalysis(dependencies, input);
+    expect(retried.status).toBe("SUCCEEDED");
+    expect(
+      await prisma.analysisRun.count({ where: { projectId: project.projectId, idempotencyKey: input.idempotencyKey } }),
+    ).toBe(1);
+    expect(
+      await prisma.idempotencyRecord.findUniqueOrThrow({
+        where: { scope_key: { scope: `analysis:start:${project.projectId}`, key: input.idempotencyKey } },
+      }),
+    ).toMatchObject({ status: "completed" });
+  });
+
   it("reconciles related payment conflicts from a definitive later client answer without closing unrelated decisions", async () => {
     const app = createApp({ prisma, aiProvider: new MutableProvider(validOutput("x", "y", "z")) });
     const owner = await register(app, `payment-reconcile-${Date.now()}@example.com`);
@@ -372,6 +567,24 @@ describe("AI requirement intelligence", () => {
     expect(
       (await owner.agent.get(`/api/v1/projects/${primary.projectId}/clarifications`)).body.clarifications,
     ).toHaveLength(1);
+    const clarificationState = (await owner.agent.get(`/api/v1/projects/${primary.projectId}/clarifications`)).body;
+    expect(clarificationState.counts).toMatchObject({ openBusinessQuestions: 1 });
+    expect(clarificationState.counts.unresolvedRequirements).toBe(
+      await prisma.requirement.count({
+        where: {
+          projectId: primary.projectId,
+          OR: [{ classification: { in: ["UNCLEAR", "MISSING"] } }, { clarificationStatus: "OPEN" }],
+        },
+      }),
+    );
+    expect(clarificationState.counts.pendingApprovals).toBe(
+      await prisma.requirement.count({
+        where: { projectId: primary.projectId, classification: { not: "SUGGESTED" }, approvalStatus: "PENDING" },
+      }),
+    );
+    expect(clarificationState.counts.openConflicts).toBe(
+      await prisma.requirementConflict.count({ where: { projectId: primary.projectId, status: "OPEN" } }),
+    );
 
     const brief = await owner.agent.get(`/api/v1/projects/${primary.projectId}/brief`);
     expect(brief.status).toBe(200);

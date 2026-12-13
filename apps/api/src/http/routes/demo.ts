@@ -18,7 +18,6 @@ import {
   demoClientSessionCookieName,
   demoDevSessionCookieName,
   readCookie,
-  setAuthCookies,
   setDemoRoleCookies,
 } from "../cookies.js";
 import { enterDemoProvisioning } from "../demo-rate-limit.js";
@@ -31,7 +30,13 @@ export function demoRouter(dependencies: { prisma: PrismaClient; secureCookies: 
     const leave = enterDemoProvisioning(request.ip ?? "unknown");
     try {
       const result = await createDemoDeveloperWorkspace(dependencies.prisma);
-      setAuthCookies(response, result.sessionToken, randomBytes(32).toString("base64url"), dependencies.secureCookies);
+      setDemoRoleCookies(
+        response,
+        "DEVELOPER",
+        result.sessionToken,
+        randomBytes(32).toString("base64url"),
+        dependencies.secureCookies,
+      );
       const publicResult = {
         demo: result.demo,
         user: result.user,
@@ -58,8 +63,19 @@ export function demoRouter(dependencies: { prisma: PrismaClient; secureCookies: 
           projectId,
           ownerUserId: request.user!.id,
         });
-        setAuthCookies(response, result.sessionToken, randomBytes(32).toString("base64url"), dependencies.secureCookies);
-        response.json({ ok: true, user: result.user, projectId: result.projectId, sessionExpiresAt: result.sessionExpiresAt });
+        setDemoRoleCookies(
+          response,
+          "CLIENT",
+          result.sessionToken,
+          randomBytes(32).toString("base64url"),
+          dependencies.secureCookies,
+        );
+        response.json({
+          ok: true,
+          user: result.user,
+          projectId: result.projectId,
+          sessionExpiresAt: result.sessionExpiresAt,
+        });
       } catch (error) {
         next(error);
       }
@@ -77,8 +93,19 @@ export function demoRouter(dependencies: { prisma: PrismaClient; secureCookies: 
           projectId,
           clientUserId: request.user!.id,
         });
-        setAuthCookies(response, result.sessionToken, randomBytes(32).toString("base64url"), dependencies.secureCookies);
-        response.json({ ok: true, user: result.user, projectId: result.projectId, sessionExpiresAt: result.sessionExpiresAt });
+        setDemoRoleCookies(
+          response,
+          "DEVELOPER",
+          result.sessionToken,
+          randomBytes(32).toString("base64url"),
+          dependencies.secureCookies,
+        );
+        response.json({
+          ok: true,
+          user: result.user,
+          projectId: result.projectId,
+          sessionExpiresAt: result.sessionExpiresAt,
+        });
       } catch (error) {
         next(error);
       }

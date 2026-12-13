@@ -20,23 +20,31 @@ declare global {
     interface Request {
       user?: AuthUser;
       authCsrfCookieName?: string;
+      authSessionCookieName?: string;
     }
   }
 }
 
 async function resolveAuthenticatedUser(
   request: Request,
-): Promise<{ user: AuthUser; csrfName: string } | null> {
+): Promise<{ user: AuthUser; csrfName: string; sessionName: string } | null> {
   const cookieHeader = request.header("cookie");
   const prisma = request.app.locals.prisma;
   const portal = request.header(PORTAL_HEADER)?.trim().toLowerCase();
+
+  // A registered session is authoritative even when a demo portal hint is present.
+  const realToken = readCookie(cookieHeader, sessionCookieName);
+  if (realToken) {
+    const realUser = await getUserBySession(prisma, realToken);
+    return realUser ? { user: realUser, csrfName: csrfCookieName, sessionName: sessionCookieName } : null;
+  }
 
   if (portal === "developer") {
     const devDemoToken = readCookie(cookieHeader, demoDevSessionCookieName);
     if (devDemoToken) {
       const devUser = await getUserBySession(prisma, devDemoToken);
       if (devUser && isDemoEmail(devUser.email) && devUser.role === "DEVELOPER") {
-        return { user: devUser, csrfName: demoDevCsrfCookieName };
+        return { user: devUser, csrfName: demoDevCsrfCookieName, sessionName: demoDevSessionCookieName };
       }
     }
   } else if (portal === "client") {
@@ -44,27 +52,23 @@ async function resolveAuthenticatedUser(
     if (clientDemoToken) {
       const clientUser = await getUserBySession(prisma, clientDemoToken);
       if (clientUser && isDemoEmail(clientUser.email) && clientUser.role === "CLIENT") {
-        return { user: clientUser, csrfName: demoClientCsrfCookieName };
+        return { user: clientUser, csrfName: demoClientCsrfCookieName, sessionName: demoClientSessionCookieName };
       }
     }
-  }
-
-  const realToken = readCookie(cookieHeader, sessionCookieName);
-  if (realToken) {
-    const realUser = await getUserBySession(prisma, realToken);
-    if (realUser) return { user: realUser, csrfName: csrfCookieName };
   }
 
   if (!portal) {
     const devDemoToken = readCookie(cookieHeader, demoDevSessionCookieName);
     if (devDemoToken) {
       const devUser = await getUserBySession(prisma, devDemoToken);
-      if (devUser && isDemoEmail(devUser.email)) return { user: devUser, csrfName: demoDevCsrfCookieName };
+      if (devUser && isDemoEmail(devUser.email))
+        return { user: devUser, csrfName: demoDevCsrfCookieName, sessionName: demoDevSessionCookieName };
     }
     const clientDemoToken = readCookie(cookieHeader, demoClientSessionCookieName);
     if (clientDemoToken) {
       const clientUser = await getUserBySession(prisma, clientDemoToken);
-      if (clientUser && isDemoEmail(clientUser.email)) return { user: clientUser, csrfName: demoClientCsrfCookieName };
+      if (clientUser && isDemoEmail(clientUser.email))
+        return { user: clientUser, csrfName: demoClientCsrfCookieName, sessionName: demoClientSessionCookieName };
     }
   }
 
@@ -78,6 +82,7 @@ export function requireAuth(): RequestHandler {
       if (!resolved) throw new AppError("UNAUTHENTICATED", "Authentication is required.", 401);
       request.user = resolved.user;
       request.authCsrfCookieName = resolved.csrfName;
+      request.authSessionCookieName = resolved.sessionName;
       next();
     } catch (error) {
       next(error);
@@ -92,6 +97,7 @@ export function optionalAuth(): RequestHandler {
       if (resolved) {
         request.user = resolved.user;
         request.authCsrfCookieName = resolved.csrfName;
+        request.authSessionCookieName = resolved.sessionName;
       }
       next();
     } catch (error) {

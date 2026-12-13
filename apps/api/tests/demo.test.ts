@@ -53,7 +53,7 @@ function demoPrisma() {
 }
 
 describe("one-click developer demo access", () => {
-  it("creates an isolated workspace and establishes the normal session cookies", async () => {
+  it("creates an isolated workspace and establishes isolated Judge Demo cookies", async () => {
     const prisma = demoPrisma();
     const app = createApp({ prisma: prisma as never, aiProvider: {} as never });
 
@@ -63,9 +63,8 @@ describe("one-click developer demo access", () => {
     expect(response.body.demo).toBe(true);
     expect(response.body.project.role).toBe("OWNER");
     expect(response.body.intakeLink.token).toHaveLength(43);
-    expect(response.headers["set-cookie"]).toHaveLength(2);
-    expect(response.headers["set-cookie"].join(";")).toContain("clarivo_session=");
-    expect(response.headers["set-cookie"].join(";")).toContain("clarivo_csrf=");
+    expect(response.headers["set-cookie"].join(";")).toContain("clarivo_demo_dev_session=");
+    expect(response.headers["set-cookie"].join(";")).toContain("clarivo_demo_dev_csrf=");
     expect(prisma.projects).toHaveLength(1);
     expect(prisma.users).toHaveLength(1);
     expect(prisma.sessions).toHaveLength(1);

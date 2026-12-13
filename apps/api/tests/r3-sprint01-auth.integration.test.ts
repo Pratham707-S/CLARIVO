@@ -127,6 +127,20 @@ describe("Round 3 Sprint 01 — independent Developer & Client authentication", 
     expect(clientMe.status).toBe(200);
     expect(clientMe.body.user).toMatchObject({ email: clientEmail, role: "CLIENT", name: "Ramesh" });
 
+    // A stale demo cookie and portal hint must never override a live account.
+    const demoSession = await request(app).post("/api/v1/demo/developer-session");
+    expect(demoSession.status).toBe(201);
+    const demoCookies = (demoSession.headers["set-cookie"] as string[]).filter((cookie) =>
+      cookie.startsWith("clarivo_demo_dev_session="),
+    );
+    const realSession = clientCookie.match(/clarivo_session=[^;]+/)?.[0];
+    const mixedIdentity = await request(app)
+      .get("/api/v1/auth/me")
+      .set("Cookie", [realSession, ...demoCookies].filter(Boolean).join("; "))
+      .set("x-clarivo-portal", "developer");
+    expect(mixedIdentity.status).toBe(200);
+    expect(mixedIdentity.body.user).toMatchObject({ email: clientEmail, role: "CLIENT" });
+
     // 7. Role escalation & cross-portal authorization checks
     const clientCreateDevProj = await request(app)
       .post("/api/v1/projects")
@@ -244,6 +258,9 @@ describe("Round 3 Sprint 01 — independent Developer & Client authentication", 
       .set("Cookie", clientCookie)
       .set("x-csrf-token", clientCsrf);
     expect(logoutRes.status).toBe(204);
+    expect(
+      (logoutRes.headers["set-cookie"] as string[]).some((cookie) => cookie.startsWith("clarivo_demo_dev_session=;")),
+    ).toBe(true);
     const afterLogout = await request(app).get("/api/v1/auth/me").set("Cookie", clientCookie);
     expect(afterLogout.status).toBe(401);
 

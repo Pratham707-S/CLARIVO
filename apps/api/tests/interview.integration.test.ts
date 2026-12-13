@@ -519,6 +519,7 @@ describe("adaptive client interview", () => {
     const sessionToken = startRes.body.sessionToken as string;
 
     // Create an open interview question about payment gateway and skip it -> must create 1 OPEN Clarification
+    await prisma.interviewQuestion.updateMany({ where: { sessionId, status: "OPEN" }, data: { status: "SUPERSEDED" } });
     const q = await prisma.interviewQuestion.create({
       data: {
         sessionId,
@@ -992,7 +993,7 @@ describe("adaptive client interview", () => {
         userId: ownerUserId,
         content: msgContent,
         expectedStateVersion: 1,
-        idempotencyKey: `${suffix}-idem`,
+        idempotencyKey: `${suffix}-idem-retried`,
       },
     );
     const elapsedMs = Date.now() - t0;

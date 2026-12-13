@@ -161,7 +161,7 @@ describe("P0 backend fixes: dedup, scope classification, clarification consisten
     expect(reportReq?.clarificationStatus).toBe("DISMISSED");
 
     const mobileExclusionReq = reqs.find((r) => r.description.includes("No separate mobile"));
-    expect(mobileExclusionReq?.classification).toBe("SUGGESTED");
+    expect(mobileExclusionReq?.classification).toBe("CONFIRMED");
     expect(mobileExclusionReq?.clarificationStatus).toBe("DISMISSED");
 
     const phase2Req = reqs.find((r) => r.description.includes("Phase 2"));

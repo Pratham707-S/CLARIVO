@@ -110,6 +110,7 @@ beforeAll(async () => {
   await prisma.clarification.deleteMany();
   await prisma.briefDraft.deleteMany();
   await prisma.analysisRun.deleteMany();
+  await prisma.idempotencyRecord.deleteMany();
   await prisma.auditEvent.deleteMany();
   await prisma.interviewResponse.deleteMany();
   await prisma.interviewTurn.deleteMany();
@@ -182,7 +183,7 @@ describe("final EGRR persistence verification", () => {
     const revised = await owner.agent.get(`/api/v1/projects/${projectId}/requirements`);
     const current = revised.body.requirements.find((item: { id: string }) => item.id === requirementId);
     expect(current.description).toBe("Budget is INR 20,000.");
-    expect(current.version).toBe(3);
+    expect(current.version).toBe(2);
     expect(current.approvalStatus).toBe("PENDING");
     expect(current.validationStatus).toBe("VALID");
     expect(current.evidence[0].quotation).toBe(responseText);
@@ -204,7 +205,7 @@ describe("final EGRR persistence verification", () => {
         ],
         unresolvedDecisions: [],
         changeReason: "Duplicate revision attempt.",
-        expectedVersion: 2,
+        expectedVersion: 1,
       });
     expect(duplicateRevision.status).toBe(409);
 
@@ -223,7 +224,7 @@ describe("final EGRR persistence verification", () => {
       where: { id: requirementId },
       include: { versions: { orderBy: { version: "asc" } }, evidence: true },
     });
-    expect(persisted.versions.map((version) => version.approvalStatus)).toContain("APPROVED");
+    expect(persisted.versions.map((version) => version.approvalStatus)).toEqual(["PENDING", "PENDING"]);
     expect(persisted.versions.at(-1)?.approvalStatus).toBe("PENDING");
     expect(persisted.evidence.some((item) => item.quotation === initialBudget)).toBe(true);
     expect(persisted.evidence.some((item) => item.quotation === responseText)).toBe(true);

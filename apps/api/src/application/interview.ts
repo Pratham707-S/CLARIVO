@@ -3,7 +3,7 @@ import type { Prisma, PrismaClient, ProjectRole } from "@prisma/client";
 import { InterviewInterpretationSchema, type InterviewInterpretation } from "@clarivo/contracts";
 import { AppError } from "../http/errors.js";
 import { detectConflicts, recomputeBlockers, reviseRequirement } from "./egrr.js";
-import { isSemanticallySimilarQuestion } from "./clarification-reconciliation.js";
+import { isAnswerRelevantToClarification, isSemanticallySimilarQuestion } from "./clarification-reconciliation.js";
 import { projectMembership } from "./projects.js";
 import type { AIProvider, AIProviderInvocationTelemetry } from "../integrations/ai/provider.js";
 import { AIProviderError } from "../integrations/ai/provider.js";
@@ -88,8 +88,7 @@ export async function getInterviewSummary(prisma: PrismaClient, sessionId: strin
       resp?.interpretation && typeof resp.interpretation === "object" && !Array.isArray(resp.interpretation)
         ? (resp.interpretation as Record<string, unknown>)
         : null;
-    const assistantMessage =
-      typeof interp?.assistantMessage === "string" ? interp.assistantMessage.trim() : "";
+    const assistantMessage = typeof interp?.assistantMessage === "string" ? interp.assistantMessage.trim() : "";
     if (assistantMessage) {
       normalizedTurns.push({
         id: `ai-resp-${resp!.id}`,
@@ -115,11 +114,7 @@ export async function getInterviewSummary(prisma: PrismaClient, sessionId: strin
 
 const pendingTrailingAnalysis = new Set<string>();
 
-function scheduleTrailingAnalysis(
-  dependencies: InterviewDependencies,
-  projectId: string,
-  stateVersion: number,
-) {
+function scheduleTrailingAnalysis(dependencies: InterviewDependencies, projectId: string, stateVersion: number) {
   if (pendingTrailingAnalysis.has(projectId)) return;
   pendingTrailingAnalysis.add(projectId);
   const attempt = async (remaining: number) => {
@@ -404,6 +399,23 @@ async function claimResponse(
   }
   try {
     return await prisma.$transaction(async (transaction) => {
+      // A retry with a refreshed idempotency key may recover a provider-failed
+      // turn only when its exact content/question hash matches. Reuse the
+      // persisted source message and turn instead of writing duplicates.
+      const failedEquivalent = await transaction.interviewResponse.findFirst({
+        where: { sessionId: input.sessionId, requestHash: input.requestHash, status: "FAILED" },
+        orderBy: { createdAt: "desc" },
+      });
+      if (failedEquivalent) {
+        await transaction.idempotencyRecord.create({
+          data: { key: input.idempotencyKey, scope: input.scope, requestHash: input.requestHash, status: "pending" },
+        });
+        const recovered = await transaction.interviewResponse.update({
+          where: { id: failedEquivalent.id },
+          data: { idempotencyKey: input.idempotencyKey, status: "PROCESSING", errorCode: null },
+        });
+        return { completed: false, response: recovered };
+      }
       const session = await transaction.interviewSession.findUnique({ where: { id: input.sessionId } });
       if (!session) throw new AppError("INTERVIEW_NOT_FOUND", "The requested interview could not be found.", 404);
       ensureStateVersion(session.stateVersion, input.expectedStateVersion);
@@ -544,9 +556,20 @@ async function finalizeResponse(
   const result = await prisma.$transaction(async (transaction) => {
     const response = await transaction.interviewResponse.findUniqueOrThrow({ where: { id: responseId } });
     const session = await transaction.interviewSession.findUniqueOrThrow({ where: { id: input.sessionId } });
-    if (response.questionId && interpretation.answersCurrentQuestion) {
+    const answeredQuestionRecord = response.questionId
+      ? await transaction.interviewQuestion.findFirst({
+          where: { id: response.questionId, sessionId: input.sessionId },
+          select: { id: true, question: true, clarificationId: true },
+        })
+      : null;
+    const substantivelyAnswered = Boolean(
+      answeredQuestionRecord &&
+      interpretation.answersCurrentQuestion &&
+      isAnswerRelevantToClarification(answeredQuestionRecord.question, response.content),
+    );
+    if (answeredQuestionRecord && substantivelyAnswered) {
       const answeredQuestion = await transaction.interviewQuestion.update({
-        where: { id: response.questionId },
+        where: { id: answeredQuestionRecord.id },
         data: { status: "ANSWERED", answeredAt: new Date() },
       });
       if (answeredQuestion.clarificationId) {
@@ -700,7 +723,10 @@ async function finalizeResponse(
     analysisStatus = "IN_PROGRESS";
     setImmediate(() => {
       void runDownstream().catch((error) => {
-        console.warn("[interview] Background downstream analysis failed:", error instanceof Error ? error.message : error);
+        console.warn(
+          "[interview] Background downstream analysis failed:",
+          error instanceof Error ? error.message : error,
+        );
       });
     });
   } else {
@@ -718,7 +744,13 @@ async function finalizeResponse(
     orderBy: { createdAt: "asc" },
     include: { evidence: true },
   });
-  return { session, response: { id: responseId, status: "PROCESSED", interpretation }, requirements, report, analysisStatus };
+  return {
+    session,
+    response: { id: responseId, status: "PROCESSED", interpretation },
+    requirements,
+    report,
+    analysisStatus,
+  };
 }
 
 export function withAssistantMessage(interpretation: InterviewInterpretation): InterviewInterpretation {

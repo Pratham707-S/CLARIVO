@@ -145,7 +145,31 @@ export function analysisRouter(dependencies: { prisma: PrismaClient; provider: A
         where: { projectId },
         orderBy: [{ priority: "asc" }, { createdAt: "asc" }],
       });
-      response.json({ clarifications });
+      const [unresolvedRequirementCount, pendingApprovalCount, openConflictCount] = await Promise.all([
+        dependencies.prisma.requirement.count({
+          where: {
+            projectId,
+            OR: [{ classification: { in: ["UNCLEAR", "MISSING"] } }, { clarificationStatus: "OPEN" }],
+          },
+        }),
+        dependencies.prisma.requirement.count({
+          where: {
+            projectId,
+            classification: { not: "SUGGESTED" },
+            approvalStatus: { notIn: ["APPROVED", "REJECTED"] },
+          },
+        }),
+        dependencies.prisma.requirementConflict.count({ where: { projectId, status: "OPEN" } }),
+      ]);
+      response.json({
+        clarifications,
+        counts: {
+          openBusinessQuestions: clarifications.filter((item) => item.status === "OPEN").length,
+          unresolvedRequirements: unresolvedRequirementCount,
+          pendingApprovals: pendingApprovalCount,
+          openConflicts: openConflictCount,
+        },
+      });
     } catch (error) {
       next(error);
     }

@@ -2,7 +2,13 @@ import { randomBytes } from "node:crypto";
 import { Router } from "express";
 import { CredentialsSchema, RegisterCredentialsSchema } from "@clarivo/contracts";
 import { loginUser, registerUser, revokeSession } from "../../application/auth.js";
-import { readCookie, sessionCookieName, clearAuthCookies, setAuthCookies } from "../cookies.js";
+import {
+  readCookie,
+  clearAllSessionCookies,
+  clearDemoRoleCookies,
+  setAuthCookies,
+  sessionCookieName,
+} from "../cookies.js";
 import { requireAuth, requireCsrf } from "../auth.js";
 import { AppError } from "../errors.js";
 import { parseBody } from "../validation.js";
@@ -19,6 +25,7 @@ export function authRouter(dependencies: { prisma: PrismaClient; secureCookies: 
         role: body.role,
         ...(body.name ? { name: body.name } : {}),
       });
+      clearDemoRoleCookies(response, dependencies.secureCookies);
       setAuthCookies(response, user.token, randomBytes(32).toString("base64url"), dependencies.secureCookies);
       response.status(201).json({ user: { id: user.id, email: user.email, name: user.name, role: user.role } });
     } catch (error) {
@@ -39,6 +46,7 @@ export function authRouter(dependencies: { prisma: PrismaClient; secureCookies: 
       const body = parseBody(CredentialsSchema, request.body);
       const user = await loginUser(dependencies.prisma, body.email, body.password);
       clearLoginFailures(key);
+      clearDemoRoleCookies(response, dependencies.secureCookies);
       setAuthCookies(response, user.token, randomBytes(32).toString("base64url"), dependencies.secureCookies);
       response.json({ user: { id: user.id, email: user.email, name: user.name, role: user.role } });
     } catch (error) {
@@ -49,8 +57,11 @@ export function authRouter(dependencies: { prisma: PrismaClient; secureCookies: 
 
   router.post("/api/v1/auth/logout", requireAuth(), requireCsrf, async (request, response, next) => {
     try {
-      await revokeSession(dependencies.prisma, readCookie(request.header("cookie"), sessionCookieName));
-      clearAuthCookies(response, dependencies.secureCookies);
+      await revokeSession(
+        dependencies.prisma,
+        readCookie(request.header("cookie"), request.authSessionCookieName ?? sessionCookieName),
+      );
+      clearAllSessionCookies(response, dependencies.secureCookies);
       response.status(204).send();
     } catch (error) {
       next(error);

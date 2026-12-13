@@ -77,7 +77,13 @@ export async function generateTechnicalPlan(
       requirements,
       dependencies: dependenciesForPrompt,
     });
-    const adapted = adaptTechnicalPlan(output, requirements);
+    const adapted = adaptTechnicalPlan(
+      scrubInternalRequirementIds(
+        output,
+        requirements.map((requirement) => requirement.id),
+      ),
+      requirements,
+    );
     const saved = await dependencies.prisma.$transaction(async (transaction) => {
       const updated = await transaction.technicalPlan.update({
         where: { id: plan.id },
@@ -119,6 +125,21 @@ export async function generateTechnicalPlan(
       );
     throw error;
   }
+}
+
+function scrubInternalRequirementIds<T>(value: T, requirementIds: string[]): T {
+  if (typeof value === "string") {
+    let safe: string = value;
+    for (const id of requirementIds) if (id) safe = safe.split(id).join("the related requirement");
+    return safe as unknown as T;
+  }
+  if (Array.isArray(value)) return value.map((item) => scrubInternalRequirementIds(item, requirementIds)) as T;
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, scrubInternalRequirementIds(item, requirementIds)]),
+    ) as T;
+  }
+  return value;
 }
 
 export async function latestTechnicalPlan(prisma: PrismaClient, projectId: string) {

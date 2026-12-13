@@ -708,10 +708,15 @@ export const clarivoApi = {
         signal ? { signal } : {},
       ),
     clarifications: (projectId: string, signal?: AbortSignal) =>
-      apiRequest<{ clarifications: ProjectClarificationItem[] }>(
-        `/api/v1/projects/${encodeURIComponent(projectId)}/clarifications`,
-        signal ? { signal } : {},
-      ),
+      apiRequest<{
+        clarifications: ProjectClarificationItem[];
+        counts: {
+          openBusinessQuestions: number;
+          unresolvedRequirements: number;
+          pendingApprovals: number;
+          openConflicts: number;
+        };
+      }>(`/api/v1/projects/${encodeURIComponent(projectId)}/clarifications`, signal ? { signal } : {}),
     conflicts: (projectId: string, signal?: AbortSignal) =>
       apiRequest<{ conflicts: ProjectConflictItem[] }>(
         `/api/v1/projects/${encodeURIComponent(projectId)}/conflicts`,

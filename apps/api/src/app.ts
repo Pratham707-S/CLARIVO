@@ -61,7 +61,7 @@ export function createApp(
       response.setHeader("Vary", "Origin");
       response.setHeader(
         "Access-Control-Allow-Headers",
-        "Content-Type, X-CSRF-Token, Idempotency-Key, X-Clarivo-Portal, X-Audio-Duration-Ms, X-Transcription-Language",
+        "Content-Type, X-CSRF-Token, Idempotency-Key, X-Clarivo-Portal, X-Clarivo-Invitation-Exchange, X-Audio-Duration-Ms, X-Transcription-Language",
       );
       response.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
     }

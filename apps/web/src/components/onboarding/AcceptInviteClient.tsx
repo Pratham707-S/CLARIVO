@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { AlertCircle, ArrowRight, Loader2, Lock, Mail } from "lucide-react";
@@ -8,11 +8,20 @@ import { CenterLightBeam } from "@/components/backgrounds/CenterLightBeam";
 import { ExperimentABackground } from "@/components/backgrounds/ExperimentABackground";
 import { ClarivoLogo } from "@/components/shared/ClarivoLogo";
 import { ClarivoApiError, clarivoApi, type ProjectInvitation } from "@/lib/api";
+import {
+  beginInvitationExchange,
+  clearInvitationExchange,
+  invitationSignInHref,
+  invitationUrlWithoutToken,
+  readInvitationExchange,
+  updateInvitationExchangeExpiry,
+} from "@/lib/client/invitation-security";
 
 export function AcceptInviteClient() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const token = searchParams.get("token")?.trim() ?? "";
+  const initialToken = useRef(searchParams.get("token")?.trim() ?? "");
+  const initializationStarted = useRef(false);
   const [invitation, setInvitation] = useState<ProjectInvitation | null>(null);
   const [signedInClient, setSignedInClient] = useState(false);
   const [signedInMismatch, setSignedInMismatch] = useState(false);
@@ -21,15 +30,38 @@ export function AcceptInviteClient() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [needsSignIn, setNeedsSignIn] = useState(false);
+  const [exchangeId, setExchangeId] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!token) {
-      setError("This invitation link is missing its secure token.");
-      setLoading(false);
-      return;
+    if (initializationStarted.current) return;
+    initializationStarted.current = true;
+    const token = initialToken.current;
+    if (token) {
+      // The emailed invitation link is a bearer credential. Remove it from the
+      // address bar/history before making any follow-up request or rendering links.
+      window.history.replaceState(window.history.state, "", invitationUrlWithoutToken(window.location.href));
     }
-    void clarivoApi.invitations
-      .get(token)
+    initialToken.current = "";
+    const storage = window.sessionStorage;
+    let request: Promise<{ invitation: ProjectInvitation }>;
+    if (token) {
+      const context = beginInvitationExchange(storage, window.crypto.randomUUID());
+      setExchangeId(context.exchangeId);
+      request = clarivoApi.invitations.exchange(token, context.exchangeId).then((result) => {
+        updateInvitationExchangeExpiry(storage, context.exchangeId, result.invitation.expiresAt);
+        return result;
+      });
+    } else {
+      const context = readInvitationExchange(storage);
+      if (!context) {
+        setError("This invitation link is missing or expired. Reopen the original invitation email to continue.");
+        setLoading(false);
+        return;
+      }
+      setExchangeId(context.exchangeId);
+      request = clarivoApi.invitations.current(context.exchangeId);
+    }
+    void request
       .then(async (result) => {
         setInvitation(result.invitation);
         try {
@@ -43,10 +75,17 @@ export function AcceptInviteClient() {
         }
       })
       .catch((cause) => {
+        if (
+          cause instanceof ClarivoApiError &&
+          ["INVITATION_INVALID", "INVITATION_EXCHANGE_REQUIRED"].includes(cause.code)
+        ) {
+          clearInvitationExchange(storage);
+          setExchangeId(null);
+        }
         setError(cause instanceof ClarivoApiError ? cause.message : "This invitation is invalid or expired.");
       })
       .finally(() => setLoading(false));
-  }, [token]);
+  }, []);
 
   async function accept(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -57,8 +96,19 @@ export function AcceptInviteClient() {
     setSubmitting(true);
     setError(null);
     setNeedsSignIn(false);
+    if (!exchangeId) {
+      setSubmitting(false);
+      setError("This invitation session expired. Reopen the original invitation email to continue.");
+      return;
+    }
     try {
-      const result = await clarivoApi.invitations.accept(token, signedInClient ? undefined : password, signedInClient);
+      const result = await clarivoApi.invitations.accept(
+        exchangeId,
+        signedInClient ? undefined : password,
+        signedInClient,
+      );
+      clearInvitationExchange(window.sessionStorage);
+      setExchangeId(null);
       router.replace(`/client/entry?projectId=${encodeURIComponent(result.project.id)}`);
       router.refresh();
     } catch (cause) {
@@ -156,7 +206,7 @@ export function AcceptInviteClient() {
           ) : null}
           {needsSignIn ? (
             <Link
-              href={`/login?role=client&next=${encodeURIComponent(`/accept-invite?token=${token}`)}`}
+              href={invitationSignInHref()}
               className="mt-3 inline-block text-sm font-semibold text-[#2563EB] underline"
             >
               Sign in to accept this invitation

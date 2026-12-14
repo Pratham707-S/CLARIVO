@@ -416,19 +416,26 @@ export const clarivoApi = {
     me: (signal?: AbortSignal) => apiRequest<AuthResponse>("/api/v1/auth/me", signal ? { signal } : {}),
   },
   invitations: {
-    get: (token: string, signal?: AbortSignal) =>
-      apiRequest<{ invitation: ProjectInvitation }>(
-        `/api/v1/invitations/${encodeURIComponent(token)}`,
-        signal ? { signal } : {},
-      ),
-    accept: async (token: string, password?: string, authenticated = false) => {
+    exchange: (token: string, exchangeId: string) =>
+      apiRequest<{ exchangeId: string; invitation: ProjectInvitation }>("/api/v1/invitations/exchange", {
+        method: "POST",
+        body: { token, exchangeId },
+        includeCsrf: false,
+      }),
+    current: (exchangeId: string, signal?: AbortSignal) =>
+      apiRequest<{ invitation: ProjectInvitation }>("/api/v1/invitations/current", {
+        ...(signal ? { signal } : {}),
+        headers: { "X-Clarivo-Invitation-Exchange": exchangeId },
+      }),
+    accept: async (exchangeId: string, password?: string, authenticated = false) => {
       clearStoredIntakeSession();
       return apiRequest<{
         user: AuthUser;
         project: { id: string; name: string };
-      }>(`/api/v1/invitations/${encodeURIComponent(token)}/accept`, {
+      }>("/api/v1/invitations/accept", {
         method: "POST",
         body: password ? { password } : {},
+        headers: { "X-Clarivo-Invitation-Exchange": exchangeId },
         includeCsrf: authenticated,
       });
     },

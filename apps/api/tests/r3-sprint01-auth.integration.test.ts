@@ -1,7 +1,9 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import express from "express";
 import request from "supertest";
 import { createApp } from "../src/app.js";
+import { invitationsRouter } from "../src/http/routes/invitations.js";
 import { createPrismaClient } from "../src/infrastructure/prisma.js";
 import { assertSafeDestructiveTestDatabase } from "./test-database-safety.js";
 
@@ -218,14 +220,122 @@ describe("Round 3 Sprint 01 — independent Developer & Client authentication", 
       .send({ email: invitedEmail });
     expect(inviteRes.status).toBe(201);
 
+    const token = inviteRes.body.invitation.token as string;
+    const exchangeId = randomUUID();
+    const secureApp = express();
+    secureApp.use(express.json());
+    secureApp.locals.prisma = prisma;
+    secureApp.use(invitationsRouter({ prisma, secureCookies: true }));
+    const secureExchange = await request(secureApp)
+      .post("/api/v1/invitations/exchange")
+      .send({ token, exchangeId: randomUUID() });
+    const secureInvitationCookie = (secureExchange.headers["set-cookie"] as string[]).find((value) =>
+      value.startsWith("clarivo_invitation_exchange_"),
+    )!;
+    expect(secureInvitationCookie).toContain("HttpOnly");
+    expect(secureInvitationCookie).toContain("Secure");
+    expect(secureInvitationCookie).toContain("SameSite=Lax");
+    const exchangeRes = await request(app).post("/api/v1/invitations/exchange").send({ token, exchangeId });
+    expect(exchangeRes.status).toBe(200);
+    expect(exchangeRes.headers["referrer-policy"]).toBe("no-referrer");
+    expect(exchangeRes.headers["cache-control"]).toContain("no-store");
+    expect(JSON.stringify(exchangeRes.body)).not.toContain(token);
+    const missingExchangeRes = await request(app).get("/api/v1/invitations/current");
+    expect(missingExchangeRes.status).toBe(401);
+    expect(missingExchangeRes.body.error.code).toBe("INVITATION_EXCHANGE_REQUIRED");
+    const malformedExchangeRes = await request(app)
+      .get("/api/v1/invitations/current")
+      .set("x-clarivo-invitation-exchange", "not-a-uuid");
+    expect(malformedExchangeRes.status).toBe(400);
+    expect(malformedExchangeRes.body.error.code).toBe("VALIDATION_ERROR");
+    const invitationSetCookie = (exchangeRes.headers["set-cookie"] as string[]).find((value) =>
+      value.startsWith(`clarivo_invitation_exchange_${exchangeId}=`),
+    )!;
+    expect(invitationSetCookie).toContain("HttpOnly");
+    expect(invitationSetCookie).toContain("SameSite=Lax");
+    expect(invitationSetCookie).toContain("Path=/api/v1/invitations");
+    expect(invitationSetCookie).toContain("Max-Age=");
+    const invitationCookie = invitationSetCookie.split(";")[0]!;
+    const refreshRes = await request(app)
+      .get("/api/v1/invitations/current")
+      .set("Cookie", invitationCookie)
+      .set("x-clarivo-invitation-exchange", exchangeId);
+    expect(refreshRes.status).toBe(200);
+    expect(refreshRes.body.invitation.email).toBe(invitedEmail);
+    expect(refreshRes.headers["cache-control"]).toContain("no-store");
     const acceptRes = await request(app)
-      .post(`/api/v1/invitations/${inviteRes.body.invitation.token}/accept`)
+      .post("/api/v1/invitations/accept")
+      .set("Cookie", invitationCookie)
+      .set("x-clarivo-invitation-exchange", exchangeId)
       .send({ password });
     expect(acceptRes.status).toBe(201);
+    expect(JSON.stringify(acceptRes.body)).not.toContain(token);
+    expect(
+      (acceptRes.headers["set-cookie"] as string[]).some((value) =>
+        value.startsWith(`clarivo_invitation_exchange_${exchangeId}=;`),
+      ),
+    ).toBe(true);
     const invitedCookie = extractCookies(acceptRes);
     const invitedMe = await request(app).get("/api/v1/auth/me").set("Cookie", invitedCookie);
     expect(invitedMe.status).toBe(200);
     expect(invitedMe.body.user.role).toBe("CLIENT");
+    const reusedInvite = await request(app)
+      .post("/api/v1/invitations/accept")
+      .set("Cookie", invitationCookie)
+      .set("x-clarivo-invitation-exchange", exchangeId)
+      .send({ password });
+    expect(reusedInvite.status).toBe(410);
+
+    const tamperedInvite = await request(app)
+      .post("/api/v1/invitations/exchange")
+      .send({ token: `${token}tampered`, exchangeId: randomUUID() });
+    expect(tamperedInvite.status).toBe(410);
+    expect(JSON.stringify(tamperedInvite.body)).not.toContain(`${token}tampered`);
+
+    for (const state of ["expired", "revoked"] as const) {
+      const created = await request(app)
+        .post(`/api/v1/projects/${projectId}/invitations`)
+        .set("Cookie", devCookie)
+        .set("x-csrf-token", devCsrf)
+        .send({ email: `${state}-${suffix}@test.invalid` });
+      const stateToken = created.body.invitation.token as string;
+      const tokenHash = createHash("sha256").update(stateToken).digest("hex");
+      await prisma.projectInvitation.update({
+        where: { tokenHash },
+        data: state === "expired" ? { expiresAt: new Date(Date.now() - 1000) } : { revokedAt: new Date() },
+      });
+      const unavailable = await request(app)
+        .post("/api/v1/invitations/exchange")
+        .send({ token: stateToken, exchangeId: randomUUID() });
+      expect(unavailable.status).toBe(410);
+      expect(JSON.stringify(unavailable.body)).not.toContain(stateToken);
+    }
+
+    const concurrentCreated = await request(app)
+      .post(`/api/v1/projects/${projectId}/invitations`)
+      .set("Cookie", devCookie)
+      .set("x-csrf-token", devCsrf)
+      .send({ email: `concurrent-${suffix}@test.invalid` });
+    const concurrentExchangeId = randomUUID();
+    const concurrentExchange = await request(app)
+      .post("/api/v1/invitations/exchange")
+      .send({ token: concurrentCreated.body.invitation.token, exchangeId: concurrentExchangeId });
+    const concurrentCookie = (concurrentExchange.headers["set-cookie"] as string[])
+      .find((value) => value.startsWith(`clarivo_invitation_exchange_${concurrentExchangeId}=`))!
+      .split(";")[0]!;
+    const concurrentAcceptance = await Promise.all([
+      request(app)
+        .post("/api/v1/invitations/accept")
+        .set("Cookie", concurrentCookie)
+        .set("x-clarivo-invitation-exchange", concurrentExchangeId)
+        .send({ password }),
+      request(app)
+        .post("/api/v1/invitations/accept")
+        .set("Cookie", concurrentCookie)
+        .set("x-clarivo-invitation-exchange", concurrentExchangeId)
+        .send({ password }),
+    ]);
+    expect(concurrentAcceptance.map((response) => response.status).sort()).toEqual([201, 410]);
 
     const existingClientInvite = await request(app)
       .post(`/api/v1/projects/${projectId}/invitations`)
@@ -235,9 +345,19 @@ describe("Round 3 Sprint 01 — independent Developer & Client authentication", 
     expect(existingClientInvite.status).toBe(201);
     expect(existingClientInvite.body.member).toBeNull();
     expect(existingClientInvite.body.invitation).toBeTruthy();
+    const existingClientToken = existingClientInvite.body.invitation.token as string;
+    const existingClientExchangeId = randomUUID();
+    const existingClientExchange = await request(app)
+      .post("/api/v1/invitations/exchange")
+      .send({ token: existingClientToken, exchangeId: existingClientExchangeId });
+    expect(existingClientExchange.status).toBe(200);
+    const existingClientInviteCookie = (existingClientExchange.headers["set-cookie"] as string[])
+      .find((value) => value.startsWith(`clarivo_invitation_exchange_${existingClientExchangeId}=`))!
+      .split(";")[0]!;
     const existingClientAccept = await request(app)
-      .post(`/api/v1/invitations/${existingClientInvite.body.invitation.token}/accept`)
-      .set("Cookie", clientCookie)
+      .post("/api/v1/invitations/accept")
+      .set("Cookie", [clientCookie, existingClientInviteCookie].join("; "))
+      .set("x-clarivo-invitation-exchange", existingClientExchangeId)
       .set("x-csrf-token", clientCsrf)
       .send({});
     expect(existingClientAccept.status).toBe(201);
@@ -252,6 +372,59 @@ describe("Round 3 Sprint 01 — independent Developer & Client authentication", 
         where: { developerId: devReg.body.user.id, clientId: clientReg.body.user.id, status: "ACTIVE" },
       }),
     ).toBe(1);
+
+    const unauthenticatedExistingInvite = await request(app)
+      .post(`/api/v1/projects/${projectId}/invitations`)
+      .set("Cookie", devCookie)
+      .set("x-csrf-token", devCsrf)
+      .send({ email: `cancelled-${suffix}@test.invalid` });
+    const cancelledToken = unauthenticatedExistingInvite.body.invitation.token as string;
+    const cancelledExchangeId = randomUUID();
+    const cancelledExchange = await request(app)
+      .post("/api/v1/invitations/exchange")
+      .send({ token: cancelledToken, exchangeId: cancelledExchangeId });
+    const cancelledCookie = (cancelledExchange.headers["set-cookie"] as string[])
+      .find((value) => value.startsWith(`clarivo_invitation_exchange_${cancelledExchangeId}=`))!
+      .split(";")[0]!;
+    // A canceled login leaves the short-lived HttpOnly exchange available for refresh/retry.
+    expect(
+      (
+        await request(app)
+          .get("/api/v1/invitations/current")
+          .set("Cookie", cancelledCookie)
+          .set("x-clarivo-invitation-exchange", cancelledExchangeId)
+      ).status,
+    ).toBe(200);
+    expect((await request(app).post("/api/v1/auth/logout").set("Cookie", cancelledCookie)).status).toBe(401);
+
+    const multiTabExchanges: Array<{ exchangeId: string; cookie: string; email: string }> = [];
+    for (const suffixName of ["one", "two"]) {
+      const created = await request(app)
+        .post(`/api/v1/projects/${projectId}/invitations`)
+        .set("Cookie", devCookie)
+        .set("x-csrf-token", devCsrf)
+        .send({ email: `multi-${suffixName}-${suffix}@test.invalid` });
+      const exchangeId = randomUUID();
+      const exchanged = await request(app)
+        .post("/api/v1/invitations/exchange")
+        .send({ token: created.body.invitation.token, exchangeId });
+      const cookie = (exchanged.headers["set-cookie"] as string[])
+        .find((value) => value.startsWith(`clarivo_invitation_exchange_${exchangeId}=`))!
+        .split(";")[0]!;
+      multiTabExchanges.push({ exchangeId, cookie, email: `multi-${suffixName}-${suffix}@test.invalid` });
+    }
+    const openTabInvitations = await Promise.all(
+      multiTabExchanges.map((tab) => {
+        return request(app)
+          .get("/api/v1/invitations/current")
+          .set("Cookie", multiTabExchanges.map((entry) => entry.cookie).join("; "))
+          .set("x-clarivo-invitation-exchange", tab.exchangeId);
+      }),
+    );
+    expect(openTabInvitations.map((response) => response.body.invitation.email)).toEqual([
+      multiTabExchanges[0]!.email,
+      multiTabExchanges[1]!.email,
+    ]);
 
     // 10. Logout revokes session
     const logoutRes = await request(app)

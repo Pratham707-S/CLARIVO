@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
-import { Router } from "express";
+import { Router, type Response } from "express";
+import { serialize } from "cookie";
 import { AcceptProjectInvitationSchema, CreateProjectInvitationSchema } from "@clarivo/contracts";
 import type { PrismaClient } from "@prisma/client";
 import {
@@ -11,10 +12,67 @@ import { projectMembership, requireRole } from "../../application/projects.js";
 import { optionalAuth, requireAuth, requireCsrf } from "../auth.js";
 import { AppError } from "../errors.js";
 import { parseBody } from "../validation.js";
-import { setAuthCookies } from "../cookies.js";
+import { readCookie, setAuthCookies } from "../cookies.js";
+import { z } from "zod";
+
+const invitationCookiePrefix = "clarivo_invitation_exchange_";
+const invitationCookiePath = "/api/v1/invitations";
+const invitationExchangeLifetimeSeconds = 15 * 60;
+const invitationExchangeIdSchema = z.string().uuid();
+
+function requireInvitationExchangeId(value: string | undefined): string {
+  if (!value) {
+    throw new AppError("INVITATION_EXCHANGE_REQUIRED", "Open your invitation link to continue.", 401);
+  }
+  const parsed = invitationExchangeIdSchema.safeParse(value);
+  if (!parsed.success) {
+    throw new AppError("VALIDATION_ERROR", "The invitation session is invalid. Reopen the invitation link.", 400);
+  }
+  return parsed.data;
+}
+
+function invitationCookieName(exchangeId: string): string {
+  return `${invitationCookiePrefix}${exchangeId}`;
+}
+
+function setInvitationCookie(response: Response, exchangeId: string, token: string, expiresAt: Date, secure: boolean) {
+  const maxAge = Math.max(
+    0,
+    Math.min(invitationExchangeLifetimeSeconds, Math.floor((expiresAt.getTime() - Date.now()) / 1000)),
+  );
+  if (maxAge === 0) throw new AppError("INVITATION_INVALID", "This client invitation is invalid or expired.", 410);
+  response.appendHeader(
+    "Set-Cookie",
+    serialize(invitationCookieName(exchangeId), token, {
+      httpOnly: true,
+      secure,
+      sameSite: "lax",
+      path: invitationCookiePath,
+      maxAge,
+    }),
+  );
+}
+
+function clearInvitationCookie(response: Response, exchangeId: string, secure: boolean) {
+  response.appendHeader(
+    "Set-Cookie",
+    serialize(invitationCookieName(exchangeId), "", {
+      httpOnly: true,
+      secure,
+      sameSite: "lax",
+      path: invitationCookiePath,
+      maxAge: 0,
+    }),
+  );
+}
 
 export function invitationsRouter(dependencies: { prisma: PrismaClient; secureCookies: boolean }): Router {
   const router = Router();
+  router.use((_request, response, next) => {
+    response.setHeader("Referrer-Policy", "no-referrer");
+    response.setHeader("Cache-Control", "no-store, max-age=0");
+    next();
+  });
   router.post(
     "/api/v1/projects/:projectId/invitations",
     requireAuth(),
@@ -61,21 +119,58 @@ export function invitationsRouter(dependencies: { prisma: PrismaClient; secureCo
       }
     },
   );
-  router.get("/api/v1/invitations/:token", async (request, response, next) => {
+  router.post("/api/v1/invitations/exchange", async (request, response, next) => {
     try {
-      response.json({ invitation: await getProjectInvitation(dependencies.prisma, String(request.params.token)) });
+      const body = parseBody(
+        z.object({ token: z.string().min(1).max(512), exchangeId: invitationExchangeIdSchema }),
+        request.body,
+      );
+      const invitation = await getProjectInvitation(dependencies.prisma, body.token);
+      setInvitationCookie(response, body.exchangeId, body.token, invitation.expiresAt, dependencies.secureCookies);
+      response.json({
+        exchangeId: body.exchangeId,
+        invitation: {
+          email: invitation.email,
+          projectName: invitation.projectName,
+          expiresAt: invitation.expiresAt,
+        },
+      });
     } catch (error) {
       next(error);
     }
   });
+  router.get("/api/v1/invitations/current", async (request, response, next) => {
+    const exchangeId = request.header("x-clarivo-invitation-exchange");
+    try {
+      const validExchangeId = requireInvitationExchangeId(exchangeId);
+      const token = readCookie(request.header("cookie"), invitationCookieName(validExchangeId));
+      if (!token) throw new AppError("INVITATION_EXCHANGE_REQUIRED", "Open your invitation link to continue.", 401);
+      const invitation = await getProjectInvitation(dependencies.prisma, token);
+      response.json({ invitation });
+    } catch (error) {
+      if (
+        error instanceof AppError &&
+        error.code === "INVITATION_INVALID" &&
+        exchangeId &&
+        invitationExchangeIdSchema.safeParse(exchangeId).success
+      ) {
+        clearInvitationCookie(response, exchangeId, dependencies.secureCookies);
+      }
+      next(error);
+    }
+  });
   router.post(
-    "/api/v1/invitations/:token/accept",
+    "/api/v1/invitations/accept",
     optionalAuth(),
     (request, response, next) => (request.user ? requireCsrf(request, response, next) : next()),
     async (request, response, next) => {
+      const exchangeId = request.header("x-clarivo-invitation-exchange");
       try {
         const body = parseBody(AcceptProjectInvitationSchema, request.body);
-        const result = await acceptProjectInvitation(dependencies.prisma, String(request.params.token), {
+        const validExchangeId = requireInvitationExchangeId(exchangeId);
+        const token = readCookie(request.header("cookie"), invitationCookieName(validExchangeId));
+        if (!token) throw new AppError("INVITATION_EXCHANGE_REQUIRED", "Open your invitation link to continue.", 401);
+        const result = await acceptProjectInvitation(dependencies.prisma, token, {
           ...(body.password ? { password: body.password } : {}),
           ...(request.user ? { authenticatedUserId: request.user.id } : {}),
         });
@@ -87,8 +182,17 @@ export function invitationsRouter(dependencies: { prisma: PrismaClient; secureCo
             randomBytes(32).toString("base64url"),
             dependencies.secureCookies,
           );
+        clearInvitationCookie(response, validExchangeId, dependencies.secureCookies);
         response.status(201).json({ user: result.user, project: result.project });
       } catch (error) {
+        if (
+          error instanceof AppError &&
+          error.code === "INVITATION_INVALID" &&
+          exchangeId &&
+          invitationExchangeIdSchema.safeParse(exchangeId).success
+        ) {
+          clearInvitationCookie(response, exchangeId, dependencies.secureCookies);
+        }
         next(error);
       }
     },

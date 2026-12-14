@@ -26,6 +26,11 @@ export function authRouter(dependencies: {
   firebase?: FirebaseIdentityProvider;
 }): Router {
   const router = Router();
+  router.use((_request, response, next) => {
+    response.setHeader("Referrer-Policy", "no-referrer");
+    response.setHeader("Cache-Control", "no-store, max-age=0");
+    next();
+  });
   const firebase =
     dependencies.firebase ??
     createFirebaseIdentityProvider({

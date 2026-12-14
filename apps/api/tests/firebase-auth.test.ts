@@ -223,8 +223,12 @@ describe("Firebase identity exchange and secure account linking", () => {
     const config = await request(app).get("/api/v1/auth/firebase/config");
     expect(config.status).toBe(200);
     expect(config.body).toEqual({ apiKey: "public-key", authDomain: "example.test", projectId: "clarivo-test" });
+    expect(config.headers["referrer-policy"]).toBe("no-referrer");
+    expect(config.headers["cache-control"]).toContain("no-store");
     const invalid = await request(app).post("/api/v1/auth/firebase").send({ idToken: "invalid", role: "CLIENT" });
     expect(invalid.status).toBe(401);
+    expect(invalid.headers["cache-control"]).toContain("no-store");
+    expect(JSON.stringify(invalid.body)).not.toContain("invalid");
     expect(users.size).toBe(1);
 
     const noSession = await request(app).post("/api/v1/auth/firebase/link").send({ idToken: "valid-token" });
@@ -249,6 +253,14 @@ describe("Firebase identity exchange and secure account linking", () => {
       .send({ idToken: "valid-token", role: "DEVELOPER" });
     expect(googleLogin.status).toBe(200);
     expect(googleLogin.body.user.role).toBe("CLIENT");
+    expect(googleLogin.headers["referrer-policy"]).toBe("no-referrer");
+    expect(googleLogin.headers["cache-control"]).toContain("no-store");
+    expect(
+      (googleLogin.headers["set-cookie"] as string[]).some(
+        (value) =>
+          value.startsWith("clarivo_client_session=") && value.includes("HttpOnly") && value.includes("SameSite=Lax"),
+      ),
+    ).toBe(true);
     const googleCookie = (googleLogin.headers["set-cookie"] as string[])
       .filter((value) => value.startsWith("clarivo_client_session=") || value.startsWith("clarivo_client_csrf="))
       .map((value) => value.split(";", 1)[0])

@@ -28,6 +28,26 @@ function adaptSetCookieForOrigin(rawCookie: string, isHttpLocal: boolean): strin
   return updated;
 }
 
+/**
+ * Preserve each upstream cookie across runtimes whose Fetch Headers do not
+ * implement getSetCookie(). Some runtimes expose the values as one combined
+ * header, so split only at commas followed by a cookie-name assignment (the
+ * Expires attribute's weekday comma is therefore left intact).
+ */
+export function getSetCookieHeaders(headers: Pick<Headers, "get"> & { getSetCookie?: () => string[] }): string[] {
+  if (typeof headers.getSetCookie === "function") {
+    const cookies = headers.getSetCookie();
+    if (cookies.length > 0) return cookies;
+  }
+
+  const combined = headers.get("set-cookie");
+  if (!combined) return [];
+  return combined
+    .split(/,\s*(?=[!#$%&'*+.^_`|~0-9A-Za-z-]+=)/)
+    .map((cookie) => cookie.trim())
+    .filter(Boolean);
+}
+
 export async function proxyToBackend(request: NextRequest): Promise<Response> {
   const targetUrl = `${getBackendOrigin()}${request.nextUrl.pathname}${request.nextUrl.search}`;
   const headers = new Headers();
@@ -71,7 +91,7 @@ export async function proxyToBackend(request: NextRequest): Promise<Response> {
 
   const isHttpLocal = request.nextUrl.protocol === "http:" || request.headers.get("x-forwarded-proto") === "http";
 
-  const setCookies = typeof upstream.headers.getSetCookie === "function" ? upstream.headers.getSetCookie() : [];
+  const setCookies = getSetCookieHeaders(upstream.headers);
   for (const cookieHeader of setCookies) {
     responseHeaders.append("set-cookie", adaptSetCookieForOrigin(cookieHeader, isHttpLocal));
   }

@@ -224,9 +224,7 @@ export function AuthFormCard({ mode }: AuthFormCardProps) {
       setSubmitting(false);
       setGoogleBusy(false);
       if (err instanceof ClarivoApiError && err.code === "FIREBASE_ACCOUNT_LINK_REQUIRED") {
-        setError(
-          "This email already has a CLARIVO password account. Sign in with your password, then choose Link Google account.",
-        );
+        setError(err.message);
       } else if (typeof err === "object" && err !== null && "code" in err && err.code === "auth/popup-closed-by-user") {
         setError("Google sign-in was cancelled. You can try again or use your password.");
       } else if (err instanceof ClarivoApiError) {

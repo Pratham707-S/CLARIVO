@@ -15,6 +15,41 @@ export type GuestAnalysisResult = (typeof GuestAnalysisResponseSchema)["_output"
 export type HealthStatus = (typeof HealthResponseSchema)["_output"];
 export type ReadinessStatus = (typeof ReadinessResponseSchema)["_output"];
 
+export type BillingCycle = "MONTHLY" | "YEARLY";
+export type BillingPlanId = "freelancer" | "agency";
+
+export interface BillingPlanOption {
+  planId: BillingPlanId;
+  planName: string;
+  billingCycle: BillingCycle;
+  available: boolean;
+  amountSubunits: number | null;
+  currency: string | null;
+}
+
+export interface BillingOrderResult {
+  orderId: string;
+  razorpayOrderId: string;
+  amount: number;
+  currency: string;
+  keyId: string;
+  status: string;
+}
+
+export interface BillingVerificationInput {
+  localOrderId: string;
+  razorpayOrderId: string;
+  razorpayPaymentId: string;
+  razorpaySignature: string;
+}
+
+export interface BillingStatusResult {
+  orderId: string;
+  status: "pending" | "authorized" | "failed" | "captured" | "refunded";
+  subscriptionActivated: boolean;
+  retryable: boolean;
+}
+
 export interface AuthUser {
   id: string;
   email: string;
@@ -273,6 +308,26 @@ export const clarivoApi = {
         method: "POST",
       }),
     me: (signal?: AbortSignal) => apiRequest<AuthResponse>("/api/v1/auth/me", signal ? { signal } : {}),
+  },
+  billing: {
+    plans: (signal?: AbortSignal) =>
+      apiRequest<{ plans: BillingPlanOption[] }>("/api/v1/billing/plans", signal ? { signal } : {}),
+    createOrder: (planId: BillingPlanId, billingCycle: BillingCycle, idempotencyKey: string) =>
+      apiRequest<BillingOrderResult>("/api/v1/billing/orders", {
+        method: "POST",
+        body: { planId, billingCycle },
+        idempotencyKey,
+      }),
+    verifyPayment: (input: BillingVerificationInput) =>
+      apiRequest<BillingStatusResult>("/api/v1/billing/verify", {
+        method: "POST",
+        body: input,
+      }),
+    orderStatus: (orderId: string, signal?: AbortSignal) =>
+      apiRequest<BillingStatusResult>(
+        "/api/v1/billing/orders/" + encodeURIComponent(orderId) + "/status",
+        signal ? { signal } : {},
+      ),
   },
   invitations: {
     get: (token: string, signal?: AbortSignal) =>

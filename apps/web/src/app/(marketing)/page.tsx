@@ -9,6 +9,7 @@ import { HeroShowcase } from "@/components/marketing/hero/HeroShowcase";
 import { HeroTypography } from "@/components/marketing/hero/HeroTypography";
 import { MarqueeSection } from "@/components/marketing/marquee/MarqueeSection";
 import { Navbar } from "@/components/marketing/navbar/Navbar";
+import { BillingPlansSection } from "@/components/marketing/pricing/BillingPlansSection";
 import { ProblemStorySection } from "@/components/marketing/problem/ProblemStorySection";
 
 export default function MarketingHomePage() {
@@ -24,6 +25,7 @@ export default function MarketingHomePage() {
         <ProblemStorySection />
         <FeaturesSection />
         <MarqueeSection />
+        <BillingPlansSection />
       </main>
       <FooterSection />
     </div>

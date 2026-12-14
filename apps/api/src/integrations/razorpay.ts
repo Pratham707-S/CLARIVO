@@ -1,44 +1,123 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { z } from "zod";
 import type { Env } from "../config/env.js";
 import { AppError } from "../http/errors.js";
 
-function requireRazorpay(env: Env) {
+const OrderSchema = z.object({
+  id: z.string().min(1),
+  amount: z.number().int().nonnegative(),
+  amount_paid: z.number().int().nonnegative().optional(),
+  amount_due: z.number().int().nonnegative().optional(),
+  currency: z.string().length(3),
+  receipt: z.string().nullable().optional(),
+  status: z.string().min(1),
+});
+
+const PaymentSchema = z.object({
+  id: z.string().min(1),
+  order_id: z.string().min(1),
+  amount: z.number().int().nonnegative(),
+  amount_refunded: z.number().int().nonnegative().optional(),
+  currency: z.string().length(3),
+  status: z.string().min(1),
+  captured: z.boolean().optional(),
+  error_code: z.string().nullable().optional(),
+  error_description: z.string().nullable().optional(),
+});
+
+const OrderPaymentsSchema = z.object({ items: z.array(PaymentSchema) });
+
+export type RazorpayOrder = z.infer<typeof OrderSchema>;
+export type RazorpayPayment = z.infer<typeof PaymentSchema>;
+
+export interface RazorpayGateway {
+  createOrder(input: {
+    amount: number;
+    currency: string;
+    receipt: string;
+    notes: Record<string, string>;
+  }): Promise<RazorpayOrder>;
+  fetchOrder(orderId: string): Promise<RazorpayOrder>;
+  fetchPayment(paymentId: string): Promise<RazorpayPayment>;
+  fetchOrderPayments(orderId: string): Promise<RazorpayPayment[]>;
+}
+
+function credentials(env: Env): { keyId: string; keySecret: string } {
   if (!env.RAZORPAY_KEY_ID || !env.RAZORPAY_KEY_SECRET) {
     throw new AppError("RAZORPAY_NOT_CONFIGURED", "Razorpay is not configured.", 503);
   }
-  return { keyId: env.RAZORPAY_KEY_ID, secret: env.RAZORPAY_KEY_SECRET };
+  return { keyId: env.RAZORPAY_KEY_ID, keySecret: env.RAZORPAY_KEY_SECRET };
 }
 
-export async function createRazorpayOrder(env: Env, input: { amount: number; receipt: string }) {
-  const credentials = requireRazorpay(env);
-  const response = await fetch("https://api.razorpay.com/v1/orders", {
-    method: "POST",
-    headers: {
-      Authorization: `Basic ${Buffer.from(`${credentials.keyId}:${credentials.secret}`).toString("base64")}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ amount: input.amount, currency: "INR", receipt: input.receipt }),
-  });
-  if (!response.ok) throw new AppError("RAZORPAY_ORDER_FAILED", "Unable to create a Razorpay order.", 502);
-  const order = (await response.json()) as { id?: string; amount?: number; currency?: string; status?: string };
-  if (!order.id || order.amount !== input.amount || order.currency !== "INR") {
-    throw new AppError("RAZORPAY_INVALID_RESPONSE", "Razorpay returned an invalid order.", 502);
+export function razorpayKeyId(env: Env): string {
+  return credentials(env).keyId;
+}
+
+export function createRazorpayGateway(env: Env, fetcher: typeof fetch = fetch): RazorpayGateway {
+  async function getJson(path: string, init?: RequestInit): Promise<unknown> {
+    const configured = credentials(env);
+    try {
+      const response = await fetcher("https://api.razorpay.com/v1" + path, {
+        ...init,
+        headers: {
+          Authorization: "Basic " + Buffer.from(configured.keyId + ":" + configured.keySecret).toString("base64"),
+          "Content-Type": "application/json",
+          ...init?.headers,
+        },
+        signal: AbortSignal.timeout(15_000),
+      });
+      const body: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        throw new AppError("RAZORPAY_API_UNAVAILABLE", "Razorpay could not complete the request.", 502);
+      }
+      return body;
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      throw new AppError("RAZORPAY_API_UNAVAILABLE", "Razorpay could not be reached. Payment state was not changed.", 502);
+    }
   }
-  return { id: order.id, amount: order.amount, currency: order.currency, keyId: credentials.keyId };
+
+  return {
+    async createOrder(input) {
+      const parsed = OrderSchema.safeParse(await getJson("/orders", {
+        method: "POST",
+        body: JSON.stringify({
+          amount: input.amount,
+          currency: input.currency,
+          receipt: input.receipt,
+          notes: input.notes,
+        }),
+      }));
+      if (!parsed.success) throw new AppError("RAZORPAY_INVALID_RESPONSE", "Razorpay returned an invalid order.", 502);
+      return parsed.data;
+    },
+    async fetchOrder(orderId) {
+      const parsed = OrderSchema.safeParse(await getJson("/orders/" + encodeURIComponent(orderId)));
+      if (!parsed.success) throw new AppError("RAZORPAY_INVALID_RESPONSE", "Razorpay returned an invalid order.", 502);
+      return parsed.data;
+    },
+    async fetchPayment(paymentId) {
+      const parsed = PaymentSchema.safeParse(await getJson("/payments/" + encodeURIComponent(paymentId)));
+      if (!parsed.success) throw new AppError("RAZORPAY_INVALID_RESPONSE", "Razorpay returned an invalid payment.", 502);
+      return parsed.data;
+    },
+    async fetchOrderPayments(orderId) {
+      const parsed = OrderPaymentsSchema.safeParse(
+        await getJson("/orders/" + encodeURIComponent(orderId) + "/payments"),
+      );
+      if (!parsed.success) throw new AppError("RAZORPAY_INVALID_RESPONSE", "Razorpay returned an invalid payment list.", 502);
+      return parsed.data.items;
+    },
+  };
 }
 
 export function verifyRazorpayPaymentSignature(
   env: Env,
   input: { orderId: string; paymentId: string; signature: string },
 ): boolean {
-  const { secret } = requireRazorpay(env);
-  const expected = createHmac("sha256", secret).update(`${input.orderId}|${input.paymentId}`).digest("hex");
-  return constantTimeHexEqual(expected, input.signature);
-}
-
-function constantTimeHexEqual(expected: string, received: string): boolean {
-  if (!/^[a-f0-9]{64}$/i.test(received)) return false;
-  const expectedBuffer = Buffer.from(expected, "hex");
-  const receivedBuffer = Buffer.from(received, "hex");
-  return expectedBuffer.length === receivedBuffer.length && timingSafeEqual(expectedBuffer, receivedBuffer);
+  const { keySecret } = credentials(env);
+  if (!/^[a-f0-9]{64}$/i.test(input.signature)) return false;
+  const expected = createHmac("sha256", keySecret).update(input.orderId + "|" + input.paymentId).digest();
+  const actual = Buffer.from(input.signature, "hex");
+  return expected.length === actual.length && timingSafeEqual(expected, actual);
 }

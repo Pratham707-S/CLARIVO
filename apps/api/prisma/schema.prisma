@@ -157,6 +157,32 @@ enum TelegramDeliveryStatus {
   FAILED
 }
 
+enum BillingCycle {
+  MONTHLY
+  YEARLY
+}
+
+enum BillingOrderStatus {
+  CREATING
+  PENDING
+  CREATE_FAILED
+  PAID
+}
+
+enum BillingPaymentStatus {
+  PENDING
+  AUTHORIZED
+  FAILED
+  CAPTURED
+  REFUNDED
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  EXPIRED
+  CANCELED
+}
+
 enum ReportJobStatus {
   PENDING
   RUNNING
@@ -179,6 +205,64 @@ model User {
   ownedIntakeLinks IntakeLink[] @relation("IntakeLinkOwner")
   analystConversations AnalystConversation[]
   sentProjectInvitations ProjectInvitation[] @relation("InvitationSender")
+  billingOrders BillingOrder[]
+  subscription Subscription?
+}
+
+model BillingOrder {
+  id               String             @id @default(cuid())
+  userId           String
+  planId           String
+  billingCycle     BillingCycle
+  amount           Int
+  currency         String
+  receipt          String             @unique
+  idempotencyKey   String
+  razorpayOrderId  String?            @unique
+  status           BillingOrderStatus @default(CREATING)
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+  user             User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  payments         BillingPayment[]
+  subscription     Subscription?
+
+  @@unique([userId, idempotencyKey])
+  @@index([userId, createdAt])
+  @@index([status, createdAt])
+}
+
+model BillingPayment {
+  id                String              @id @default(cuid())
+  orderId           String
+  razorpayPaymentId String              @unique
+  status            BillingPaymentStatus
+  amount            Int
+  currency          String
+  errorCode         String?
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+  order             BillingOrder        @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId, status])
+}
+
+model Subscription {
+  id                 String             @id @default(cuid())
+  userId             String             @unique
+  billingOrderId     String             @unique
+  planId             String
+  billingCycle       BillingCycle
+  status             SubscriptionStatus
+  amount             Int
+  currency           String
+  currentPeriodStart DateTime
+  currentPeriodEnd   DateTime
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+  user               User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  billingOrder       BillingOrder       @relation(fields: [billingOrderId], references: [id], onDelete: Cascade)
+
+  @@index([status, currentPeriodEnd])
 }
 
 model Session {

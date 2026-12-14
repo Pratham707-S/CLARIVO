@@ -52,7 +52,7 @@ export function createApp(
   app.use(healthRouter({ prisma }));
   app.use(demoRouter({ prisma, secureCookies: env.NODE_ENV === "production" }));
   app.use(authRouter({ prisma, secureCookies: env.NODE_ENV === "production", env }));
-  app.use(billingRouter({ env }));
+  app.use(billingRouter({ prisma, env }));
   app.use(invitationsRouter({ prisma, secureCookies: env.NODE_ENV === "production" }));
   app.use(projectsRouter({ prisma }));
   app.use(analysisRouter({ prisma, provider, model: env.GEMINI_MODEL }));

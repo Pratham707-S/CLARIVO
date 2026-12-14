@@ -2,7 +2,37 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Loader2, Mic, RotateCcw, Square, X } from "lucide-react";
-import { clarivoApi } from "@/lib/api/endpoints";
+import { resolveRequestUrl } from "@/lib/api/client";
+
+function readRoleCsrfToken(): { portal?: "developer" | "client" | undefined; csrf?: string | undefined } {
+  if (typeof document === "undefined" || typeof window === "undefined") return {};
+  const cookies = document.cookie ? document.cookie.split(";") : [];
+  const read = (name: string): string | undefined => {
+    for (const raw of cookies) {
+      const [k, ...rest] = raw.trim().split("=");
+      if (k === name) return decodeURIComponent(rest.join("="));
+    }
+    return undefined;
+  };
+  const pathname = window.location.pathname;
+  if (pathname.startsWith("/dashboard")) {
+    return {
+      portal: "developer",
+      csrf: read("clarivo_developer_csrf") ?? read("clarivo_demo_dev_csrf") ?? read("clarivo_csrf"),
+    };
+  }
+  if (
+    pathname.startsWith("/client") ||
+    pathname.startsWith("/connect-developer") ||
+    pathname.startsWith("/accept-invite")
+  ) {
+    return {
+      portal: "client",
+      csrf: read("clarivo_client_csrf") ?? read("clarivo_demo_client_csrf") ?? read("clarivo_csrf"),
+    };
+  }
+  return { csrf: read("clarivo_csrf") };
+}
 
 export interface VoiceInputButtonProps {
   onTranscribed: (text: string) => void;
@@ -14,7 +44,7 @@ export interface VoiceInputButtonProps {
 export function VoiceInputButton({
   onTranscribed,
   disabled = false,
-  maxDurationSeconds = 60,
+  maxDurationSeconds = 180,
   className = "",
 }: VoiceInputButtonProps) {
   const [status, setStatus] = useState<"idle" | "recording" | "transcribing" | "error">("idle");
@@ -26,9 +56,9 @@ export function VoiceInputButton({
   const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
   const timerRef = useRef<number | null>(null);
+  const durationRef = useRef(0);
   const cancelledRef = useRef(false);
   const inFlightRef = useRef(false);
-  const durationMsRef = useRef(0);
 
   const cleanupMedia = () => {
     if (timerRef.current !== null) {
@@ -51,7 +81,7 @@ export function VoiceInputButton({
     };
   }, []);
 
-  const transcribeBlob = async (blob: Blob) => {
+  const transcribeBlob = async (blob: Blob, recordedSeconds: number) => {
     if (inFlightRef.current) return;
     if (blob.size < 256) {
       setStatus("error");
@@ -63,10 +93,39 @@ export function VoiceInputButton({
     setErrorMessage(null);
 
     const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(), 30_000);
+    const timeout = window.setTimeout(() => controller.abort(), 45_000);
     try {
-      const data = await clarivoApi.speech.transcribe(blob, controller.signal, durationMsRef.current);
-      const text = data.transcript.trim();
+      const mimeType = (blob.type || "audio/webm").split(";")[0]?.trim().toLowerCase() || "audio/webm";
+      const { portal, csrf } = readRoleCsrfToken();
+      const headers: Record<string, string> = {
+        "Content-Type": mimeType,
+        "X-Audio-Duration-Ms": String(Math.max(1000, recordedSeconds * 1000)),
+      };
+      if (portal) headers["X-Clarivo-Portal"] = portal;
+      if (csrf) headers["X-CSRF-Token"] = csrf;
+
+      const res = await fetch(resolveRequestUrl("/api/v1/speech/transcriptions"), {
+        method: "POST",
+        credentials: "include",
+        headers,
+        body: blob,
+        signal: controller.signal,
+      });
+
+      if (res.status === 404 || res.status === 501 || res.status === 503) {
+        throw new Error("Voice transcription service is currently unavailable. Please type your message.");
+      }
+      if (!res.ok) {
+        const payload = await res.json().catch(() => null);
+        const msg =
+          payload && typeof payload === "object" && "error" in payload && payload.error && typeof payload.error.message === "string"
+            ? payload.error.message
+            : "Transcription failed. Please retry or type your message.";
+        throw new Error(msg);
+      }
+
+      const data = (await res.json()) as { transcript?: string; text?: string };
+      const text = (data.transcript ?? data.text ?? "").trim();
       if (!text) {
         throw new Error("No speech was detected in the recording.");
       }
@@ -104,8 +163,8 @@ export function VoiceInputButton({
     setLastBlob(null);
     cancelledRef.current = false;
     chunksRef.current = [];
-    durationMsRef.current = 0;
     setElapsedSeconds(0);
+    durationRef.current = 0;
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -132,19 +191,20 @@ export function VoiceInputButton({
           return;
         }
         setLastBlob(blob);
-        void transcribeBlob(blob);
+        void transcribeBlob(blob, durationRef.current || 1);
       };
 
       recorder.start(250);
       setStatus("recording");
       timerRef.current = window.setInterval(() => {
-        durationMsRef.current += 1000;
         setElapsedSeconds((prev) => {
-          if (prev + 1 >= maxDurationSeconds) {
+          const next = prev + 1;
+          durationRef.current = next;
+          if (next >= maxDurationSeconds) {
             recorder.stop();
             return maxDurationSeconds;
           }
-          return prev + 1;
+          return next;
         });
       }, 1000);
     } catch {
@@ -181,7 +241,7 @@ export function VoiceInputButton({
           disabled={disabled}
           onClick={() => void startRecording()}
           aria-label="Start voice input"
-          title="Voice input (English, Hindi, Hinglish · processed via external transcription provider)"
+          title="Voice input (English, Hindi, Hinglish · processed via Groq Whisper)"
           className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-slate-200/90 bg-white/85 text-[#526080] shadow-2xs transition hover:border-[#4F46E5]/40 hover:text-[#4F46E5] disabled:cursor-not-allowed disabled:opacity-50"
         >
           <Mic className="h-3.5 w-3.5" />
@@ -229,7 +289,7 @@ export function VoiceInputButton({
           {lastBlob ? (
             <button
               type="button"
-              onClick={() => void transcribeBlob(lastBlob)}
+              onClick={() => void transcribeBlob(lastBlob, durationRef.current || 1)}
               className="inline-flex cursor-pointer items-center gap-1 font-semibold underline"
             >
               <RotateCcw className="h-3 w-3" />

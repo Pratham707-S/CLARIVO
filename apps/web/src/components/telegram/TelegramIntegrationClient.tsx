@@ -763,7 +763,13 @@ export function TelegramIntegrationClient() {
                           <span className="text-[11px] font-bold text-[#0F172A]">
                             {turn.role === "CLIENT" ? "Client" : "CLARIVO AI"}{" "}
                             <span className="ml-1 rounded bg-white/80 px-1.5 py-0.5 text-[9.5px] font-semibold text-[#64748B]">
-                              {connections.length > 0 ? "Shared Discovery" : "Website"}
+                              {turn.sourceChannel
+                                ? turn.sourceChannel.toLowerCase().includes("telegram")
+                                  ? "Telegram"
+                                  : "Website"
+                                : connections.length > 0
+                                  ? "Shared Discovery"
+                                  : "Website"}
                             </span>
                           </span>
                           <time className="text-[10.5px] text-[#64748B]">{formatDate(turn.createdAt)}</time>

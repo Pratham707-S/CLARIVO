@@ -425,6 +425,44 @@ export default function ClientActionsPage() {
                 )}
               </GlassCard>
             ) : null}
+
+            {/* Resolved Clarification History (UX-13) */}
+            {(clientView?.clarificationHistory?.filter((h) => h.status === "RESOLVED").length ?? 0) > 0 ? (
+              <GlassCard className="p-5">
+                <h2 className="flex items-center gap-2 text-[15px] font-bold text-[#0F172A]">
+                  <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                  <span>
+                    Resolved Clarification Answers (
+                    {clientView!.clarificationHistory!.filter((h) => h.status === "RESOLVED").length})
+                  </span>
+                </h2>
+                <div className="mt-3 space-y-2.5">
+                  {clientView!
+                    .clarificationHistory!.filter((h) => h.status === "RESOLVED")
+                    .map((entry) => (
+                      <div
+                        key={entry.id}
+                        className="rounded-xl border border-emerald-200/80 bg-emerald-50/45 p-3.5 text-[12.5px]"
+                      >
+                        <p className="font-semibold text-[#0F172A]">{entry.question}</p>
+                        {entry.answer ? (
+                          <p className="mt-1 text-[#1E293B]">
+                            <strong>Your answer:</strong> {entry.answer}
+                          </p>
+                        ) : null}
+                        <p className="mt-1.5 text-[11px] text-[#64748B]">
+                          {entry.evidence
+                            ? `Source: ${entry.evidence.channel.toLowerCase().includes("telegram") ? "Telegram" : "Website"} · `
+                            : ""}
+                          {entry.resolvedAt
+                            ? `Resolved ${new Date(entry.resolvedAt).toLocaleString()}`
+                            : `Recorded ${new Date(entry.createdAt).toLocaleString()}`}
+                        </p>
+                      </div>
+                    ))}
+                </div>
+              </GlassCard>
+            ) : null}
           </div>
         )}
       </div>

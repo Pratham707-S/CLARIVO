@@ -191,6 +191,7 @@ model User {
   id          String          @id @default(cuid())
   email       String          @unique
   passwordHash String
+  firebaseUid String? @unique
   role        AccountRole     @default(DEVELOPER)
   name        String?
   workspaceName String?

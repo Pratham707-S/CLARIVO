@@ -380,6 +380,14 @@ export const clarivoApi = {
       }),
   },
   auth: {
+    firebaseConfig: () =>
+      apiRequest<{ apiKey: string; authDomain: string; projectId: string }>("/api/v1/auth/firebase/config", {
+        includeCsrf: false,
+      }),
+    firebaseSignIn: (input: { idToken: string; role: "CLIENT" | "DEVELOPER"; name?: string }) =>
+      apiRequest<AuthResponse>("/api/v1/auth/firebase", { method: "POST", body: input, includeCsrf: false }),
+    firebaseLink: (idToken: string) =>
+      apiRequest<{ user: AuthUser; linked: true }>("/api/v1/auth/firebase/link", { method: "POST", body: { idToken } }),
     register: async (input: RegisterCredentialsInput) => {
       clearStoredIntakeSession();
       return apiRequest<AuthResponse>("/api/v1/auth/register", {

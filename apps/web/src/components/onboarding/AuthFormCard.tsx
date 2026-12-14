@@ -111,8 +111,169 @@ export function AuthFormCard({ mode }: AuthFormCardProps) {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [googleBusy, setGoogleBusy] = useState(false);
+  const [linkGoogleMode, setLinkGoogleMode] = useState(false);
   const [coldStartNotice, setColdStartNotice] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  async function finishAuthenticatedLogin() {
+    let verifiedRole: "DEVELOPER" | "CLIENT" = "DEVELOPER";
+    try {
+      const me = await clarivoApi.auth.me();
+      verifiedRole = me.user.role === "CLIENT" ? "CLIENT" : "DEVELOPER";
+    } catch {
+      setSubmitting(false);
+      setGoogleBusy(false);
+      setError("Authentication succeeded, but the browser session was not saved. Please allow cookies and retry.");
+      return;
+    }
+
+    const storedIntake = loadStoredIntakeSession();
+    const pendingContext = loadPendingClientAuthContext();
+    const resolved = resolveAuthRedirectContext({
+      queryNext: urlNext,
+      claimIntakeFlag: claimIntake,
+      storedIntake,
+      pendingContext,
+    });
+    const roleRedirect = roleAwareRedirect(
+      urlNext ?? (resolved.shouldClaimIntake ? resolved.redirectTarget : null),
+      verifiedRole,
+    );
+    let redirectTarget = roleRedirect.path;
+    if (roleRedirect.mismatched) {
+      setError(
+        verifiedRole === "CLIENT"
+          ? "This account is a Client account, so we opened your Client Portal. Use a Developer account to access the Developer Portal."
+          : "This account is a Developer account, so we opened your Developer Portal. Use a Client account to access the Client Portal.",
+      );
+    }
+
+    if (resolved.shouldClaimIntake && resolved.claimSessionId && resolved.claimSessionToken) {
+      try {
+        const claimed = await publicIntakeApi.claim(
+          resolved.claimSessionId,
+          resolved.claimSessionToken,
+          redirectTarget.startsWith("/client") ? redirectTarget : undefined,
+        );
+        if (storedIntake) {
+          const rest = { ...storedIntake };
+          delete rest.sessionToken;
+          saveStoredIntakeSession({
+            ...rest,
+            mode: "authenticated",
+            projectId: claimed.projectId,
+            updatedAt: new Date().toISOString(),
+          });
+        }
+        clearPendingClientAuthContext();
+        if (claimed.redirectTo) redirectTarget = getSafeRedirectTarget(claimed.redirectTo);
+        else if (!redirectTarget.includes("projectId=")) {
+          const sep = redirectTarget.includes("?") ? "&" : "?";
+          redirectTarget = `${redirectTarget}${sep}projectId=${encodeURIComponent(claimed.projectId)}`;
+        }
+      } catch (claimErr) {
+        if (claimErr instanceof ClarivoApiError) {
+          setSubmitting(false);
+          setGoogleBusy(false);
+          setError(claimErr.message);
+          return;
+        }
+      }
+    } else if (redirectTarget.startsWith("/client")) {
+      clearPendingClientAuthContext();
+    }
+
+    setSubmitting(false);
+    setGoogleBusy(false);
+    router.push(redirectTarget);
+    router.refresh();
+  }
+
+  async function googleCredential() {
+    const config = await clarivoApi.auth.firebaseConfig();
+    const [
+      { getApps, initializeApp },
+      { browserSessionPersistence, getAuth, GoogleAuthProvider, setPersistence, signInWithPopup },
+    ] = await Promise.all([import("firebase/app"), import("firebase/auth")]);
+    const app = getApps().find((item) => item.name === "clarivo-google") ?? initializeApp(config, "clarivo-google");
+    const auth = getAuth(app);
+    await setPersistence(auth, browserSessionPersistence);
+    const result = await signInWithPopup(auth, new GoogleAuthProvider());
+    return { auth, idToken: await result.user.getIdToken(), displayName: result.user.displayName };
+  }
+
+  async function handleGoogleSignIn() {
+    setLinkGoogleMode(false);
+    setSubmitting(true);
+    setGoogleBusy(true);
+    setError(null);
+    try {
+      const credential = await googleCredential();
+      try {
+        await clarivoApi.auth.firebaseSignIn({
+          idToken: credential.idToken,
+          role: accountRole,
+          ...(credential.displayName ? { name: credential.displayName } : {}),
+        });
+        await finishAuthenticatedLogin();
+      } finally {
+        const { signOut } = await import("firebase/auth");
+        await signOut(credential.auth).catch(() => undefined);
+      }
+    } catch (err) {
+      setSubmitting(false);
+      setGoogleBusy(false);
+      if (err instanceof ClarivoApiError && err.code === "FIREBASE_ACCOUNT_LINK_REQUIRED") {
+        setError(
+          "This email already has a CLARIVO password account. Sign in with your password, then choose Link Google account.",
+        );
+      } else if (typeof err === "object" && err !== null && "code" in err && err.code === "auth/popup-closed-by-user") {
+        setError("Google sign-in was cancelled. You can try again or use your password.");
+      } else if (err instanceof ClarivoApiError) {
+        setError(err.message);
+      } else {
+        setError("Google sign-in could not be completed. Please retry or use your password.");
+      }
+    }
+  }
+
+  async function handleGoogleLink() {
+    const normalizedEmail = email.trim();
+    if (!normalizedEmail || !password) {
+      setError("Enter your existing CLARIVO email and password before linking Google.");
+      return;
+    }
+    setSubmitting(true);
+    setGoogleBusy(true);
+    setError(null);
+    try {
+      await clarivoApi.auth.login({ email: normalizedEmail, password });
+      const current = await clarivoApi.auth.me();
+      if (current.user.role !== accountRole) {
+        throw new Error("ROLE_MISMATCH");
+      }
+      const credential = await googleCredential();
+      try {
+        await clarivoApi.auth.firebaseLink(credential.idToken);
+        await finishAuthenticatedLogin();
+      } finally {
+        const { signOut } = await import("firebase/auth");
+        await signOut(credential.auth).catch(() => undefined);
+      }
+    } catch (err) {
+      setSubmitting(false);
+      setGoogleBusy(false);
+      if (err instanceof ClarivoApiError) setError(err.message);
+      else if (err instanceof Error && err.message === "ROLE_MISMATCH") {
+        setError(
+          "This password belongs to a different account role. Open the matching Client or Developer sign-in page to link Google.",
+        );
+      } else if (typeof err === "object" && err !== null && "code" in err && err.code === "auth/popup-closed-by-user") {
+        setError("Google account linking was cancelled. Your password account is unchanged.");
+      } else setError("Could not link Google. Check your password and use the same verified email address.");
+    }
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -167,82 +328,9 @@ export function AuthFormCard({ mode }: AuthFormCardProps) {
       return;
     }
 
-    let verifiedRole: "DEVELOPER" | "CLIENT" = "DEVELOPER";
-    try {
-      const me = await clarivoApi.auth.me();
-      verifiedRole = me.user.role === "CLIENT" ? "CLIENT" : "DEVELOPER";
-    } catch {
-      clearTimeout(coldStartTimer);
-      setColdStartNotice(false);
-      setSubmitting(false);
-      setError(
-        "Authentication succeeded, but the browser session cookie was not persisted. Please allow cookies and retry.",
-      );
-      return;
-    }
-
     clearTimeout(coldStartTimer);
     setColdStartNotice(false);
-
-    const storedIntake = loadStoredIntakeSession();
-    const pendingContext = loadPendingClientAuthContext();
-    const resolved = resolveAuthRedirectContext({
-      queryNext: urlNext,
-      claimIntakeFlag: claimIntake,
-      storedIntake,
-      pendingContext,
-    });
-    const roleRedirect = roleAwareRedirect(
-      urlNext ?? (resolved.shouldClaimIntake ? resolved.redirectTarget : null),
-      verifiedRole,
-    );
-    let redirectTarget = roleRedirect.path;
-    if (roleRedirect.mismatched) {
-      setError(
-        verifiedRole === "CLIENT"
-          ? "This account is a Client account, so we opened your Client Portal. Use a Developer account to access the Developer Portal."
-          : "This account is a Developer account, so we opened your Developer Portal. Use a Client account to access the Client Portal.",
-      );
-    }
-
-    if (resolved.shouldClaimIntake && resolved.claimSessionId && resolved.claimSessionToken) {
-      try {
-        const claimed = await publicIntakeApi.claim(
-          resolved.claimSessionId,
-          resolved.claimSessionToken,
-          redirectTarget.startsWith("/client") ? redirectTarget : undefined,
-        );
-        if (storedIntake) {
-          const rest = { ...storedIntake };
-          delete rest.sessionToken;
-          saveStoredIntakeSession({
-            ...rest,
-            mode: "authenticated",
-            projectId: claimed.projectId,
-            updatedAt: new Date().toISOString(),
-          });
-        }
-        clearPendingClientAuthContext();
-        if (claimed.redirectTo) {
-          redirectTarget = getSafeRedirectTarget(claimed.redirectTo);
-        } else if (!redirectTarget.includes("projectId=")) {
-          const sep = redirectTarget.includes("?") ? "&" : "?";
-          redirectTarget = `${redirectTarget}${sep}projectId=${encodeURIComponent(claimed.projectId)}`;
-        }
-      } catch (claimErr) {
-        if (claimErr instanceof ClarivoApiError) {
-          setSubmitting(false);
-          setError(claimErr.message);
-          return;
-        }
-      }
-    } else if (redirectTarget.startsWith("/client")) {
-      clearPendingClientAuthContext();
-    }
-
-    setSubmitting(false);
-    router.push(redirectTarget);
-    router.refresh();
+    await finishAuthenticatedLogin();
   }
 
   return (
@@ -292,6 +380,26 @@ export function AuthFormCard({ mode }: AuthFormCardProps) {
           ) : null}
 
           <form onSubmit={handleSubmit} noValidate className="mt-6 space-y-4">
+            <button
+              type="button"
+              onClick={() => void handleGoogleSignIn()}
+              disabled={submitting}
+              className="inline-flex w-full cursor-pointer items-center justify-center gap-3 rounded-full border border-white/95 bg-white/90 px-5 py-3 text-[14px] font-semibold text-[#10152E] shadow-xs transition hover:bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {googleBusy && !linkGoogleMode ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <span aria-hidden className="font-bold text-[#4285F4]">
+                  G
+                </span>
+              )}
+              {googleBusy && !linkGoogleMode ? "Connecting to Google..." : "Continue with Google"}
+            </button>
+            <div className="flex items-center gap-3 py-0.5 text-[11px] font-medium text-[#718096]">
+              <span className="h-px flex-1 bg-slate-200" />
+              <span>OR USE EMAIL</span>
+              <span className="h-px flex-1 bg-slate-200" />
+            </div>
             {!isLogin ? (
               <div className="space-y-3">
                 <div>
@@ -363,6 +471,22 @@ export function AuthFormCard({ mode }: AuthFormCardProps) {
                 </button>
               </div>
             </div>
+
+            {isLogin ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setLinkGoogleMode(true);
+                  void handleGoogleLink();
+                }}
+                disabled={submitting}
+                className="w-full cursor-pointer text-left text-[12px] font-semibold text-[#315be8] hover:underline disabled:opacity-60"
+              >
+                {googleBusy && linkGoogleMode
+                  ? "Linking Google account..."
+                  : "Link Google to my existing password account"}
+              </button>
+            ) : null}
 
             {coldStartNotice ? (
               <div className="rounded-xl border border-blue-200/80 bg-blue-50/85 p-3 text-[12.5px] text-[#1e3a8a]">

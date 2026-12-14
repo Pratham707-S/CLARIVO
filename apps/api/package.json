@@ -24,6 +24,7 @@
     "cookie": "^1.0.2",
     "dotenv": "^16.4.7",
     "express": "^5.0.1",
+    "firebase-admin": "^13.5.0",
     "zod": "^3.24.1"
   },
   "devDependencies": {

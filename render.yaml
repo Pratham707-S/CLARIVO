@@ -3,7 +3,7 @@ services:
     name: clarivo-api
     runtime: node
     plan: free
-    branch: feature/release-preparation
+    branch: main
     buildCommand: >-
       corepack pnpm install --frozen-lockfile &&
       pnpm --filter @clarivo/contracts build &&
@@ -21,6 +21,8 @@ services:
         value: https://web-bice-rho-75.vercel.app,http://localhost:3001
       - key: TELEGRAM_MODE
         value: webhook
+      - key: RAZORPAY_MODE
+        value: disabled
       - key: GEMINI_MODEL
         value: gemini-3.5-flash-lite
       - key: DATABASE_URL

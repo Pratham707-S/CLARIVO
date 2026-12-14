@@ -463,6 +463,39 @@ export class GeminiProvider implements AIProvider {
     return this.lastTelemetry;
   }
 
+  async transcribeSpeechAudio(input: {
+    audio: Buffer;
+    mimeType: string;
+    language: "english" | "hindi" | "hinglish" | "marathi";
+  }): Promise<string> {
+    if (!this.client)
+      throw new AIProviderError("AI_NOT_CONFIGURED", "Speech transcription fallback is not configured.");
+    const instructions = {
+      english:
+        "Transcribe the audio exactly as spoken in English. Preserve names, technical terms, and numbers. Return only the transcript.",
+      hindi:
+        "Transcribe the Hindi speech in Devanagari, keeping spoken English terms in Latin script. Do not translate or summarize. Return only the transcript.",
+      hinglish:
+        "Transcribe the Hindi-English code-switched speech exactly as spoken in Hinglish. Write Hindi words in Latin/Roman script, never Urdu/Arabic or Devanagari. Preserve English words, names, technical terms, and numbers. Do not translate, summarize, or add words. If unclear, mark the unclear portion rather than guessing. Return only the transcript.",
+      marathi:
+        "Transcribe the Marathi speech in Devanagari, keeping spoken English terms in Latin script. Do not translate or summarize. Return only the transcript.",
+    }[input.language];
+    const response = await withTimeout(
+      this.client.models.generateContent({
+        model: this.env.GEMINI_MODEL,
+        contents: [
+          { inlineData: { data: input.audio.toString("base64"), mimeType: input.mimeType } },
+          { text: instructions },
+        ],
+        config: { temperature: 0, maxOutputTokens: 2048 },
+      }),
+      Math.min(this.env.GEMINI_TIMEOUT_MS, 15000),
+    );
+    const transcript = response.text?.trim() ?? "";
+    if (!transcript) throw new AIProviderError("INVALID_AI_OUTPUT", "Speech fallback returned no transcript.");
+    return transcript;
+  }
+
   async projectTitle(idea: string): Promise<string> {
     if (!this.client) throw new AIProviderError("AI_NOT_CONFIGURED", "AI title generation is not configured.");
     const response = await withTimeout(

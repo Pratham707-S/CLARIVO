@@ -2,7 +2,14 @@ import type { Env } from "../../config/env.js";
 import { SpeechProviderError, type SpeechToTextProvider } from "./provider.js";
 
 export class GroqWhisperProvider implements SpeechToTextProvider {
-  constructor(private readonly env: Pick<Env, "GROQ_API_KEY" | "GROQ_STT_MODEL">) {}
+  constructor(
+    private readonly env: Pick<Env, "GROQ_API_KEY" | "GROQ_STT_MODEL">,
+    private readonly fallback?: (input: {
+      audio: Buffer;
+      mimeType: string;
+      language: "english" | "hindi" | "hinglish" | "marathi";
+    }) => Promise<string>,
+  ) {}
 
   async transcribe(input: {
     audio: Buffer;
@@ -69,9 +76,25 @@ export class GroqWhisperProvider implements SpeechToTextProvider {
     const record = payload as Record<string, unknown>;
     if (typeof record.text !== "string" || !record.text.trim())
       return { text: "", ...(typeof record.language === "string" ? { language: record.language } : {}) };
+    const detectedLanguage = typeof record.language === "string" ? record.language : undefined;
+    let transcript = record.text;
+    if (needsLanguageFallback(input.language, detectedLanguage) && this.fallback) {
+      try {
+        const candidate = (
+          await this.fallback({
+            audio: input.audio,
+            mimeType: input.mimeType,
+            language: input.language,
+          })
+        ).trim();
+        if (isValidFallbackScript(candidate, input.language)) transcript = candidate;
+      } catch {
+        // Keep Whisper output if the optional language fallback fails.
+      }
+    }
     return {
-      text: normalizeTranscriptFormatting(record.text),
-      ...(typeof record.language === "string" ? { language: record.language } : {}),
+      text: normalizeTranscriptFormatting(transcript),
+      ...(detectedLanguage ? { language: detectedLanguage } : {}),
       ...(typeof record.duration === "number" ? { durationSeconds: record.duration } : {}),
     };
   }
@@ -83,4 +106,24 @@ function normalizeTranscriptFormatting(text: string): string {
     .replace(/\s+/g, " ")
     .replace(/\s+([,.;?!])/g, "$1")
     .replace(/([,;!?])\1+/g, "$1");
+}
+
+function needsLanguageFallback(
+  selected: "auto" | "english" | "hindi" | "hinglish" | "marathi",
+  detected?: string,
+): selected is "english" | "hindi" | "hinglish" | "marathi" {
+  if (!detected || selected === "auto") return false;
+  const normalized = detected.toLowerCase();
+  if (selected === "english") return !["english", "en"].includes(normalized);
+  if (selected === "hindi" || selected === "hinglish") return !["hindi", "hi"].includes(normalized);
+  return !["marathi", "mr"].includes(normalized);
+}
+
+function isValidFallbackScript(text: string, language: "english" | "hindi" | "hinglish" | "marathi"): boolean {
+  if (!text || text.length > 20000) return false;
+  const hasDevanagari = /[\u0900-\u097f]/u.test(text);
+  const hasArabic = /[\u0600-\u06ff]/u.test(text);
+  if (language === "hindi" || language === "marathi") return hasDevanagari && !hasArabic;
+  if (language === "hinglish") return !hasDevanagari && !hasArabic && /[a-z]/i.test(text);
+  return !hasArabic;
 }

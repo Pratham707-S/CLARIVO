@@ -79,6 +79,11 @@ export interface AIProvider {
   analyst?(input: AIAnalystInput): Promise<AnalystResponse>;
   projectTitle?(idea: string): Promise<string>;
   getLastInvocationTelemetry?(): AIProviderInvocationTelemetry | undefined;
+  transcribeSpeechAudio?(input: {
+    audio: Buffer;
+    mimeType: string;
+    language: "english" | "hindi" | "hinglish" | "marathi";
+  }): Promise<string>;
 }
 
 export class AIProviderError extends Error {

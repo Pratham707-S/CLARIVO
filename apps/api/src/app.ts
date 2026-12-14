@@ -36,7 +36,12 @@ export function createApp(
   const prisma = options.prisma ?? createPrismaClient();
   const env = loadEnv();
   const provider = options.aiProvider ?? new GeminiProvider(env);
-  const speechProvider = options.speechProvider ?? new GroqWhisperProvider(env);
+  const speechProvider =
+    options.speechProvider ??
+    new GroqWhisperProvider(
+      env,
+      provider.transcribeSpeechAudio ? (input) => provider.transcribeSpeechAudio!(input) : undefined,
+    );
   const app = express();
   app.locals.prisma = prisma;
   app.locals.provider = provider;

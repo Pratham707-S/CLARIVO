@@ -1481,6 +1481,7 @@ export function isSemanticallySimilar(first: string, second: string): boolean {
   const negative = (value: string) =>
     /\b(?:no|not|never|without|unsupported|excluded|out of scope|do not|don't|cannot)\b/i.test(value);
   if (negative(first) !== negative(second)) return false;
+  if (hasDistinctActorScope(first, second)) return false;
   const a = new Set(Array.from(tokenizeDescription(first)).map(normalizeComparisonToken));
   const b = new Set(Array.from(tokenizeDescription(second)).map(normalizeComparisonToken));
   if (a.size === 0 || b.size === 0) return first.trim().toLowerCase() === second.trim().toLowerCase();
@@ -1518,6 +1519,56 @@ export function isSemanticallySimilar(first: string, second: string): boolean {
   return (
     (minSize >= 2 && overlap === minSize && maxSize - minSize <= 3) || overlap / unionSize >= 0.62 || sharedFeatureCore
   );
+}
+
+function hasDistinctActorScope(first: string, second: string): boolean {
+  const genericActors = new Set([
+    "system",
+    "application",
+    "app",
+    "platform",
+    "software",
+    "service",
+    "website",
+    "product",
+    "project",
+    "solution",
+    "user",
+    "customer",
+    "person",
+    "people",
+    "visitor",
+    "everyone",
+    "anyone",
+    "online",
+    "mobile",
+    "digital",
+    "web",
+  ]);
+  const extractActor = (description: string): string[] => {
+    const firstClause = description.split(/[.;:]/, 1)[0] ?? description;
+    const subject = firstClause.match(
+      /^\s*(.*?)\s+(?:must|can|could|should|may|might|will|shall|needs?\s+to|has\s+to|have\s+to|is\s+able\s+to|are\s+able\s+to)\b/i,
+    )?.[1];
+    const actorTokens = (value: string | undefined): string[] =>
+      value
+        ? [...tokenizeDescription(value)]
+            .map(normalizeComparisonToken)
+            .filter((token) => !genericActors.has(token))
+            .sort()
+        : [];
+    const subjectTokens = actorTokens(subject);
+    if (subjectTokens.length > 0) return subjectTokens;
+    const delegatedSubject = firstClause.match(
+      /\b(?:allow|allows|allowed|enable|enables|enabled|permit|permits|permitted|authorize|authorizes|authorized)\s+(.+?)\s+(?:to\b|access\b|manage\b|view\b|create\b|read\b|update\b|delete\b)/i,
+    )?.[1];
+    const tokens = actorTokens(delegatedSubject);
+    return tokens;
+  };
+  const firstActor = extractActor(first);
+  const secondActor = extractActor(second);
+  if (firstActor.length === 0 || secondActor.length === 0) return false;
+  return firstActor.join(" ") !== secondActor.join(" ");
 }
 
 function isUniqueConstraint(error: unknown): boolean {

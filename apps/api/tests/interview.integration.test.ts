@@ -759,6 +759,12 @@ describe("adaptive client interview", () => {
     expect(reqs.some((r) => r.description.includes("Super-admins"))).toBe(true);
     expect(reqs.some((r) => r.description.includes("only their own clinic"))).toBe(true);
     expect(reqs.every((r) => r.evidence.length > 0)).toBe(true);
+    const clinicAdminRequirement = reqs.find((r) => r.description.includes("only their own clinic"))!;
+    expect(clinicAdminRequirement.versions.some((version) => version.version === 1)).toBe(true);
+    expect(
+      clinicAdminRequirement.versions.some((version) => version.description.includes("doctor profiles and schedules")),
+    ).toBe(true);
+    expect(new Set(reqs.map((requirement) => requirement.id)).size).toBe(reqs.length);
   });
 
   it("skips compound restatement candidates when independent requirements already cover them from the same source", async () => {

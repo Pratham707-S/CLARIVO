@@ -217,7 +217,12 @@ export function VoiceInputButton({
       {status === "transcribing" ? (
         <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700">
           <Loader2 className="h-3 w-3 animate-spin" />
-          <span>Transcribing…</span>
+          <span aria-hidden="true" className="inline-flex h-3 items-center gap-0.5">
+            <span className="h-1.5 w-0.5 animate-pulse rounded-full bg-indigo-500" />
+            <span className="h-3 w-0.5 animate-pulse rounded-full bg-indigo-500 [animation-delay:120ms]" />
+            <span className="h-2 w-0.5 animate-pulse rounded-full bg-indigo-500 [animation-delay:240ms]" />
+          </span>
+          <span>Converting to text…</span>
         </span>
       ) : null}
 

@@ -45,4 +45,69 @@ describe("Groq speech transcription API contract", () => {
       autoSubmitted: false,
     });
   });
+
+  it.each([
+    ["real Client Interview", "/client/interview", "clarivo_client_csrf=old-client-token", "client"],
+    ["real Client Intake", "/client/intake", "clarivo_client_csrf=old-client-token", "client"],
+    ["real Developer AI Analyst", "/dashboard/ai-analyst", "clarivo_developer_csrf=old-developer-token", "developer"],
+    ["Demo Client", "/client/interview", "clarivo_demo_client_csrf=old-demo-token", "client"],
+    ["Demo Developer", "/dashboard/ai-analyst", "clarivo_demo_dev_csrf=old-demo-token", "developer"],
+  ] as const)(
+    "refreshes a stale CSRF token once for %s and retries the rejected request",
+    async (_context, pathname, cookie, portal) => {
+      const audio = new Blob([new Uint8Array([4, 5, 6])], { type: "audio/webm" });
+      vi.stubGlobal("window", {
+        location: { origin: "http://localhost:3000", pathname, search: "" },
+      });
+      vi.stubGlobal("document", { cookie });
+      const requests: Array<{ url: string; method: string; portal: string | null; csrf: string | null }> = [];
+      const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const headers = new Headers(init?.headers);
+        requests.push({
+          url,
+          method: init?.method ?? "GET",
+          portal: headers.get("X-Clarivo-Portal"),
+          csrf: headers.get("X-CSRF-Token"),
+        });
+        if (url.includes("/auth/csrf")) {
+          return new Response(JSON.stringify({ csrfToken: "session-matched-token" }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        if (requests.filter((request) => request.url.includes("/speech/transcriptions")).length === 1) {
+          return new Response(
+            JSON.stringify({ error: { code: "CSRF_TOKEN_INVALID", message: "Invalid CSRF.", requestId: "test" } }),
+            {
+              status: 403,
+              headers: { "content-type": "application/json" },
+            },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            transcript: "test transcription",
+            language: "English",
+            editable: true,
+            autoSubmitted: false,
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      });
+      vi.stubGlobal("fetch", fetchMock);
+
+      const result = await clarivoApi.speech.transcribe(audio, undefined, 6000);
+
+      expect(result.transcript).toBe("test transcription");
+      expect(requests.map((request) => request.method)).toEqual(["POST", "GET", "POST"]);
+      expect(requests.every((request) => request.portal === portal)).toBe(true);
+      expect(requests[0]?.url).toContain("/api/v1/speech/transcriptions");
+      expect(requests[1]?.url).toContain("/api/v1/auth/csrf");
+      expect(requests[2]?.url).toContain("/api/v1/speech/transcriptions");
+      expect(requests[0]?.csrf).toMatch(/^old-/);
+      expect(requests[2]?.csrf).toBe("session-matched-token");
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    },
+  );
 });

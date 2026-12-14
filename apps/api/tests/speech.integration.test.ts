@@ -74,6 +74,71 @@ describe("speech transcription endpoint", () => {
     expect(demoResult.status).toBe(200);
   });
 
+  it("refreshes the authenticated session CSRF token for real and Demo Client/Developer contexts", async () => {
+    const suffix = `${Date.now()}-csrf-refresh`;
+    const contexts = [] as Array<{ portal: "client" | "developer"; cookie: string; csrfCookie: string }>;
+    for (const role of ["CLIENT", "DEVELOPER"] as const) {
+      const registered = await request(app)
+        .post("/api/v1/auth/register")
+        .send({
+          email: `speech-refresh-${role.toLowerCase()}-${suffix}@test.invalid`,
+          password: "speech-test-secure-password",
+          role,
+        });
+      expect(registered.status).toBe(201);
+      contexts.push({
+        portal: role === "CLIENT" ? "client" : "developer",
+        cookie: (registered.headers["set-cookie"] as string[]).map((value) => value.split(";")[0]).join("; "),
+        csrfCookie: role === "CLIENT" ? "clarivo_client_csrf" : "clarivo_developer_csrf",
+      });
+    }
+    for (const role of ["CLIENT", "DEVELOPER"] as const) {
+      const entered = await request(app).post("/api/v1/demo/sandbox/enter").send({ role });
+      expect(entered.status).toBe(200);
+      contexts.push({
+        portal: role === "CLIENT" ? "client" : "developer",
+        cookie: (entered.headers["set-cookie"] as string[]).map((value) => value.split(";")[0]).join("; "),
+        csrfCookie: role === "CLIENT" ? "clarivo_demo_client_csrf" : "clarivo_demo_dev_csrf",
+      });
+    }
+
+    for (const context of contexts) {
+      const rejected = await request(app)
+        .post("/api/v1/speech/transcriptions")
+        .set("Cookie", context.cookie)
+        .set("X-Clarivo-Portal", context.portal)
+        .set("X-CSRF-Token", "stale-or-wrong-context-token")
+        .set("Content-Type", "audio/webm")
+        .send(Buffer.from("valid-audio-fixture"));
+      expect(rejected.status).toBe(403);
+      expect(rejected.body.error.code).toBe("CSRF_TOKEN_INVALID");
+
+      const refreshed = await request(app)
+        .get("/api/v1/auth/csrf")
+        .set("Cookie", context.cookie)
+        .set("X-Clarivo-Portal", context.portal);
+      expect(refreshed.status).toBe(200);
+      expect(typeof refreshed.body.csrfToken).toBe("string");
+      const updatedCookie = (refreshed.headers["set-cookie"] as string[]).find((value) =>
+        value.startsWith(`${context.csrfCookie}=`),
+      );
+      expect(updatedCookie).toBeDefined();
+      const cookie = [
+        ...context.cookie.split("; ").filter((value) => !value.startsWith(`${context.csrfCookie}=`)),
+        updatedCookie!.split(";")[0]!,
+      ].join("; ");
+      const transcription = await request(app)
+        .post("/api/v1/speech/transcriptions")
+        .set("Cookie", cookie)
+        .set("X-Clarivo-Portal", context.portal)
+        .set("X-CSRF-Token", refreshed.body.csrfToken)
+        .set("Content-Type", "audio/webm")
+        .send(Buffer.from("valid-audio-fixture"));
+      expect(transcription.status).toBe(200);
+      expect(transcription.body.transcript).toBe(transcript);
+    }
+  });
+
   it("rejects unsupported and empty audio, excessive duration, missing authorization and provider-empty output", async () => {
     const suffix = `${Date.now()}-errors`;
     const registered = await request(app)

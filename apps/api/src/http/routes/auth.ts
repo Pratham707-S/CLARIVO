@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { Router } from "express";
+import { serialize } from "cookie";
 import { CredentialsSchema, RegisterCredentialsSchema } from "@clarivo/contracts";
 import { loginUser, registerUser, revokeSession } from "../../application/auth.js";
 import { readCookie, clearSelectedSessionCookies, setAuthCookies, sessionCookieName } from "../cookies.js";
@@ -80,6 +81,21 @@ export function authRouter(dependencies: { prisma: PrismaClient; secureCookies: 
   router.get("/api/v1/auth/me", requireAuth(), (request, response) => {
     if (!request.user) throw new AppError("UNAUTHENTICATED", "Authentication is required.", 401);
     response.json({ user: request.user });
+  });
+
+  router.get("/api/v1/auth/csrf", requireAuth(), (request, response) => {
+    const csrfToken = randomBytes(32).toString("base64url");
+    const cookieName = request.authCsrfCookieName ?? "clarivo_csrf";
+    response.appendHeader(
+      "Set-Cookie",
+      serialize(cookieName, csrfToken, {
+        secure: dependencies.secureCookies,
+        sameSite: "lax",
+        path: "/",
+        maxAge: 60 * 60 * 24 * 7,
+      }),
+    );
+    response.json({ csrfToken });
   });
 
   return router;

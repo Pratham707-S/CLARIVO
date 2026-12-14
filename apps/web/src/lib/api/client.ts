@@ -127,8 +127,9 @@ export async function apiRequest<TResponse>(path: string, options: ApiRequestOpt
       : null;
 
   let response: Response;
+  let payload: unknown = null;
   try {
-    response = await fetch(url, {
+    const init: RequestInit = {
       method,
       credentials: "include",
       headers,
@@ -138,7 +139,40 @@ export async function apiRequest<TResponse>(path: string, options: ApiRequestOpt
           ? { body: JSON.stringify(options.body) }
           : {}),
       signal: timeoutController.signal,
-    });
+    };
+    response = await fetch(url, init);
+    payload = await readApiPayload(response);
+
+    if (
+      isMutation &&
+      options.includeCsrf !== false &&
+      response.status === 403 &&
+      isBackendErrorPayload(payload) &&
+      payload.error.code === "CSRF_TOKEN_INVALID"
+    ) {
+      const refreshHeaders: Record<string, string> = { Accept: "application/json" };
+      if (headers["X-Clarivo-Portal"]) refreshHeaders["X-Clarivo-Portal"] = headers["X-Clarivo-Portal"];
+      const refresh = await fetch(resolveRequestUrl("/api/v1/auth/csrf"), {
+        method: "GET",
+        credentials: "include",
+        headers: refreshHeaders,
+        signal: timeoutController.signal,
+      });
+      const refreshed = refresh.ok ? await readApiPayload(refresh) : null;
+      if (
+        refreshed &&
+        typeof refreshed === "object" &&
+        "csrfToken" in refreshed &&
+        typeof refreshed.csrfToken === "string" &&
+        refreshed.csrfToken.length > 0
+      ) {
+        response = await fetch(url, {
+          ...init,
+          headers: { ...headers, "X-CSRF-Token": refreshed.csrfToken },
+        });
+        payload = await readApiPayload(response);
+      }
+    }
   } catch (err) {
     if (timedOut) {
       throw new ClarivoApiError({
@@ -153,15 +187,7 @@ export async function apiRequest<TResponse>(path: string, options: ApiRequestOpt
     options.signal?.removeEventListener("abort", onExternalAbort);
   }
 
-  if (response.status === 204) {
-    return undefined as TResponse;
-  }
-
-  let payload: unknown = null;
-  const contentType = response.headers.get("content-type") ?? "";
-  if (contentType.includes("application/json")) {
-    payload = await response.json();
-  }
+  if (response.status === 204) return undefined as TResponse;
 
   if (!response.ok) {
     if (isBackendErrorPayload(payload)) {
@@ -189,4 +215,10 @@ export async function apiRequest<TResponse>(path: string, options: ApiRequestOpt
   }
 
   return payload as TResponse;
+}
+
+async function readApiPayload(response: Response): Promise<unknown> {
+  if (response.status === 204) return null;
+  const contentType = response.headers.get("content-type") ?? "";
+  return contentType.includes("application/json") ? response.json() : null;
 }

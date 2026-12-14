@@ -327,6 +327,10 @@ describe("adaptive client interview", () => {
 
     const history = await owner.agent.get(`/api/v1/projects/${projectId}/interviews/${sessionId}/history`);
     expect(history.body.turns.some((turn: { content: string }) => turn.content.includes("45-day"))).toBe(true);
+    expect(history.body.turns.find((turn: { content: string }) => turn.content.includes("45-day"))).toMatchObject({
+      sourceChannel: "interview",
+      sourceCreatedAt: expect.any(String),
+    });
   });
 
   it("extracts requirements from conversation-only projects and deduplicates repeated passes", async () => {

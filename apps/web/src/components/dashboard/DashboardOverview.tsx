@@ -1,6 +1,6 @@
 "use client";
 
-import type { RefObject } from "react";
+import type { ReactNode, RefObject } from "react";
 import { useRouter } from "next/navigation";
 import type { AuthUser, ProjectSummary } from "@/lib/api/endpoints";
 import type { ProjectOverviewResponse } from "@/lib/api/portal-endpoints";
@@ -31,6 +31,7 @@ export interface DashboardOverviewProps {
   onRetryReport: (projectId: string, jobId: string) => void;
   onRefreshWorkspace: () => Promise<void>;
   onNewProject: () => void;
+  pendingRequestsSlot?: ReactNode;
 }
 
 export function DashboardOverview({
@@ -53,6 +54,7 @@ export function DashboardOverview({
   onRetryReport,
   onRefreshWorkspace,
   onNewProject,
+  pendingRequestsSlot,
 }: DashboardOverviewProps) {
   const router = useRouter();
 
@@ -204,6 +206,8 @@ export function DashboardOverview({
         pendingReviews={pendingReviews}
         loading={loadingData}
       />
+
+      {pendingRequestsSlot}
 
       {/* Balanced 2-Column Primary Section: Left = Your Projects, Right = Incoming AI Reports */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:gap-5">

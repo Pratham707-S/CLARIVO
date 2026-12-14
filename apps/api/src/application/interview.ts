@@ -64,7 +64,10 @@ export async function getInterviewSummary(prisma: PrismaClient, sessionId: strin
   const session = await prisma.interviewSession.findUnique({
     where: { id: sessionId },
     include: {
-      turns: { orderBy: { sequence: "asc" } },
+      turns: {
+        orderBy: { sequence: "asc" },
+        include: { sourceMessage: { select: { channel: true, createdAt: true } } },
+      },
       questions: { orderBy: { sequence: "asc" } },
       responses: {
         where: { status: "PROCESSED" },
@@ -76,10 +79,20 @@ export async function getInterviewSummary(prisma: PrismaClient, sessionId: strin
   const blockers = await prisma.projectBlocker.count({ where: { projectId: session.projectId, status: "OPEN" } });
 
   const responseByTurnId = new Map(session.responses.map((r) => [r.turnId, r]));
-  const normalizedTurns: typeof session.turns = [];
+  const normalizedTurns: Array<
+    Omit<(typeof session.turns)[number], "sourceMessage"> & {
+      sourceChannel: string | null;
+      sourceCreatedAt: string | null;
+    }
+  > = [];
   for (let i = 0; i < session.turns.length; i += 1) {
     const turn = session.turns[i]!;
-    normalizedTurns.push(turn);
+    const { sourceMessage, ...turnFields } = turn;
+    normalizedTurns.push({
+      ...turnFields,
+      sourceChannel: sourceMessage?.channel ?? null,
+      sourceCreatedAt: sourceMessage?.createdAt.toISOString() ?? null,
+    });
     if (turn.role !== "CLIENT") continue;
     const nextTurn = session.turns[i + 1];
     if (nextTurn?.role === "ASSISTANT") continue;
@@ -98,6 +111,8 @@ export async function getInterviewSummary(prisma: PrismaClient, sessionId: strin
         content: assistantMessage,
         sourceMessageId: null,
         createdAt: resp!.processedAt ?? resp!.createdAt,
+        sourceChannel: null,
+        sourceCreatedAt: null,
       });
     }
   }

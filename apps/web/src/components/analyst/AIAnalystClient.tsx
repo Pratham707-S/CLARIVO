@@ -22,6 +22,7 @@ import {
 import { DashboardBackground } from "@/components/dashboard/DashboardBackground";
 import { DashboardShell } from "@/components/dashboard/DashboardShell";
 import { PageGuidance, PageGuidanceTrigger } from "@/components/shared/PageGuidance";
+import { VoiceInputButton } from "@/components/shared/VoiceInputButton";
 import { GlassCard } from "@/components/dashboard/glass-primitives";
 import { DASHBOARD_NAV_ITEMS, type DashboardNavId } from "@/components/dashboard/DashboardSidebar";
 import { PortalMarkdown } from "@/components/portal/PortalMarkdown";
@@ -641,6 +642,10 @@ export function AIAnalystClient() {
                 rows={2}
                 maxLength={4000}
                 className="min-h-11 flex-1 resize-none bg-transparent px-2 py-1.5 text-[14px] text-[#0F172A] placeholder:text-[#64748B]/75 outline-none"
+              />
+              <VoiceInputButton
+                disabled={sending || !projectId}
+                onTranscribed={(text) => setMessage((prev) => (prev.trim() ? `${prev.trim()} ${text}` : text))}
               />
               <button
                 type="submit"

@@ -18,8 +18,6 @@ import {
   Loader2,
   Menu,
   MessageCircle,
-  Mic,
-  MicOff,
   Paperclip,
   Pause,
   Play,
@@ -34,6 +32,7 @@ import { ClientSidebar } from "@/components/client/ClientSidebar";
 import { DemoRoleSwitcher } from "@/components/demo/DemoRoleSwitcher";
 import { MarkdownMessage } from "@/components/client/MarkdownMessage";
 import { PageGuidance, PageGuidanceTrigger } from "@/components/shared/PageGuidance";
+import { VoiceInputButton } from "@/components/shared/VoiceInputButton";
 import { useDemoGuidanceContext } from "@/lib/demo/use-demo-guidance";
 import { publicIntakeApi } from "@/lib/api/intake-endpoints";
 import { clarivoApi, type ProjectSummary } from "@/lib/api/endpoints";
@@ -58,27 +57,6 @@ import {
 import type { InterviewInterpretation } from "@clarivo/contracts";
 import { cn } from "@/lib/utils/cn";
 import { selectClientProject } from "@/lib/client/select-client-project";
-
-interface SpeechRecognitionEventLike {
-  results: {
-    [index: number]: {
-      [index: number]: {
-        transcript: string;
-      };
-    };
-  };
-}
-
-interface SpeechRecognitionLike {
-  lang: string;
-  interimResults: boolean;
-  maxAlternatives: number;
-  start: () => void;
-  stop: () => void;
-  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
-  onerror: (() => void) | null;
-  onend: (() => void) | null;
-}
 
 const PIPELINE_STEPS = ["Idea", "Discovery", "Report", "Review", "Agreement"] as const;
 
@@ -138,7 +116,6 @@ export default function ClientInterviewPage() {
   const messagesScrollRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
-  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
 
   const [initializing, setInitializing] = useState(true);
   const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null);
@@ -153,7 +130,6 @@ export default function ClientInterviewPage() {
 
   const [draft, setDraft] = useState("");
   const [attachments, setAttachments] = useState<Array<{ name: string; contentSnippet?: string }>>([]);
-  const [listening, setListening] = useState(false);
   const [sending, setSending] = useState(false);
   const sendingRef = useRef(false);
   const [completing, setCompleting] = useState(false);
@@ -407,47 +383,6 @@ export default function ClientInterviewPage() {
     }
     setAttachments((prev) => [...prev, ...next]);
     e.target.value = "";
-  }
-
-  function handleVoiceToggle() {
-    setError(null);
-    if (listening && recognitionRef.current) {
-      recognitionRef.current.stop();
-      setListening(false);
-      return;
-    }
-
-    const win = window as unknown as {
-      SpeechRecognition?: new () => SpeechRecognitionLike;
-      webkitSpeechRecognition?: new () => SpeechRecognitionLike;
-    };
-    const SpeechRec = win.SpeechRecognition ?? win.webkitSpeechRecognition;
-    if (!SpeechRec) {
-      setError({ message: "Voice input is not supported in this browser. Please type your message instead." });
-      return;
-    }
-
-    const rec = new SpeechRec();
-    rec.lang = "en-US";
-    rec.interimResults = false;
-    rec.maxAlternatives = 1;
-    rec.onresult = (event) => {
-      const transcript = event.results?.[0]?.[0]?.transcript ?? "";
-      if (transcript) {
-        setDraft((prev) => (prev.trim() ? `${prev.trim()} ${transcript}` : transcript));
-      }
-    };
-    rec.onerror = () => {
-      setListening(false);
-      setError({ message: "Could not capture voice input. Please check microphone permissions." });
-    };
-    rec.onend = () => {
-      setListening(false);
-    };
-
-    recognitionRef.current = rec;
-    setListening(true);
-    rec.start();
   }
 
   const startNewAuthenticatedConversation = useCallback(
@@ -1262,25 +1197,10 @@ export default function ClientInterviewPage() {
                             <Paperclip className="h-3.5 w-3.5" />
                             <span>Attach</span>
                           </button>
-                          <button
-                            type="button"
+                          <VoiceInputButton
                             disabled={sending}
-                            aria-label="Voice input"
-                            onClick={handleVoiceToggle}
-                            className={cn(
-                              "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-[12px] font-semibold transition",
-                              listening
-                                ? "border-rose-300 bg-rose-50 text-rose-700"
-                                : "border-slate-200 bg-slate-50 text-[#334155] hover:bg-white",
-                            )}
-                          >
-                            {listening ? (
-                              <MicOff className="h-3.5 w-3.5 animate-pulse" />
-                            ) : (
-                              <Mic className="h-3.5 w-3.5" />
-                            )}
-                            <span>{listening ? "Listening..." : "Voice"}</span>
-                          </button>
+                            onTranscribed={(text) => setDraft((prev) => (prev.trim() ? `${prev.trim()} ${text}` : text))}
+                          />
                         </div>
 
                         <button
@@ -1717,24 +1637,10 @@ export default function ClientInterviewPage() {
                           >
                             <Paperclip className="h-3.5 w-3.5" />
                           </button>
-                          <button
-                            type="button"
+                          <VoiceInputButton
                             disabled={isInputDisabled}
-                            aria-label="Voice input"
-                            onClick={handleVoiceToggle}
-                            className={cn(
-                              "inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border transition disabled:opacity-50",
-                              listening
-                                ? "border-rose-300 bg-rose-50 text-rose-700"
-                                : "border-slate-200 bg-white text-[#475569] hover:bg-slate-50",
-                            )}
-                          >
-                            {listening ? (
-                              <MicOff className="h-3.5 w-3.5 animate-pulse" />
-                            ) : (
-                              <Mic className="h-3.5 w-3.5" />
-                            )}
-                          </button>
+                            onTranscribed={(text) => setDraft((prev) => (prev.trim() ? `${prev.trim()} ${text}` : text))}
+                          />
                           <button
                             type="button"
                             disabled={isInputDisabled}

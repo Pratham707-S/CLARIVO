@@ -16,8 +16,6 @@ import {
   Lightbulb,
   Loader2,
   MessageSquare,
-  Mic,
-  MicOff,
   Paperclip,
   Send,
   Sparkles,
@@ -28,6 +26,7 @@ import { GradientButton } from "@/components/dashboard/glass-primitives";
 import { ClarivoLogo } from "@/components/shared/ClarivoLogo";
 import { DemoRoleSwitcher } from "@/components/demo/DemoRoleSwitcher";
 import { PageGuidance, PageGuidanceTrigger } from "@/components/shared/PageGuidance";
+import { VoiceInputButton } from "@/components/shared/VoiceInputButton";
 import { useDemoGuidanceContext } from "@/lib/demo/use-demo-guidance";
 import { publicIntakeApi } from "@/lib/api/intake-endpoints";
 import { clarivoApi, type AuthUser } from "@/lib/api/endpoints";
@@ -44,27 +43,6 @@ import {
   saveStoredIntakeSession,
   type StoredIntakeMessage,
 } from "@/lib/client/intake-session-store";
-
-interface SpeechRecognitionEventLike {
-  results: {
-    [index: number]: {
-      [index: number]: {
-        transcript: string;
-      };
-    };
-  };
-}
-
-interface SpeechRecognitionLike {
-  lang: string;
-  interimResults: boolean;
-  maxAlternatives: number;
-  start: () => void;
-  stop: () => void;
-  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
-  onerror: (() => void) | null;
-  onend: (() => void) | null;
-}
 
 const EXAMPLE_IDEAS = [
   {
@@ -107,7 +85,6 @@ function IntakeContent() {
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const pendingStartKeyRef = useRef<{ signature: string; key: string } | null>(null);
   const authResolutionRef = useRef<Promise<AuthUser | null> | null>(null);
 
@@ -117,7 +94,6 @@ function IntakeContent() {
   const [description, setDescription] = useState("");
   const [attachments, setAttachments] = useState<Array<{ name: string; contentSnippet?: string }>>([]);
   const [showExamples, setShowExamples] = useState(false);
-  const [listening, setListening] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [selectedChannel, setSelectedChannel] = useState<"website" | "telegram" | null>(null);
   const [telegramPlaneActive, setTelegramPlaneActive] = useState(false);
@@ -224,47 +200,6 @@ function IntakeContent() {
 
     setAttachments((prev) => [...prev, ...nextAttachments]);
     e.target.value = "";
-  }
-
-  function handleVoiceToggle() {
-    setError(null);
-    if (listening && recognitionRef.current) {
-      recognitionRef.current.stop();
-      setListening(false);
-      return;
-    }
-
-    const win = window as unknown as {
-      SpeechRecognition?: new () => SpeechRecognitionLike;
-      webkitSpeechRecognition?: new () => SpeechRecognitionLike;
-    };
-    const SpeechRec = win.SpeechRecognition ?? win.webkitSpeechRecognition;
-    if (!SpeechRec) {
-      setError({ message: "Voice input is not supported in this browser. Please type your project idea." });
-      return;
-    }
-
-    const rec = new SpeechRec();
-    rec.lang = "en-US";
-    rec.interimResults = false;
-    rec.maxAlternatives = 1;
-    rec.onresult = (event) => {
-      const transcript = event.results?.[0]?.[0]?.transcript ?? "";
-      if (transcript) {
-        setDescription((prev) => (prev.trim() ? `${prev.trim()} ${transcript}` : transcript));
-      }
-    };
-    rec.onerror = () => {
-      setListening(false);
-      setError({ message: "Could not capture voice input. Please check microphone permissions." });
-    };
-    rec.onend = () => {
-      setListening(false);
-    };
-
-    recognitionRef.current = rec;
-    setListening(true);
-    rec.start();
   }
 
   async function startWebsiteDiscovery() {
@@ -1162,18 +1097,10 @@ function IntakeContent() {
                     <Paperclip className="h-3.5 w-3.5" />
                     <span>Attach</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={handleVoiceToggle}
-                    className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-4 py-2 text-[13px] font-semibold transition ${
-                      listening
-                        ? "border-rose-300 bg-rose-50 text-rose-700"
-                        : "border-slate-200/80 bg-[#f1f5f9]/85 text-[#334155] hover:bg-white hover:text-[#0B1026]"
-                    }`}
-                  >
-                    {listening ? <MicOff className="h-3.5 w-3.5 animate-pulse" /> : <Mic className="h-3.5 w-3.5" />}
-                    <span>{listening ? "Listening..." : "Voice"}</span>
-                  </button>
+                  <VoiceInputButton
+                    disabled={submitting}
+                    onTranscribed={(text) => setDescription((prev) => (prev.trim() ? `${prev.trim()} ${text}` : text))}
+                  />
                   <button
                     type="button"
                     onClick={() => setShowExamples((v) => !v)}

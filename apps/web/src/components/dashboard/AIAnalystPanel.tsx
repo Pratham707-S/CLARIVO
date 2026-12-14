@@ -12,7 +12,6 @@ import {
   MessageSquarePlus,
   Minimize2,
   MoreHorizontal,
-  Paperclip,
   Send,
   Sparkles,
   X,
@@ -253,14 +252,6 @@ export function AIAnalystPanel({
       {/* Bottom Composer */}
       <form onSubmit={handleSend} className="relative z-10 mt-3 shrink-0 pt-2">
         <div className="flex items-center gap-1.5 rounded-[12px] border border-white/90 bg-white/80 p-1.5 shadow-[0_8px_20px_-8px_rgba(37,99,235,0.16)]">
-          <button
-            type="button"
-            onClick={() => setNotice("Attach source conversations inside a project Discovery Studio.")}
-            aria-label="Attach context"
-            className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-[8px] text-[#526080] hover:bg-[#EEF2FF] hover:text-[#10152E]"
-          >
-            <Paperclip className="h-3.5 w-3.5" />
-          </button>
           <input
             type="text"
             value={message}

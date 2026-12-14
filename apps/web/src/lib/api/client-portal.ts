@@ -1,5 +1,8 @@
 import { apiRequest } from "./client";
-import type { InterviewInterpretation } from "@clarivo/contracts";
+import type {
+  ClientClarificationHistoryEntry as SharedClientClarificationHistoryEntry,
+  InterviewInterpretation,
+} from "@clarivo/contracts";
 
 export type RequirementCategory = "FUNCTIONAL" | "NON_FUNCTIONAL" | "DELIVERABLE";
 export type RequirementClassification = "CONFIRMED" | "UNCLEAR" | "MISSING" | "SUGGESTED";
@@ -17,6 +20,8 @@ export interface RequirementEvidence {
   validationStatus: "VALID" | "INVALID";
   semanticSupport: boolean;
   validationReason: string | null;
+  sourceChannel?: string;
+  sourceCreatedAt?: string;
 }
 
 export interface DependencyCandidate {
@@ -61,6 +66,8 @@ export interface InterviewTurn {
   content: string;
   sourceMessageId: string | null;
   createdAt?: string;
+  sourceChannel?: string | null;
+  sourceCreatedAt?: string | null;
 }
 
 export interface InterviewSessionView {
@@ -113,6 +120,8 @@ export interface ClientClarification {
   answer?: string | null;
   createdAt: string;
 }
+
+export type ClientClarificationHistoryEntry = SharedClientClarificationHistoryEntry;
 
 export interface BriefDraftView {
   id: string;
@@ -232,6 +241,7 @@ export interface ClientViewResponse {
   } | null;
   requirements: ClientRequirement[];
   clarifications: ClientClarification[];
+  clarificationHistory?: ClientClarificationHistoryEntry[];
   brief: (BriefDraftView & { version?: number }) | null;
   latestSharedSnapshot: BriefSnapshotView | null;
   agreement: ProjectAgreementView | null;

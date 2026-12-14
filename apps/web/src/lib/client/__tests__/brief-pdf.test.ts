@@ -30,9 +30,9 @@ describe("buildProjectBriefPdf", () => {
     const text = new TextDecoder().decode(bytes);
     expect(text.startsWith("%PDF-1.4\n")).toBe(true);
     expect(text.endsWith("%%EOF\n")).toBe(true);
-    expect(text).toContain("FINAL APPROVED PROJECT BRIEF");
+    expect(text).toContain("FINALIZED - BOTH PARTIES APPROVED");
     expect(text).toContain("FitZone Gym Management");
-    expect(text).toContain("Snapshot Version: v1");
+    expect(text).toContain("Snapshot version: v1");
     expect(text).toContain("abc123def456");
     expect(text).toContain("INR 80,000");
     expect(text).toContain("45 days");
@@ -45,7 +45,7 @@ describe("buildProjectBriefPdf", () => {
     });
 
     const text = new TextDecoder().decode(bytes);
-    expect(text).toContain("WORKING DRAFT BRIEF \\(UNAPPROVED\\)");
-    expect(text).toContain("Not decided yet.");
+    expect(text).toContain("WORKING DRAFT - NOT APPROVED");
+    expect(text).toContain("Budget: Not decided");
   });
 });

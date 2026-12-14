@@ -305,11 +305,14 @@ export interface InterviewSessionView {
 
 export const clarivoApi = {
   speech: {
-    transcribe: (audio: Blob, signal?: AbortSignal) =>
+    transcribe: (audio: Blob, signal?: AbortSignal, durationMs?: number) =>
       apiRequest<SpeechTranscriptionResponse>("/api/v1/speech/transcriptions", {
         method: "POST",
         rawBody: audio,
-        headers: { "Content-Type": audio.type },
+        headers: {
+          "Content-Type": audio.type,
+          ...(durationMs !== undefined ? { "X-Audio-Duration-Ms": String(durationMs) } : {}),
+        },
         ...(signal ? { signal } : {}),
       }),
   },

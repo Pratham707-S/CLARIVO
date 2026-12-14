@@ -193,6 +193,12 @@ describe("readiness and agreement engine", () => {
         content: { ...edited.body.brief.content, objective: "Create a contact form website for small businesses." },
       });
     expect(newerBrief.status).toBe(200);
+    const newScopeEvidence = await owner.agent
+      .post(`/api/v1/projects/${projectId}/messages`)
+      .set("x-csrf-token", owner.csrf)
+      .set("idempotency-key", `${suffix}-new-scope-evidence`)
+      .send({ content: "Create a contact form website for small businesses.", channel: "website" });
+    expect(newScopeEvidence.status).toBe(201);
     const secondSnapshot = await owner.agent
       .post(`/api/v1/projects/${projectId}/brief-snapshots`)
       .set("x-csrf-token", owner.csrf)

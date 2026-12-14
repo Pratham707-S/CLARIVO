@@ -4,7 +4,7 @@ import { serialize } from "cookie";
 import { CredentialsSchema, RegisterCredentialsSchema } from "@clarivo/contracts";
 import { loginUser, registerUser, revokeSession } from "../../application/auth.js";
 import { readCookie, clearSelectedSessionCookies, setAuthCookies, sessionCookieName } from "../cookies.js";
-import { requireAuth, requireCsrf } from "../auth.js";
+import { PORTAL_HEADER, requireAuth, requireCsrf } from "../auth.js";
 import { AppError } from "../errors.js";
 import { parseBody } from "../validation.js";
 import type { PrismaClient } from "@prisma/client";
@@ -118,7 +118,9 @@ export function authRouter(dependencies: {
         throw new AppError("LOGIN_RATE_LIMITED", "Too many login attempts. Try again later.", 429);
       }
       const body = parseBody(CredentialsSchema, request.body);
-      const user = await loginUser(dependencies.prisma, body.email, body.password);
+      const portal = request.header(PORTAL_HEADER)?.trim().toLowerCase();
+      const requiredRole = portal === "client" ? "CLIENT" : portal === "developer" ? "DEVELOPER" : undefined;
+      const user = await loginUser(dependencies.prisma, body.email, body.password, requiredRole);
       clearLoginFailures(key);
       setAuthCookies(
         response,

@@ -126,6 +126,35 @@ describe("Round 3 Sprint 01 — independent Developer & Client authentication", 
     });
     expect(badLogin.status).toBe(401);
 
+    // A role-specific sign-in must reject a valid password for the opposite
+    // account role before creating a session or setting cookies. Otherwise
+    // the follow-up /auth/me fails and the browser misleadingly reports a
+    // cookie problem; the stray opposite-role cookie can also shadow a demo
+    // session in that browser context.
+    const wrongPortalLogin = await request(app)
+      .post("/api/v1/auth/login")
+      .set("x-clarivo-portal", "client")
+      .send({ email: devEmail, password });
+    expect(wrongPortalLogin.status).toBe(403);
+    expect(wrongPortalLogin.body.error).toMatchObject({
+      code: "LOGIN_ROLE_MISMATCH",
+      details: { expectedRole: "CLIENT", actualRole: "DEVELOPER" },
+    });
+    expect(wrongPortalLogin.headers["set-cookie"]).toBeUndefined();
+
+    const correctlyRoutedLogin = await request(app)
+      .post("/api/v1/auth/login")
+      .set("x-clarivo-portal", "developer")
+      .send({ email: devEmail, password });
+    expect(correctlyRoutedLogin.status).toBe(200);
+    expect(extractCookies(correctlyRoutedLogin)).toContain("clarivo_developer_session=");
+    const verifiedDevSession = await request(app)
+      .get("/api/v1/auth/me")
+      .set("x-clarivo-portal", "developer")
+      .set("Cookie", extractCookies(correctlyRoutedLogin));
+    expect(verifiedDevSession.status).toBe(200);
+    expect(verifiedDevSession.body.user).toMatchObject({ email: devEmail, role: "DEVELOPER" });
+
     // 6. Session persistence across requests
     const clientMe = await request(app).get("/api/v1/auth/me").set("Cookie", clientCookie);
     expect(clientMe.status).toBe(200);

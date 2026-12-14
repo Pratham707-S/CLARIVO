@@ -16,6 +16,18 @@ function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
 }
 
+function assertLoginRole(actualRole: AccountRole, expectedRole: AccountRole): void {
+  if (actualRole === expectedRole) return;
+  throw new AppError(
+    "LOGIN_ROLE_MISMATCH",
+    expectedRole === "CLIENT"
+      ? "This is a Developer account. Switch to Developer sign-in to continue."
+      : "This is a Client account. Switch to Client sign-in to continue.",
+    403,
+    { expectedRole, actualRole },
+  );
+}
+
 function workspaceHandle(email: string, name: string | null): string {
   const source = (name || email.split("@")[0] || "developer")
     .toLowerCase()
@@ -63,6 +75,7 @@ export async function loginUser(
   prisma: PrismaClient,
   email: string,
   password: string,
+  requiredRole?: AccountRole,
 ): Promise<AuthUser & { token: string }> {
   const user = await prisma.user.findFirst({
     where: { email: { equals: normalizeEmail(email), mode: "insensitive" } },
@@ -70,6 +83,7 @@ export async function loginUser(
   if (!user || !(await argon2.verify(user.passwordHash, password))) {
     throw new AppError("INVALID_CREDENTIALS", "Email or password is incorrect.", 401);
   }
+  if (requiredRole) assertLoginRole(user.role, requiredRole);
   return {
     id: user.id,
     email: user.email,
@@ -91,6 +105,7 @@ export async function loginOrRegisterGoogleUser(
     if (normalizeEmail(existingByUid.email) !== email) {
       throw new AppError("FIREBASE_IDENTITY_CONFLICT", "This Google identity is linked to another account.", 409);
     }
+    assertLoginRole(existingByUid.role, requestedRole);
     return { ...toAuthUser(existingByUid), token: await createSession(prisma, existingByUid.id) };
   }
 
@@ -138,6 +153,7 @@ export async function loginOrRegisterGoogleUser(
     // A concurrent request may have created this identity. Never change its role.
     const raced = await prisma.user.findUnique({ where: { firebaseUid: identity.uid } });
     if (raced && normalizeEmail(raced.email) === email) {
+      assertLoginRole(raced.role, requestedRole);
       return { ...toAuthUser(raced), token: await createSession(prisma, raced.id) };
     }
     const emailOwner = await prisma.user.findFirst({ where: { email: { equals: email, mode: "insensitive" } } });

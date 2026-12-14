@@ -95,18 +95,15 @@ describe("Firebase identity exchange and secure account linking", () => {
   afterEach(() => vi.restoreAllMocks());
 
   it("creates Client and Developer accounts, then treats the stored account role as authoritative", async () => {
-    const { prisma, users } = makePrisma();
+    const { prisma, users, sessions } = makePrisma();
     const client = await loginOrRegisterGoogleUser(prisma, identity("google-client", "client@example.test"), "CLIENT");
     expect(client.role).toBe("CLIENT");
     const developer = await loginOrRegisterGoogleUser(prisma, identity("google-dev", "dev@example.test"), "DEVELOPER");
     expect(developer.role).toBe("DEVELOPER");
-    const secondLogin = await loginOrRegisterGoogleUser(
-      prisma,
-      identity("google-client", "client@example.test"),
-      "DEVELOPER",
-    );
-    expect(secondLogin.id).toBe(client.id);
-    expect(secondLogin.role).toBe("CLIENT");
+    await expect(
+      loginOrRegisterGoogleUser(prisma, identity("google-client", "client@example.test"), "DEVELOPER"),
+    ).rejects.toMatchObject({ code: "LOGIN_ROLE_MISMATCH", statusCode: 403 });
+    expect(sessions.size).toBe(2);
     expect(users.size).toBe(2);
   });
 
@@ -219,13 +216,17 @@ describe("Firebase identity exchange and secure account linking", () => {
   });
 
   it("prevents concurrent duplicate account creation and concurrent identity linking", async () => {
-    const { prisma, users } = makePrisma();
-    const [first, second] = await Promise.all([
+    const { prisma, users, sessions } = makePrisma();
+    const identityOutcomes = await Promise.allSettled([
       loginOrRegisterGoogleUser(prisma, identity("google-race", "race@example.test"), "CLIENT"),
       loginOrRegisterGoogleUser(prisma, identity("google-race", "race@example.test"), "DEVELOPER"),
     ]);
-    expect(first.id).toBe(second.id);
+    expect(identityOutcomes.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(identityOutcomes.filter((result) => result.status === "rejected")).toHaveLength(1);
+    const rejection = identityOutcomes.find((result) => result.status === "rejected");
+    expect(rejection).toMatchObject({ status: "rejected", reason: { code: "LOGIN_ROLE_MISMATCH" } });
     expect(users.size).toBe(1);
+    expect(sessions.size).toBe(1);
 
     const client: UserRow = {
       id: "link-race",
@@ -300,9 +301,16 @@ describe("Firebase identity exchange and secure account linking", () => {
     expect(validLink.status).toBe(200);
     expect(validLink.body.user).toMatchObject({ id: client.id, role: "CLIENT" });
 
-    const googleLogin = await request(app)
+    const wrongPortalGoogleLogin = await request(app)
       .post("/api/v1/auth/firebase")
       .send({ idToken: "valid-token", role: "DEVELOPER" });
+    expect(wrongPortalGoogleLogin.status).toBe(403);
+    expect(wrongPortalGoogleLogin.body.error.code).toBe("LOGIN_ROLE_MISMATCH");
+    expect(wrongPortalGoogleLogin.headers["set-cookie"]).toBeUndefined();
+
+    const googleLogin = await request(app)
+      .post("/api/v1/auth/firebase")
+      .send({ idToken: "valid-token", role: "CLIENT" });
     expect(googleLogin.status).toBe(200);
     expect(googleLogin.body.user.role).toBe("CLIENT");
     expect(googleLogin.headers["referrer-policy"]).toBe("no-referrer");

@@ -166,6 +166,58 @@ describe("Firebase identity exchange and secure account linking", () => {
     expect(users.get(existing.id)?.firebaseUid).toBe("google-client");
   });
 
+  it("requires an explicit authenticated relink when the Firebase project changes a user's UID", async () => {
+    const existing: UserRow = {
+      id: "existing-developer",
+      email: "developer@example.test",
+      passwordHash: "argon-hash",
+      firebaseUid: "uid-from-previous-project",
+      role: "DEVELOPER",
+      name: "Developer",
+    };
+    const { prisma, users } = makePrisma([existing]);
+
+    await expect(
+      loginOrRegisterGoogleUser(prisma, identity("uid-from-new-project", existing.email), "CLIENT"),
+    ).rejects.toMatchObject({ code: "FIREBASE_ACCOUNT_LINK_REQUIRED", statusCode: 409 });
+
+    await expect(
+      linkGoogleIdentity(prisma, existing.id, identity("uid-from-new-project", "attacker@example.test")),
+    ).rejects.toMatchObject({ code: "FIREBASE_LINK_EMAIL_MISMATCH", statusCode: 403 });
+
+    const linked = await linkGoogleIdentity(prisma, existing.id, identity("uid-from-new-project", existing.email));
+    expect(linked).toMatchObject({ id: existing.id, role: "DEVELOPER" });
+    expect(users.get(existing.id)?.firebaseUid).toBe("uid-from-new-project");
+    await expect(
+      loginOrRegisterGoogleUser(prisma, identity("uid-from-previous-project", existing.email), "CLIENT"),
+    ).rejects.toMatchObject({ code: "FIREBASE_ACCOUNT_LINK_REQUIRED", statusCode: 409 });
+  });
+
+  it("does not relink a Google identity already owned by another CLARIVO account", async () => {
+    const current: UserRow = {
+      id: "current-user",
+      email: "current@example.test",
+      passwordHash: "hash-a",
+      firebaseUid: "old-current-uid",
+      role: "CLIENT",
+      name: null,
+    };
+    const other: UserRow = {
+      id: "other-user",
+      email: "other@example.test",
+      passwordHash: "hash-b",
+      firebaseUid: "uid-owned-elsewhere",
+      role: "DEVELOPER",
+      name: null,
+    };
+    const { prisma, users } = makePrisma([current, other]);
+    await expect(
+      linkGoogleIdentity(prisma, current.id, identity("uid-owned-elsewhere", current.email)),
+    ).rejects.toMatchObject({ code: "FIREBASE_IDENTITY_CONFLICT", statusCode: 409 });
+    expect(users.get(current.id)?.firebaseUid).toBe("old-current-uid");
+    expect(users.get(other.id)?.firebaseUid).toBe("uid-owned-elsewhere");
+  });
+
   it("prevents concurrent duplicate account creation and concurrent identity linking", async () => {
     const { prisma, users } = makePrisma();
     const [first, second] = await Promise.all([

@@ -97,7 +97,11 @@ export async function loginOrRegisterGoogleUser(
   const existingByEmail = await prisma.user.findFirst({ where: { email: { equals: email, mode: "insensitive" } } });
   if (existingByEmail) {
     if (existingByEmail.firebaseUid) {
-      throw new AppError("FIREBASE_IDENTITY_CONFLICT", "This email is linked to a different Google identity.", 409);
+      throw new AppError(
+        "FIREBASE_ACCOUNT_LINK_REQUIRED",
+        "This account is linked to an earlier Google sign-in. Sign in with your CLARIVO password, then explicitly relink Google.",
+        409,
+      );
     }
     throw new AppError(
       "FIREBASE_ACCOUNT_LINK_REQUIRED",
@@ -160,12 +164,14 @@ export async function linkGoogleIdentity(
     throw new AppError("FIREBASE_LINK_EMAIL_MISMATCH", "Use a Google account with the same verified email.", 403);
   }
   if (account.firebaseUid === identity.uid) return toAuthUser(account);
-  if (account.firebaseUid) {
-    throw new AppError("FIREBASE_IDENTITY_ALREADY_LINKED", "A Google account is already linked to this account.", 409);
-  }
   try {
     const changed = await prisma.user.updateMany({
-      where: { id: account.id, firebaseUid: null },
+      // The caller must already hold this account's role-scoped session and
+      // the new Google identity must have the same verified email. Compare
+      // against the exact previous mapping so concurrent relinks cannot
+      // overwrite one another; the unique firebaseUid constraint also keeps
+      // an identity from moving between CLARIVO accounts.
+      where: { id: account.id, firebaseUid: account.firebaseUid },
       data: { firebaseUid: identity.uid },
     });
     if (changed.count !== 1) {

@@ -27,5 +27,13 @@ services:
         value: gemini-3.5-flash-lite
       - key: DATABASE_URL
         sync: false
+      - key: FIREBASE_WEB_API_KEY
+        sync: false
+      - key: FIREBASE_AUTH_DOMAIN
+        sync: false
+      - key: FIREBASE_PROJECT_ID
+        sync: false
+      - key: FIREBASE_SERVICE_ACCOUNT_JSON
+        sync: false
       - key: GEMINI_API_KEY
         sync: false

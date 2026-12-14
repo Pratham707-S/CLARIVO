@@ -51,38 +51,92 @@ export async function loginWithFirebaseIdentity(
   const normalizedEmail = normalizeEmail(identity.email);
   let user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
   if (user) {
-    if (user.firebaseUid && user.firebaseUid !== identity.uid) {
-      throw new AppError("FIREBASE_IDENTITY_CONFLICT", "This email is linked to another Firebase identity.", 409);
-    }
     if (!user.firebaseUid) {
-      try {
-        user = await prisma.user.update({ where: { id: user.id }, data: { firebaseUid: identity.uid } });
-      } catch (error) {
-        if (isUniqueConstraint(error)) throw new AppError("FIREBASE_IDENTITY_CONFLICT", "This Firebase identity is already linked to another account.", 409);
-        throw error;
-      }
+      throw new AppError(
+        "ACCOUNT_LINKING_REQUIRED",
+        "This email already has a CLARIVO account. Sign in to that account before linking Google sign-in.",
+        409,
+      );
+    }
+    if (user.firebaseUid !== identity.uid) {
+      throw new AppError("FIREBASE_IDENTITY_CONFLICT", "This email is linked to another Firebase identity.", 409);
     }
   } else {
     try {
-      user = await prisma.user.create({ data: { email: normalizedEmail, passwordHash: await argon2.hash(randomBytes(32).toString("base64url")), firebaseUid: identity.uid } });
+      user = await prisma.user.create({
+        data: {
+          email: normalizedEmail,
+          passwordHash: await argon2.hash(randomBytes(32).toString("base64url")),
+          firebaseUid: identity.uid,
+        },
+      });
     } catch (error) {
       if (!isUniqueConstraint(error)) throw error;
       user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
-      if (!user) throw error;
+      if (!user) {
+        throw new AppError(
+          "FIREBASE_IDENTITY_CONFLICT",
+          "This Firebase identity is already linked to another account.",
+          409,
+        );
+      }
       if (user.firebaseUid && user.firebaseUid !== identity.uid) {
         throw new AppError("FIREBASE_IDENTITY_CONFLICT", "This email is linked to another Firebase identity.", 409);
       }
       if (!user.firebaseUid) {
-        try {
-          user = await prisma.user.update({ where: { id: user.id }, data: { firebaseUid: identity.uid } });
-        } catch (updateError) {
-          if (isUniqueConstraint(updateError)) throw new AppError("FIREBASE_IDENTITY_CONFLICT", "This Firebase identity is already linked to another account.", 409);
-          throw updateError;
-        }
+        throw new AppError(
+          "ACCOUNT_LINKING_REQUIRED",
+          "This email already has a CLARIVO account. Sign in to that account before linking Google sign-in.",
+          409,
+        );
       }
+      if (user.firebaseUid !== identity.uid)
+        throw new AppError("FIREBASE_IDENTITY_CONFLICT", "This email is linked to another Firebase identity.", 409);
     }
   }
   return { id: user.id, email: user.email, token: await createSession(prisma, user.id) };
+}
+
+/** Link a verified Firebase identity only after the user proves control of the existing CLARIVO session. */
+export async function linkFirebaseIdentity(
+  prisma: PrismaClient,
+  userId: string,
+  identity: { uid: string; email: string },
+): Promise<void> {
+  const normalizedEmail = normalizeEmail(identity.email);
+  const user = await prisma.user.findUnique({ where: { id: userId } });
+  if (!user) throw new AppError("UNAUTHENTICATED", "Authentication is required.", 401);
+  if (user.email !== normalizedEmail) {
+    throw new AppError(
+      "FIREBASE_EMAIL_MISMATCH",
+      "The verified Google email must match your signed-in CLARIVO account.",
+      409,
+    );
+  }
+  if (user.firebaseUid === identity.uid) return;
+  if (user.firebaseUid)
+    throw new AppError(
+      "FIREBASE_IDENTITY_CONFLICT",
+      "This account is already linked to another Firebase identity.",
+      409,
+    );
+  try {
+    const result = await prisma.user.updateMany({
+      where: { id: userId, firebaseUid: null },
+      data: { firebaseUid: identity.uid },
+    });
+    if (result.count !== 1)
+      throw new AppError("FIREBASE_IDENTITY_CONFLICT", "This Firebase identity could not be linked safely.", 409);
+  } catch (error) {
+    if (error instanceof AppError) throw error;
+    if (isUniqueConstraint(error))
+      throw new AppError(
+        "FIREBASE_IDENTITY_CONFLICT",
+        "This Firebase identity is already linked to another account.",
+        409,
+      );
+    throw error;
+  }
 }
 
 export async function getUserBySession(prisma: PrismaClient, token: string | undefined): Promise<AuthUser | undefined> {

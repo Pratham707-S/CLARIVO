@@ -1,7 +1,13 @@
 import { randomBytes } from "node:crypto";
 import { Router } from "express";
 import { CredentialsSchema } from "@clarivo/contracts";
-import { loginUser, loginWithFirebaseIdentity, registerUser, revokeSession } from "../../application/auth.js";
+import {
+  linkFirebaseIdentity,
+  loginUser,
+  loginWithFirebaseIdentity,
+  registerUser,
+  revokeSession,
+} from "../../application/auth.js";
 import { readCookie, sessionCookieName, clearAuthCookies, setAuthCookies } from "../cookies.js";
 import { requireAuth, requireCsrf } from "../auth.js";
 import { AppError } from "../errors.js";
@@ -11,8 +17,14 @@ import { assertLoginAllowed, clearLoginFailures, recordLoginFailure } from "../l
 import type { Env } from "../../config/env.js";
 import { getFirebaseClientConfig, verifyFirebaseIdToken } from "../../integrations/firebase.js";
 
-export function authRouter(dependencies: { prisma: PrismaClient; secureCookies: boolean; env: Env }): Router {
+export function authRouter(dependencies: {
+  prisma: PrismaClient;
+  secureCookies: boolean;
+  env: Env;
+  verifyFirebase?: typeof verifyFirebaseIdToken;
+}): Router {
   const router = Router();
+  const verifyIdentity = dependencies.verifyFirebase ?? verifyFirebaseIdToken;
 
   router.get("/api/v1/auth/firebase/config", (_request, response, next) => {
     try {
@@ -61,10 +73,25 @@ export function authRouter(dependencies: { prisma: PrismaClient; secureCookies: 
       if (typeof token !== "string" || token.length < 20 || token.length > 10000) {
         throw new AppError("INVALID_FIREBASE_TOKEN", "A valid Firebase ID token is required.", 400);
       }
-      const identity = await verifyFirebaseIdToken(dependencies.env, token);
+      const identity = await verifyIdentity(dependencies.env, token);
       const user = await loginWithFirebaseIdentity(dependencies.prisma, identity);
       setAuthCookies(response, user.token, randomBytes(32).toString("base64url"), dependencies.secureCookies);
       response.json({ user: { id: user.id, email: user.email } });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post("/api/v1/auth/firebase/link", requireAuth(), requireCsrf, async (request, response, next) => {
+    try {
+      if (!request.user) throw new AppError("UNAUTHENTICATED", "Authentication is required.", 401);
+      const token = request.body?.idToken;
+      if (typeof token !== "string" || token.length < 20 || token.length > 10000) {
+        throw new AppError("INVALID_FIREBASE_TOKEN", "A valid Firebase ID token is required.", 400);
+      }
+      const identity = await verifyIdentity(dependencies.env, token);
+      await linkFirebaseIdentity(dependencies.prisma, request.user.id, identity);
+      response.status(204).send();
     } catch (error) {
       next(error);
     }

@@ -17,7 +17,13 @@ interface AuthFormCardProps {
 }
 
 function getSafeRedirectTarget(rawNext: string | null): string {
-  if (!rawNext || !rawNext.startsWith("/") || rawNext.startsWith("//")) {
+  if (
+    !rawNext ||
+    !rawNext.startsWith("/") ||
+    rawNext.startsWith("//") ||
+    rawNext.includes("\\") ||
+    [...rawNext].some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127)
+  ) {
     return "/dashboard";
   }
   return rawNext;
@@ -48,15 +54,29 @@ export function AuthFormCard({ mode }: AuthFormCardProps) {
       const app = existingApp ?? initializeApp(firebaseConfig, "clarivo-auth");
       const result = await signInWithPopup(getAuth(app), new GoogleAuthProvider());
       const idToken = await result.user.getIdToken();
-      await clarivoApi.auth.firebase(idToken);
+      let hasExistingSession = false;
+      try {
+        await clarivoApi.auth.me();
+        hasExistingSession = true;
+      } catch (sessionError) {
+        if (!(sessionError instanceof ClarivoApiError) || sessionError.status !== 401) throw sessionError;
+      }
+      if (hasExistingSession) await clarivoApi.auth.linkFirebase(idToken);
+      else await clarivoApi.auth.firebase(idToken);
       await clarivoApi.auth.me();
       router.push(safeNext);
       router.refresh();
     } catch (err) {
       if (err instanceof ClarivoApiError) {
-        setError(err.message);
+        setError(
+          err.code === "ACCOUNT_LINKING_REQUIRED"
+            ? "An account already exists with this email. Sign in with your password first, then use Continue with Google to securely link it."
+            : err.message,
+        );
       } else if (err instanceof Error && "code" in err && err.code === "auth/unauthorized-domain") {
-        setError("This site is not authorized for Firebase sign-in. Add localhost to Firebase Authentication’s authorized domains.");
+        setError(
+          "This site is not authorized for Firebase sign-in. Add localhost to Firebase Authentication’s authorized domains.",
+        );
       } else if (err instanceof Error && "code" in err && err.code === "auth/popup-closed-by-user") {
         setError("Google sign-in was cancelled. You can try again when ready.");
       } else {
@@ -170,7 +190,12 @@ export function AuthFormCard({ mode }: AuthFormCardProps) {
           </p>
 
           <form onSubmit={handleSubmit} noValidate className="mt-6 space-y-4">
-            <button type="button" onClick={handleGoogleSignIn} disabled={submitting} className="w-full rounded-full border border-[#d4d9e8] bg-white/90 px-5 py-3 text-sm font-semibold text-[#10152E] transition hover:bg-white disabled:opacity-60">
+            <button
+              type="button"
+              onClick={handleGoogleSignIn}
+              disabled={submitting}
+              className="w-full rounded-full border border-[#d4d9e8] bg-white/90 px-5 py-3 text-sm font-semibold text-[#10152E] transition hover:bg-white disabled:opacity-60"
+            >
               Continue with Google
             </button>
             <p className="text-center text-xs text-[#526080]">or use email and password</p>

@@ -291,6 +291,11 @@ export const clarivoApi = {
         body: { idToken },
         includeCsrf: false,
       }),
+    linkFirebase: (idToken: string) =>
+      apiRequest<void>("/api/v1/auth/firebase/link", {
+        method: "POST",
+        body: { idToken },
+      }),
     register: (input: CredentialsInput) =>
       apiRequest<AuthResponse>("/api/v1/auth/register", {
         method: "POST",

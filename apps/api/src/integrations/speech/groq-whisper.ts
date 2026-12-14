@@ -12,7 +12,9 @@ export class GroqWhisperProvider implements SpeechToTextProvider {
   }) {
     if (!this.env.GROQ_API_KEY) throw new SpeechProviderError("NOT_CONFIGURED");
     const form = new FormData();
-    form.append("model", this.env.GROQ_STT_MODEL);
+    const useAccuracyModel =
+      ["hindi", "hinglish", "marathi"].includes(input.language) && this.env.GROQ_STT_MODEL === "whisper-large-v3-turbo";
+    form.append("model", useAccuracyModel ? "whisper-large-v3" : this.env.GROQ_STT_MODEL);
     form.append("response_format", "verbose_json");
     const whisperLanguage = {
       auto: undefined,
@@ -24,13 +26,14 @@ export class GroqWhisperProvider implements SpeechToTextProvider {
     if (whisperLanguage) form.append("language", whisperLanguage);
     const prompt = {
       auto: undefined,
-      english: "Transcribe the spoken English accurately in English. Preserve names, technical terms, and numbers.",
+      english:
+        "Transcribe the speaker's natural Indian English exactly as spoken. Preserve Indian names, technical terms, numbers, currency amounts, and code-switched words. Do not translate, summarize, or add words.",
       hindi:
-        "Transcribe the spoken Hindi in Devanagari script. Preserve names, technical terms, and numbers as spoken.",
+        "Transcribe spoken Hindi in Devanagari, retaining naturally spoken English words in English script. Preserve names, technical terms, numbers, and currency amounts. Do not translate, summarize, or add words.",
       hinglish:
-        "Transcribe Hindi mixed with English as Hinglish using Latin/Roman letters for Hindi words. Never use Urdu/Arabic or Devanagari script. Keep English technical terms, names, and numbers unchanged. Do not translate or summarize.",
+        "Transcribe natural Indian Hindi-English code-switching as spoken Hinglish. Write Hindi words in Latin/Roman letters; never use Urdu/Arabic or Devanagari script. Keep English words, technical terms, names, numbers, and currency amounts unchanged. Preserve the speaker's wording; do not translate, summarize, correct intent, or add words. If a word is unclear, do not guess it.",
       marathi:
-        "Transcribe the spoken Marathi in Devanagari script. Preserve names, technical terms, and numbers as spoken.",
+        "Transcribe spoken Marathi in Devanagari, retaining naturally spoken English words in English script. Preserve names, technical terms, numbers, and currency amounts. Do not translate, summarize, or add words.",
     }[input.language];
     if (prompt) form.append("prompt", prompt);
     const extension =
@@ -67,9 +70,17 @@ export class GroqWhisperProvider implements SpeechToTextProvider {
     if (typeof record.text !== "string" || !record.text.trim())
       return { text: "", ...(typeof record.language === "string" ? { language: record.language } : {}) };
     return {
-      text: record.text.trim(),
+      text: normalizeTranscriptFormatting(record.text),
       ...(typeof record.language === "string" ? { language: record.language } : {}),
       ...(typeof record.duration === "number" ? { durationSeconds: record.duration } : {}),
     };
   }
+}
+
+function normalizeTranscriptFormatting(text: string): string {
+  return text
+    .trim()
+    .replace(/\s+/g, " ")
+    .replace(/\s+([,.;?!])/g, "$1")
+    .replace(/([,;!?])\1+/g, "$1");
 }

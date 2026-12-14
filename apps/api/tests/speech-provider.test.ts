@@ -5,17 +5,23 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe("Groq Whisper provider", () => {
   it.each([
-    ["english", "en", /English/, "The English words stay unchanged."],
-    ["hindi", "hi", /Devanagari/, "मुझे एक वेबसाइट चाहिए"],
-    ["hinglish", "hi", /Latin\/Roman.*Never use Urdu\/Arabic or Devanagari/s, "mujhe ek website chahiye"],
-    ["marathi", "mr", /Marathi.*Devanagari/, "मला एक वेबसाइट हवी आहे"],
-    ["auto", null, null, "A website please"],
+    ["english", "en", "whisper-large-v3-turbo", /English/, "The English words stay unchanged."],
+    ["hindi", "hi", "whisper-large-v3", /Devanagari/, "मुझे एक वेबसाइट चाहिए"],
+    [
+      "hinglish",
+      "hi",
+      "whisper-large-v3",
+      /Latin\/Roman.*never use Urdu\/Arabic or Devanagari/is,
+      "mujhe ek website chahiye",
+    ],
+    ["marathi", "mr", "whisper-large-v3", /Marathi.*Devanagari/, "मला एक वेबसाइट हवी आहे"],
+    ["auto", null, "whisper-large-v3-turbo", null, "A website please"],
   ] as const)(
     "uses the %s language hint and script prompt",
-    async (language, whisperLanguage, promptPattern, transcript) => {
+    async (language, whisperLanguage, model, promptPattern, transcript) => {
       const fetchMock = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
         const form = init?.body as FormData;
-        expect(form.get("model")).toBe("whisper-large-v3-turbo");
+        expect(form.get("model")).toBe(model);
         expect(form.get("language")).toBe(whisperLanguage);
         if (promptPattern) expect(form.get("prompt")).toMatch(promptPattern);
         else expect(form.has("prompt")).toBe(false);
@@ -43,4 +49,28 @@ describe("Groq Whisper provider", () => {
       expect(fetchMock).toHaveBeenCalledOnce();
     },
   );
+
+  it("normalizes only whitespace and obvious repeated punctuation in provider output", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ text: "  Need   a website  !!  Budget is ₹50,000.  " }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+      ),
+    );
+    const provider = new GroqWhisperProvider({
+      GROQ_API_KEY: "test-only-key",
+      GROQ_STT_MODEL: "whisper-large-v3-turbo",
+    });
+    const result = await provider.transcribe({
+      audio: Buffer.from("audio"),
+      mimeType: "audio/webm",
+      signal: new AbortController().signal,
+      language: "english",
+    });
+    expect(result.text).toBe("Need a website! Budget is ₹50,000.");
+  });
 });

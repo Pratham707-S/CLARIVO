@@ -3,6 +3,11 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 
+const optionalPositiveInteger = z.preprocess(
+  (value) => (value === "" || value === undefined ? undefined : value),
+  z.coerce.number().int().positive().optional(),
+);
+
 // The API can be started from the repository root or apps/api. Always load the
 // repository .env explicitly; dotenv's cwd-only default made local credentials
 // disappear when the package script was invoked directly.
@@ -37,6 +42,15 @@ const EnvSchema = z.object({
   TELEGRAM_POLL_TIMEOUT_SEC: z.coerce.number().int().min(1).max(30).default(10),
   TELEGRAM_POLL_INTERVAL_MS: z.coerce.number().int().min(100).max(30000).default(1000),
   CORS_ORIGINS: z.string().default(""),
+  RAZORPAY_MODE: z.enum(["disabled", "test"]).default("disabled"),
+  RAZORPAY_KEY_ID: z.string().optional(),
+  RAZORPAY_KEY_SECRET: z.string().optional(),
+  RAZORPAY_WEBHOOK_SECRET: z.string().optional(),
+  RAZORPAY_TEST_CURRENCY: z.string().regex(/^[A-Z]{3}$/).default("INR"),
+  RAZORPAY_TEST_FREELANCER_MONTHLY_AMOUNT_SUBUNITS: optionalPositiveInteger,
+  RAZORPAY_TEST_FREELANCER_YEARLY_AMOUNT_SUBUNITS: optionalPositiveInteger,
+  RAZORPAY_TEST_AGENCY_MONTHLY_AMOUNT_SUBUNITS: optionalPositiveInteger,
+  RAZORPAY_TEST_AGENCY_YEARLY_AMOUNT_SUBUNITS: optionalPositiveInteger,
 });
 
 export type Env = z.infer<typeof EnvSchema>;

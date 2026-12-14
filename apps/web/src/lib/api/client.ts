@@ -65,6 +65,15 @@ export async function apiRequest<TResponse>(path: string, options: ApiRequestOpt
   }
 
   let portalCsrfCookieName = CSRF_COOKIE_NAME;
+  if (headers["X-Clarivo-Portal"] === "developer") {
+    portalCsrfCookieName = readBrowserCookie(REAL_DEV_CSRF_COOKIE_NAME)
+      ? REAL_DEV_CSRF_COOKIE_NAME
+      : DEMO_DEV_CSRF_COOKIE_NAME;
+  } else if (headers["X-Clarivo-Portal"] === "client") {
+    portalCsrfCookieName = readBrowserCookie(REAL_CLIENT_CSRF_COOKIE_NAME)
+      ? REAL_CLIENT_CSRF_COOKIE_NAME
+      : DEMO_CLIENT_CSRF_COOKIE_NAME;
+  }
   if (typeof window !== "undefined") {
     const pathname = window.location.pathname;
     const search = new URLSearchParams(window.location.search);

@@ -25,6 +25,7 @@ import { executionPlanningRouter } from "./http/routes/execution-planning.js";
 import { speechRouter } from "./http/routes/speech.js";
 import { GroqWhisperProvider } from "./integrations/speech/groq-whisper.js";
 import type { SpeechToTextProvider } from "./integrations/speech/provider.js";
+import { billingRouter } from "./http/routes/billing.js";
 
 export function createApp(
   options: {
@@ -49,6 +50,7 @@ export function createApp(
   app.disable("x-powered-by");
   app.set("trust proxy", env.TRUST_PROXY === "true");
   app.use(requestId);
+  app.use("/api/v1/billing/webhook", express.raw({ type: "application/json", limit: "64kb" }));
   app.use(express.json({ limit: "256kb" }));
   const origins = env.CORS_ORIGINS.split(",")
     .map((origin) => origin.trim())
@@ -71,6 +73,7 @@ export function createApp(
   app.use(healthRouter({ prisma }));
   app.use(demoRouter({ prisma, secureCookies: env.NODE_ENV === "production" }));
   app.use(authRouter({ prisma, secureCookies: env.NODE_ENV === "production" }));
+  app.use(billingRouter({ prisma, env }));
   app.use(speechRouter({ prisma, provider: speechProvider, timeoutMs: env.GROQ_STT_TIMEOUT_MS }));
   app.use(invitationsRouter({ prisma, secureCookies: env.NODE_ENV === "production" }));
   app.use(

@@ -64,6 +64,40 @@ export interface ProjectListResponse {
 }
 
 export type ProjectPortal = "developer" | "client";
+export type BillingCycle = "MONTHLY" | "YEARLY";
+export type BillingPlanId = "freelancer" | "agency";
+
+export interface BillingPlanOption {
+  planId: BillingPlanId;
+  planName: string;
+  billingCycle: BillingCycle;
+  available: boolean;
+  amountSubunits: number | null;
+  currency: string | null;
+}
+
+export interface BillingOrderResult {
+  orderId: string;
+  razorpayOrderId: string;
+  amount: number;
+  currency: string;
+  keyId: string;
+  status: string;
+}
+
+export interface BillingVerificationInput {
+  localOrderId: string;
+  razorpayOrderId: string;
+  razorpayPaymentId: string;
+  razorpaySignature: string;
+}
+
+export interface BillingStatusResult {
+  orderId: string;
+  status: "pending" | "authorized" | "failed" | "captured" | "refunded";
+  subscriptionActivated: boolean;
+  retryable: boolean;
+}
 
 export interface ProjectInvitation {
   email: string;
@@ -305,6 +339,28 @@ export interface InterviewSessionView {
 }
 
 export const clarivoApi = {
+  billing: {
+    plans: (signal?: AbortSignal) =>
+      apiRequest<{ plans: BillingPlanOption[] }>("/api/v1/billing/plans", signal ? { signal } : {}),
+    createOrder: (planId: BillingPlanId, billingCycle: BillingCycle, idempotencyKey: string) =>
+      apiRequest<BillingOrderResult>("/api/v1/billing/orders", {
+        method: "POST",
+        body: { planId, billingCycle },
+        idempotencyKey,
+        headers: { "X-Clarivo-Portal": "developer" },
+      }),
+    verifyPayment: (input: BillingVerificationInput) =>
+      apiRequest<BillingStatusResult>("/api/v1/billing/verify", {
+        method: "POST",
+        body: input,
+        headers: { "X-Clarivo-Portal": "developer" },
+      }),
+    orderStatus: (orderId: string, signal?: AbortSignal) =>
+      apiRequest<BillingStatusResult>(`/api/v1/billing/orders/${encodeURIComponent(orderId)}/status`, {
+        headers: { "X-Clarivo-Portal": "developer" },
+        ...(signal ? { signal } : {}),
+      }),
+  },
   speech: {
     transcribe: (
       audio: Blob,

@@ -1,4 +1,4 @@
-import type { BillingStatusResult, BillingVerificationInput } from "@/lib/api/endpoints";
+import type { BillingCycle, BillingPlanId, BillingStatusResult, BillingVerificationInput } from "@/lib/api/endpoints";
 
 export interface RazorpayCheckoutCallback {
   razorpay_order_id?: unknown;
@@ -8,6 +8,26 @@ export interface RazorpayCheckoutCallback {
 }
 
 export type CheckoutOutcome = "success" | "pending" | "failed";
+
+export interface CheckoutIntent {
+  planId: BillingPlanId;
+  billingCycle: BillingCycle;
+}
+
+export function checkoutIntentFromSearch(search: string): CheckoutIntent | null {
+  const params = new URLSearchParams(search);
+  const planId = params.get("checkout");
+  const billingCycle = params.get("cycle");
+  if ((planId !== "freelancer" && planId !== "agency") || (billingCycle !== "MONTHLY" && billingCycle !== "YEARLY")) {
+    return null;
+  }
+  return { planId, billingCycle };
+}
+
+export function developerLoginPathForCheckout(planId: BillingPlanId, billingCycle: BillingCycle): string {
+  const returnPath = `/pricing?checkout=${planId}&cycle=${billingCycle}`;
+  return `/login?role=developer&next=${encodeURIComponent(returnPath)}`;
+}
 
 /**
  * Only forward identifiers and signature from Checkout. Never use its

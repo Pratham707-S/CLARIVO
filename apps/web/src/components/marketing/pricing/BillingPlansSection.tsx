@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { LoaderCircle } from "lucide-react";
 import {
   type BillingCycle,
@@ -14,7 +14,9 @@ import {
 import { ClarivoApiError } from "@/lib/api/errors";
 import {
   checkoutOutcome,
+  developerLoginPathForCheckout,
   toBillingVerificationInput,
+  type CheckoutIntent,
   type RazorpayCheckoutCallback,
 } from "@/lib/billing/checkout-state";
 
@@ -30,11 +32,20 @@ interface CheckoutOptions {
 }
 interface CheckoutInstance {
   open(): void;
+  on?(event: "payment.failed", callback: () => void): void;
 }
 type CheckoutConstructor = new (options: CheckoutOptions) => CheckoutInstance;
 type CheckoutWindow = Window & { Razorpay?: CheckoutConstructor };
 
 let checkoutScript: Promise<CheckoutConstructor> | undefined;
+
+interface BillingPlansSectionProps {
+  checkoutRequest: (CheckoutIntent & { id: string }) | null;
+  onPlansLoaded: (plans: BillingPlanOption[]) => void;
+  onPlansFailed: () => void;
+  cycle: BillingCycle;
+  onCycleChange: (cycle: BillingCycle) => void;
+}
 
 function loadCheckout(): Promise<CheckoutConstructor> {
   const browser = window as CheckoutWindow;
@@ -84,9 +95,14 @@ function formatPrice(plan: BillingPlanOption): string {
   }
 }
 
-export function BillingPlansSection() {
+export function BillingPlansSection({
+  checkoutRequest,
+  onPlansLoaded,
+  onPlansFailed,
+  cycle,
+  onCycleChange,
+}: BillingPlansSectionProps) {
   const [plans, setPlans] = useState<BillingPlanOption[]>([]);
-  const [cycle, setCycle] = useState<BillingCycle>("MONTHLY");
   const [selected, setSelected] = useState<BillingPlanId | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -94,6 +110,7 @@ export function BillingPlansSection() {
   const [message, setMessage] = useState("");
   const [messageType, setMessageType] = useState<"info" | "success" | "error">("info");
   const [catalogFailed, setCatalogFailed] = useState(false);
+  const handledCheckoutRequestId = useRef<string | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -102,15 +119,19 @@ export function BillingPlansSection() {
       .then(({ plans: serverPlans }) => {
         setPlans(serverPlans);
         setSelected(serverPlans[0]?.planId ?? null);
+        onPlansLoaded(serverPlans);
       })
       .catch(() => {
-        if (!controller.signal.aborted) setCatalogFailed(true);
+        if (!controller.signal.aborted) {
+          setCatalogFailed(true);
+          onPlansFailed();
+        }
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, []);
+  }, [onPlansFailed, onPlansLoaded]);
 
   const choices = useMemo(() => {
     const ids = new Set<BillingPlanId>();
@@ -137,7 +158,7 @@ export function BillingPlansSection() {
     return state;
   }
 
-  async function checkStatus(orderId: string) {
+  async function checkStatus(orderId: string, checkoutWasClosed = false) {
     setLocalOrderId(orderId);
     for (let attempt = 0; attempt < 4; attempt += 1) {
       try {
@@ -153,6 +174,10 @@ export function BillingPlansSection() {
       if (attempt < 3) await new Promise((resolve) => window.setTimeout(resolve, 1200));
     }
     setBusy(false);
+    if (checkoutWasClosed) {
+      setMessageType("info");
+      setMessage("Checkout was closed. Payment is not confirmed yet; no subscription was activated.");
+    }
   }
 
   async function verifyCallback(order: BillingOrderResult, callback: RazorpayCheckoutCallback) {
@@ -170,13 +195,29 @@ export function BillingPlansSection() {
     }
   }
 
-  async function startCheckout() {
-    if (!selected || !available || busy) return;
+  async function startCheckout(planId = selected, billingCycle = cycle) {
+    const selectedOffer = plans.find((plan) => plan.planId === planId && plan.billingCycle === billingCycle);
+    if (
+      !planId ||
+      !selectedOffer?.available ||
+      selectedOffer.amountSubunits === null ||
+      !selectedOffer.currency ||
+      busy
+    ) {
+      return;
+    }
     setBusy(true);
     setLocalOrderId("");
     setMessage("");
     try {
-      const order = await clarivoApi.billing.createOrder(selected, cycle, crypto.randomUUID());
+      const order = await clarivoApi.billing.createOrder(planId, billingCycle, crypto.randomUUID());
+      if (order.amount !== selectedOffer.amountSubunits || order.currency !== selectedOffer.currency) {
+        throw new ClarivoApiError({
+          code: "BILLING_ORDER_PRICE_MISMATCH",
+          message: "The checkout amount changed. No payment was started; reload the plan prices and retry.",
+          status: 409,
+        });
+      }
       setLocalOrderId(order.orderId);
       const Razorpay = await loadCheckout();
       const checkout = new Razorpay({
@@ -184,32 +225,56 @@ export function BillingPlansSection() {
         amount: order.amount,
         currency: order.currency,
         name: "CLARIVO",
-        description: offer?.planName + " " + cycle.toLowerCase() + " plan",
+        description: selectedOffer.planName + " " + billingCycle.toLowerCase() + " plan",
         order_id: order.razorpayOrderId,
         handler: (callback) => {
           void verifyCallback(order, callback);
         },
-        modal: {
-          ondismiss: () => {
-            void checkStatus(order.orderId);
-          },
-        },
+        modal: { ondismiss: () => void checkStatus(order.orderId, true) },
       });
+      checkout.on?.("payment.failed", () => void checkStatus(order.orderId));
       setMessageType("info");
       setMessage("Complete payment in Razorpay Checkout. CLARIVO will verify it before activating your plan.");
       checkout.open();
     } catch (error) {
       setBusy(false);
-      setMessageType(error instanceof ClarivoApiError && error.status === 401 ? "error" : "info");
+      if (error instanceof ClarivoApiError && error.status === 401) {
+        window.location.assign(developerLoginPathForCheckout(planId, billingCycle));
+        return;
+      }
+      setMessageType("error");
       setMessage(
-        error instanceof ClarivoApiError && error.status === 401
-          ? "Sign in before starting checkout."
+        error instanceof ClarivoApiError && error.code === "BILLING_ROLE_NOT_ALLOWED"
+          ? "Paid plans are for registered Developer accounts. Client accounts stay free, and Judge Demo remains unrestricted."
           : error instanceof ClarivoApiError && error.code === "BILLING_PLAN_NOT_CONFIGURED"
-            ? "Checkout is unavailable until approved plan prices are configured."
-            : "Checkout could not be started. No subscription was activated.",
+            ? "Checkout is unavailable until test credentials and an explicit test amount are configured. No payment was started."
+            : error instanceof ClarivoApiError && error.code === "BILLING_ORDER_PRICE_MISMATCH"
+              ? error.message
+              : "Checkout could not be started. No subscription was activated.",
       );
     }
   }
+
+  useEffect(() => {
+    if (!checkoutRequest || loading || handledCheckoutRequestId.current === checkoutRequest.id) return;
+    handledCheckoutRequestId.current = checkoutRequest.id;
+    setSelected(checkoutRequest.planId);
+    const target = document.getElementById("pricing");
+    target?.scrollIntoView({ behavior: "smooth", block: "center" });
+    const requestedOffer = plans.find(
+      (plan) => plan.planId === checkoutRequest.planId && plan.billingCycle === checkoutRequest.billingCycle,
+    );
+    if (!requestedOffer?.available || requestedOffer.amountSubunits === null || !requestedOffer.currency) {
+      setMessageType("error");
+      setMessage(
+        catalogFailed
+          ? "Plan availability could not be loaded. Test checkout is disabled."
+          : "This plan has no configured Razorpay test amount. No payment was started.",
+      );
+      return;
+    }
+    void startCheckout(checkoutRequest.planId, checkoutRequest.billingCycle);
+  }, [checkoutRequest, loading, plans, catalogFailed]);
 
   return (
     <section
@@ -238,7 +303,7 @@ export function BillingPlansSection() {
               key={item}
               type="button"
               aria-pressed={cycle === item}
-              onClick={() => setCycle(item)}
+              onClick={() => onCycleChange(item)}
               className={
                 "rounded-md px-4 py-2 text-sm font-semibold " +
                 (cycle === item ? "bg-slate-900 text-white" : "text-slate-600")
@@ -304,11 +369,11 @@ export function BillingPlansSection() {
               className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:bg-slate-400"
             >
               {busy ? <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" /> : null}
-              Continue to secure checkout
+              {available && offer ? `Continue to test checkout · ${formatPrice(offer)}` : "Test checkout unavailable"}
             </button>
             <p className="text-xs text-slate-500">
               Checkout requires an account.{" "}
-              <Link href="/login?next=%2F" className="underline">
+              <Link href={developerLoginPathForCheckout(selected ?? "freelancer", cycle)} className="underline">
                 Sign in
               </Link>
             </p>
@@ -320,34 +385,36 @@ export function BillingPlansSection() {
                 Paid plan prices are still being finalized. No payment can be started yet.
               </p>
             ) : null}
-            {message ? (
-              <p
-                role="status"
-                aria-live="polite"
-                className={
-                  "rounded-lg px-4 py-3 text-sm " +
-                  (messageType === "success"
-                    ? "bg-emerald-50 text-emerald-900"
-                    : messageType === "error"
-                      ? "bg-rose-50 text-rose-900"
-                      : "bg-slate-100 text-slate-700")
-                }
-              >
-                {message}
-              </p>
-            ) : null}
-            {localOrderId && messageType === "info" ? (
-              <button
-                type="button"
-                onClick={() => void checkStatus(localOrderId)}
-                className="text-xs font-semibold underline"
-              >
-                Check payment status
-              </button>
-            ) : null}
           </div>
         </>
       )}
+      {message ? (
+        <p
+          role="status"
+          aria-live="polite"
+          className={
+            "mx-auto mt-4 max-w-xl rounded-lg px-4 py-3 text-center text-sm " +
+            (messageType === "success"
+              ? "bg-emerald-50 text-emerald-900"
+              : messageType === "error"
+                ? "bg-rose-50 text-rose-900"
+                : "bg-slate-100 text-slate-700")
+          }
+        >
+          {message}
+        </p>
+      ) : null}
+      {localOrderId && messageType === "info" ? (
+        <div className="mt-3 text-center">
+          <button
+            type="button"
+            onClick={() => void checkStatus(localOrderId)}
+            className="text-xs font-semibold underline"
+          >
+            Check payment status
+          </button>
+        </div>
+      ) : null}
     </section>
   );
 }

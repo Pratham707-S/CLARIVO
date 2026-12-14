@@ -11,8 +11,10 @@ const FORWARDED_REQUEST_HEADERS = [
   "x-clarivo-portal",
 ];
 
-function getBackendOrigin(): string {
-  const raw = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:3000";
+export function getBackendOrigin(env: Record<string, string | undefined> = process.env): string {
+  // The Next server handles /api/v1 through this proxy. Falling back to the
+  // frontend origin recursively calls the same route until the request stalls.
+  const raw = env.NEXT_PUBLIC_API_BASE_URL?.trim() || "http://127.0.0.1:4000";
   return raw.replace(/\/$/, "");
 }
 

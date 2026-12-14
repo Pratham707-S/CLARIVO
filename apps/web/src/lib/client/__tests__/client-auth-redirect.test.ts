@@ -94,6 +94,14 @@ describe("Client Agreement auth redirect and claim resolution", () => {
       path: "/dashboard/requirements",
       mismatched: false,
     });
+    expect(roleAwareRedirect("/pricing?checkout=freelancer&cycle=YEARLY", "DEVELOPER")).toEqual({
+      path: "/pricing?checkout=freelancer&cycle=YEARLY",
+      mismatched: false,
+    });
+    expect(roleAwareRedirect("/pricing?checkout=freelancer&cycle=YEARLY", "CLIENT")).toEqual({
+      path: "/pricing?billingError=developer-required",
+      mismatched: true,
+    });
     expect(roleAwareRedirect("https://evil.example/path", "CLIENT")).toEqual({
       path: "/client/home",
       mismatched: true,

@@ -28,9 +28,21 @@ export function roleAwareRedirect(
   if (parsed.origin !== "https://clarivo.invalid") return { path: defaultPortalPath(role), mismatched: true };
 
   const path = parsed.pathname;
+  const isPublicPricing = path === "/pricing";
+  const isPaidCheckoutReturn =
+    isPublicPricing &&
+    (parsed.searchParams.get("checkout") === "freelancer" || parsed.searchParams.get("checkout") === "agency") &&
+    (parsed.searchParams.get("cycle") === "MONTHLY" || parsed.searchParams.get("cycle") === "YEARLY");
   const inClient = clientRoots.some((root) => isWithin(path, root));
   const inDeveloper = developerRoots.some((root) => isWithin(path, root));
-  if ((role === "CLIENT" && inDeveloper) || (role === "DEVELOPER" && inClient) || (!inClient && !inDeveloper))
+  if (role === "CLIENT" && isPaidCheckoutReturn) {
+    return { path: "/pricing?billingError=developer-required", mismatched: true };
+  }
+  if (
+    (role === "CLIENT" && inDeveloper) ||
+    (role === "DEVELOPER" && inClient) ||
+    (!isPublicPricing && !inClient && !inDeveloper)
+  )
     return { path: defaultPortalPath(role), mismatched: true };
   return { path: `${parsed.pathname}${parsed.search}${parsed.hash}`, mismatched: false };
 }

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { motion } from "framer-motion";
 import { ArrowRight, Check, Clock, Info, Sparkles } from "lucide-react";
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { CenterLightBeam } from "@/components/backgrounds/CenterLightBeam";
 import { ExperimentABackground } from "@/components/backgrounds/ExperimentABackground";
 import { FooterSection } from "@/components/marketing/footer/FooterSection";
@@ -11,6 +11,8 @@ import { Navbar } from "@/components/marketing/navbar/Navbar";
 import { StarBorderButton } from "@/components/marketing/navbar/StarBorderButton";
 import { PRICING_CONFIG, PRICING_PLANS, type BillingCycle, type FeatureAvailability } from "@/config/pricing";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
+import type { BillingCycle as ApiBillingCycle, BillingPlanId, BillingPlanOption } from "@/lib/api/endpoints";
+import { checkoutIntentFromSearch } from "@/lib/billing/checkout-state";
 import { cn } from "@/lib/utils/cn";
 import { PricingComparison } from "./PricingComparison";
 import { PricingFaq } from "./PricingFaq";
@@ -32,9 +34,78 @@ function FeatureStatusTag({ availability }: { availability: FeatureAvailability 
   );
 }
 
+function formatTestPrice(plan: BillingPlanOption): string | null {
+  if (!plan.available || plan.amountSubunits === null || !plan.currency) return null;
+  const digits =
+    new Intl.NumberFormat("en", { style: "currency", currency: plan.currency }).resolvedOptions()
+      .maximumFractionDigits ?? 2;
+  return new Intl.NumberFormat(undefined, { style: "currency", currency: plan.currency }).format(
+    plan.amountSubunits / 10 ** digits,
+  );
+}
+
 export function PricingPageClient() {
   const [billingCycle, setBillingCycle] = useState<BillingCycle>("yearly");
+  const [billingPlans, setBillingPlans] = useState<BillingPlanOption[]>([]);
+  const [billingCatalogFailed, setBillingCatalogFailed] = useState(false);
+  const [checkoutMessages, setCheckoutMessages] = useState<Partial<Record<BillingPlanId, string>>>({});
+  const [roleNotice, setRoleNotice] = useState("");
+  const [checkoutRequest, setCheckoutRequest] = useState<{
+    id: string;
+    planId: BillingPlanId;
+    billingCycle: ApiBillingCycle;
+  } | null>(null);
   const reducedMotion = useReducedMotion();
+  const handlePlansLoaded = useCallback((plans: BillingPlanOption[]) => {
+    setBillingPlans(plans);
+    setBillingCatalogFailed(false);
+  }, []);
+  const handlePlansFailed = useCallback(() => setBillingCatalogFailed(true), []);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const intent = checkoutIntentFromSearch(window.location.search);
+    if (intent) {
+      setBillingCycle(intent.billingCycle === "MONTHLY" ? "monthly" : "yearly");
+      setCheckoutRequest({ id: crypto.randomUUID(), ...intent });
+      params.delete("checkout");
+      params.delete("cycle");
+    }
+    if (params.get("billingError") === "developer-required") {
+      setRoleNotice(
+        "Paid plans are for Developer accounts. Client accounts remain free; sign in with a Developer account to continue.",
+      );
+      params.delete("billingError");
+    }
+    if (!intent && !window.location.search.includes("billingError=")) return;
+    const remaining = params.toString();
+    window.history.replaceState(
+      window.history.state,
+      "",
+      `${window.location.pathname}${remaining ? `?${remaining}` : ""}${window.location.hash}`,
+    );
+  }, []);
+
+  function requestCheckout(planId: BillingPlanId) {
+    const cycle: ApiBillingCycle = billingCycle === "monthly" ? "MONTHLY" : "YEARLY";
+    setCheckoutMessages((current) => ({ ...current, [planId]: "" }));
+    if (billingCatalogFailed) {
+      setCheckoutMessages((current) => ({
+        ...current,
+        [planId]: "Checkout not started: CLARIVO could not load test prices. Retry after the billing service is available.",
+      }));
+      return;
+    }
+    const testOffer = billingPlans.find((item) => item.planId === planId && item.billingCycle === cycle);
+    if (billingPlans.length > 0 && (!testOffer?.available || testOffer.amountSubunits === null || !testOffer.currency)) {
+      setCheckoutMessages((current) => ({
+        ...current,
+        [planId]: `Checkout not started: test credentials and an explicit test price are not configured for this ${cycle.toLowerCase()} plan.`,
+      }));
+      return;
+    }
+    setCheckoutRequest({ id: crypto.randomUUID(), planId, billingCycle: cycle });
+  }
 
   return (
     <div className="relative min-h-dvh w-full overflow-x-hidden">
@@ -43,6 +114,14 @@ export function PricingPageClient() {
       <Navbar />
 
       <main className="relative z-10 mx-auto w-full max-w-[1200px] px-4 pt-[108px] pb-16 sm:px-8 sm:pt-[124px] lg:px-10">
+        {roleNotice ? (
+          <p
+            role="status"
+            className="mx-auto mb-6 max-w-2xl rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-center text-sm text-amber-900"
+          >
+            {roleNotice}
+          </p>
+        ) : null}
         {/* Hero Header */}
         <motion.section
           aria-labelledby="pricing-heading"
@@ -149,6 +228,12 @@ export function PricingPageClient() {
           {PRICING_PLANS.map((plan, index) => {
             const displayPrice = billingCycle === "yearly" ? plan.yearlyPricePerMonthUsd : plan.monthlyPriceUsd;
             const isHighlighted = Boolean(plan.highlighted);
+            const apiPlanId = plan.id === "free" ? null : (plan.id as BillingPlanId);
+            const apiCycle: ApiBillingCycle = billingCycle === "monthly" ? "MONTHLY" : "YEARLY";
+            const testOffer = apiPlanId
+              ? billingPlans.find((item) => item.planId === apiPlanId && item.billingCycle === apiCycle)
+              : undefined;
+            const testPrice = testOffer ? formatTestPrice(testOffer) : null;
 
             return (
               <motion.article
@@ -231,7 +316,30 @@ export function PricingPageClient() {
                 </div>
 
                 <div className="mt-8 pt-2">
-                  {isHighlighted ? (
+                  {apiPlanId ? (
+                    <button
+                      type="button"
+                      onClick={() => requestCheckout(apiPlanId)}
+                      aria-label={
+                        testPrice
+                          ? `Start test checkout for ${plan.name}, ${testPrice}`
+                          : `Check test checkout availability for ${plan.name}`
+                      }
+                      className={cn(
+                        "inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-[13.5px] font-semibold transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#527FA8]",
+                        isHighlighted
+                          ? "border border-[#182332] bg-[#182332] text-white shadow-sm hover:bg-[#26374b]"
+                          : "border border-slate-300/80 bg-white/85 text-[#182332] shadow-xs hover:border-[#759fc8] hover:bg-white",
+                      )}
+                    >
+                      {testPrice
+                        ? `Checkout ${testPrice}`
+                        : billingCatalogFailed
+                          ? "Checkout unavailable"
+                          : "Check test checkout"}
+                      <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  ) : isHighlighted ? (
                     <StarBorderButton href={plan.ctaHref} className="w-full justify-center [&>span]:w-full">
                       {plan.ctaLabel}
                     </StarBorderButton>
@@ -244,6 +352,20 @@ export function PricingPageClient() {
                       <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                     </Link>
                   )}
+                  {apiPlanId ? (
+                    <p className="mt-2 text-center text-xs text-[#527FA8]">
+                      {testPrice
+                        ? `Razorpay test charge: ${testPrice} ${apiCycle === "MONTHLY" ? "per month" : "per year"}`
+                        : billingCatalogFailed
+                          ? "Test price could not be loaded. Checkout is disabled."
+                          : "Local test checkout is not configured for this plan."}
+                    </p>
+                  ) : null}
+                  {apiPlanId && checkoutMessages[apiPlanId] ? (
+                    <p role="status" aria-live="polite" className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-center text-xs text-amber-900">
+                      {checkoutMessages[apiPlanId]}
+                    </p>
+                  ) : null}
                 </div>
               </motion.article>
             );
@@ -254,7 +376,13 @@ export function PricingPageClient() {
           aria-label="Local test checkout"
           className="mt-14 rounded-3xl border border-white/85 bg-white/70 shadow-[0_18px_44px_rgba(36,56,85,0.08)] backdrop-blur-xl"
         >
-          <BillingPlansSection />
+          <BillingPlansSection
+            checkoutRequest={checkoutRequest}
+            onPlansLoaded={handlePlansLoaded}
+            onPlansFailed={handlePlansFailed}
+            cycle={billingCycle === "monthly" ? "MONTHLY" : "YEARLY"}
+            onCycleChange={(cycle) => setBillingCycle(cycle === "MONTHLY" ? "monthly" : "yearly")}
+          />
         </section>
 
         {/* Feature Comparison Matrix */}

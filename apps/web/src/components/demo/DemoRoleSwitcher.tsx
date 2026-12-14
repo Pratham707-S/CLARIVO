@@ -135,7 +135,7 @@ export function DemoRoleSwitcher() {
   return (
     <aside
       aria-label="Judge Demo Role Switcher"
-      className="fixed right-3 top-1/2 z-40 -translate-y-1/2"
+      className="fixed right-4 bottom-4 z-40"
     >
       {!open ? (
         <button

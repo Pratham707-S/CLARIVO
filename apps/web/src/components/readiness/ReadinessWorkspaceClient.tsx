@@ -210,19 +210,24 @@ export function ReadinessWorkspaceClient() {
             <select
               aria-label="Select project"
               value={selectedProjectId ?? ""}
+              disabled={projects.length === 0}
               onChange={(event) => {
                 const next = event.target.value || null;
                 setSelectedProjectId(next);
                 if (next) setStoredDeveloperProjectId(next);
                 router.replace(`/dashboard/readiness?projectId=${encodeURIComponent(event.target.value)}`);
               }}
-              className="h-9 max-w-[220px] rounded-xl border border-white/90 bg-white/80 px-3 text-[13px] font-semibold text-[#0F172A] outline-none"
+              className="h-9 max-w-[220px] rounded-xl border border-white/90 bg-white/80 px-3 text-[13px] font-semibold text-[#0F172A] outline-none disabled:cursor-not-allowed disabled:opacity-70"
             >
-              {projects.map((project) => (
-                <option key={project.id} value={project.id}>
-                  {project.name}
-                </option>
-              ))}
+              {projects.length === 0 ? (
+                <option value="">No projects yet</option>
+              ) : (
+                projects.map((project) => (
+                  <option key={project.id} value={project.id}>
+                    {project.name}
+                  </option>
+                ))
+              )}
             </select>
             <button
               type="button"

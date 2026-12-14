@@ -69,7 +69,7 @@ export function resolvePreviousStepNavigation(params: {
 
   const currentPortal = detectPortalFromPath(pathname);
   const needsRouteBack =
-    prevStep.portal === currentPortal &&
+    (prevStep.portal === currentPortal || prevStep.portal === "entry") &&
     (prevStep.routeMatch === "/dashboard"
       ? pathname !== "/dashboard"
       : !pathname.startsWith(prevStep.routeMatch));

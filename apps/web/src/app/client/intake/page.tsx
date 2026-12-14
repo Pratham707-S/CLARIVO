@@ -672,11 +672,11 @@ function IntakeContent() {
         initial={prefersReducedMotion ? false : { opacity: 0, y: -10 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.4, delay: 0.08 }}
-        className="relative z-20 mx-auto flex w-full max-w-[1360px] items-center justify-between px-5 py-5 sm:px-8"
+        className="relative z-20 mx-auto flex w-full max-w-[1360px] flex-wrap items-center justify-between gap-x-3 gap-y-2.5 px-4 py-4 sm:flex-nowrap sm:px-8 sm:py-5"
       >
         <ClarivoLogo href="/" />
 
-        <div className="flex items-center gap-6">
+        <div className="flex flex-wrap items-center justify-end gap-3 sm:gap-6">
           <nav
             aria-label="Primary"
             className="hidden items-center gap-7 text-[13.5px] font-medium text-[#334155] md:flex"
@@ -692,7 +692,7 @@ function IntakeContent() {
             </Link>
           </nav>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center justify-end gap-2 sm:gap-2.5">
             <PageGuidanceTrigger open={guidanceOpen} onToggle={() => setGuidanceOpen((prev) => !prev)} />
             {existingStatus !== "NONE" ? (
               <button
@@ -701,7 +701,7 @@ function IntakeContent() {
                   const qs = activeProjectId ? `?projectId=${encodeURIComponent(activeProjectId)}` : "";
                   router.push(existingStatus === "COMPLETED" ? `/client/summary${qs}` : `/client/interview${qs}`);
                 }}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#ddd6fe] bg-white/85 px-3.5 py-1.5 text-[12.5px] font-semibold text-[#5b3fd6] shadow-xs backdrop-blur-md transition hover:bg-white"
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#ddd6fe] bg-white/85 px-3 py-1.5 text-[12px] font-semibold text-[#5b3fd6] shadow-xs backdrop-blur-md transition hover:bg-white sm:px-3.5 sm:text-[12.5px]"
               >
                 <span>{existingStatus === "COMPLETED" ? "View Summary" : "Resume Discovery"}</span>
                 <ArrowRight className="h-3.5 w-3.5" />
@@ -710,7 +710,7 @@ function IntakeContent() {
             {authUser ? (
               <Link
                 href={`/client/dashboard${activeProjectId ? `?projectId=${encodeURIComponent(activeProjectId)}` : ""}`}
-                className="inline-flex items-center rounded-full border border-slate-300/80 bg-white/75 px-5 py-1.5 text-[13.5px] font-semibold text-[#0B1026] shadow-[0_6px_18px_-8px_rgba(112,71,235,0.28)] backdrop-blur-md transition hover:border-[#7047EB]/45 hover:bg-white"
+                className="inline-flex items-center rounded-full border border-slate-300/80 bg-white/75 px-3.5 py-1.5 text-[12.5px] font-semibold text-[#0B1026] shadow-[0_6px_18px_-8px_rgba(112,71,235,0.28)] backdrop-blur-md transition hover:border-[#7047EB]/45 hover:bg-white sm:px-5 sm:text-[13.5px]"
               >
                 My Dashboard
               </Link>

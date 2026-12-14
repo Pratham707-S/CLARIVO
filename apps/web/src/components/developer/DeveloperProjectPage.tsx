@@ -163,14 +163,19 @@ export function ProjectSelector({
     <select
       aria-label="Select project"
       value={selectedProjectId ?? ""}
+      disabled={projects.length === 0}
       onChange={(event) => onChange(event.target.value)}
-      className="h-10 w-full min-w-[170px] max-w-full shrink-0 truncate rounded-xl border border-white/90 bg-white/75 px-3 text-sm font-semibold text-[#10152E] outline-none sm:w-auto sm:max-w-[240px]"
+      className="h-10 w-full min-w-[170px] max-w-full shrink-0 truncate rounded-xl border border-white/90 bg-white/75 px-3 text-sm font-semibold text-[#10152E] outline-none disabled:cursor-not-allowed disabled:opacity-70 sm:w-auto sm:max-w-[240px]"
     >
-      {projects.map((project) => (
-        <option key={project.id} value={project.id}>
-          {project.name}
-        </option>
-      ))}
+      {projects.length === 0 ? (
+        <option value="">No projects yet</option>
+      ) : (
+        projects.map((project) => (
+          <option key={project.id} value={project.id}>
+            {project.name}
+          </option>
+        ))
+      )}
     </select>
   );
 }

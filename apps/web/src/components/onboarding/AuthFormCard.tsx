@@ -186,8 +186,7 @@ export function AuthFormCard({ mode }: AuthFormCardProps) {
 
     setSubmitting(false);
     setGoogleBusy(false);
-    router.push(redirectTarget);
-    router.refresh();
+    router.replace(redirectTarget);
   }
 
   async function googleCredential() {

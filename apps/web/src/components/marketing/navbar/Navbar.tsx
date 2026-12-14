@@ -70,9 +70,11 @@ export function Navbar() {
 
         {/* Mobile: Compact CTA (where space permits) + Menu trigger */}
         <div className="flex items-center gap-2.5 md:hidden">
-          <StarBorderButton href="/get-started" size="sm" className="hidden sm:inline-flex">
-            Get Started
-          </StarBorderButton>
+          <div className="hidden sm:inline-flex">
+            <StarBorderButton href="/get-started" size="sm">
+              Get Started
+            </StarBorderButton>
+          </div>
           <MobileNavigation navItems={PRIMARY_NAV_ITEMS} />
         </div>
       </div>

@@ -485,6 +485,24 @@ export function JudgeGuideOverlay() {
             <h4 className="mt-2.5 text-[14px] font-bold text-[#0F172A]">{currentStep.heading}</h4>
             <p className="mt-1 text-[12.5px] leading-relaxed text-[#475569]">{currentStep.copy}</p>
 
+            {!wrongPortal && !projectMismatch ? (
+              currentStep.actionDriven ? (
+                canAdvance ? (
+                  <p className="mt-2 rounded-xl border border-emerald-200/80 bg-emerald-50/90 px-2.5 py-1.5 text-[11.5px] font-medium text-emerald-800">
+                    Action completed · Click <strong>Next</strong> to continue.
+                  </p>
+                ) : (
+                  <p className="mt-2 rounded-xl border border-amber-200/90 bg-amber-50/90 px-2.5 py-1.5 text-[11.5px] font-medium text-amber-900">
+                    <strong>Action required:</strong> {currentStep.advanceWhen}
+                  </p>
+                )
+              ) : (
+                <p className="mt-2 rounded-xl border border-blue-200/70 bg-blue-50/70 px-2.5 py-1.5 text-[11.5px] font-medium text-[#1E40AF]">
+                  Overview step · Click <strong>Next</strong> anytime.
+                </p>
+              )
+            ) : null}
+
             {projectMismatch ? (
               <p className="mt-2 rounded-xl border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11.5px] font-medium text-amber-900">
                 Active project differs from demo project{state.projectName ? ` (${state.projectName})` : ""}. Switch back to

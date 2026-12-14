@@ -207,9 +207,16 @@ export function JudgeGuideProvider({ children }: { children: ReactNode }) {
         if (target) {
           initial.currentStepId = target.id;
           initial.expectedPortal = target.portal;
-          if (initialStepId !== "step-01") {
-            initial.completedStepIds = ["step-01"];
-          }
+          const priorIds = getStepsForMode(mode)
+            .slice(
+              0,
+              Math.max(
+                0,
+                getStepsForMode(mode).findIndex((s) => s.id === initialStepId),
+              ),
+            )
+            .map((s) => s.id);
+          initial.completedStepIds = priorIds;
         }
       }
       suppressAutoAdvanceRef.current = false;
@@ -276,6 +283,7 @@ export function JudgeGuideProvider({ children }: { children: ReactNode }) {
 
   const skipStep = useCallback(() => {
     if (!state?.active || !currentStep?.optional) return;
+    suppressAutoAdvanceRef.current = false;
     const nextIdx = currentIndex + 1;
     if (nextIdx >= modeSteps.length) return;
     const nextDef = modeSteps[nextIdx]!;

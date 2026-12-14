@@ -66,9 +66,11 @@ export function DemoAccess() {
       setColdStartNotice(false);
       setLaunchingDeveloper(false);
       setDemoError(
-        err instanceof ClarivoApiError || err instanceof Error
-          ? err.message
-          : "Unable to start demo developer workspace. If the backend is waking up from cold start, please retry.",
+        err instanceof ClarivoApiError && (err.status === 429 || err.code === "DEMO_RATE_LIMITED")
+          ? "Demo launches are temporarily rate-limited to protect AI capacity. Please wait a minute and click Retry, or sign in with a free developer account."
+          : err instanceof ClarivoApiError || err instanceof Error
+            ? err.message
+            : "Unable to start demo developer workspace. If the backend is waking up from cold start, please retry.",
       );
     }
   }
@@ -90,9 +92,11 @@ export function DemoAccess() {
       setColdStartNotice(false);
       setLaunchingClient(false);
       setDemoError(
-        err instanceof ClarivoApiError || err instanceof Error
-          ? err.message
-          : "Unable to start demo client workspace. Please retry.",
+        err instanceof ClarivoApiError && (err.status === 429 || err.code === "DEMO_RATE_LIMITED")
+          ? "Demo launches are temporarily rate-limited to protect AI capacity. Please wait a minute and click Retry, or sign in with a free client account."
+          : err instanceof ClarivoApiError || err instanceof Error
+            ? err.message
+            : "Unable to start demo client workspace. Please retry.",
       );
     }
   }

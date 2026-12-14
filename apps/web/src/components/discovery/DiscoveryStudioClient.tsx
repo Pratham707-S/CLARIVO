@@ -441,14 +441,19 @@ export function DiscoveryStudioClient() {
                     <select
                       aria-label="Select project"
                       value={activeProject?.id ?? ""}
+                      disabled={projects.length === 0}
                       onChange={(e) => handleSelectProject(e.target.value)}
-                      className="max-w-[230px] cursor-pointer bg-transparent text-[13px] font-semibold text-[#10152E] focus:outline-none"
+                      className="max-w-[230px] cursor-pointer bg-transparent text-[13px] font-semibold text-[#10152E] focus:outline-none disabled:cursor-not-allowed disabled:opacity-70"
                     >
-                      {projects.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name}
-                        </option>
-                      ))}
+                      {projects.length === 0 ? (
+                        <option value="">No projects yet</option>
+                      ) : (
+                        projects.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name}
+                          </option>
+                        ))
+                      )}
                     </select>
                     <span className="rounded-full bg-emerald-100/85 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-700">
                       Active

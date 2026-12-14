@@ -417,14 +417,19 @@ export function RequirementsWorkspaceClient() {
               <select
                 aria-label="Select project"
                 value={selectedProjectId ?? ""}
+                disabled={projects.length === 0}
                 onChange={(event) => navigateTo(event.target.value)}
-                className="min-w-0 flex-1 bg-transparent outline-none"
+                className="min-w-0 flex-1 bg-transparent outline-none disabled:cursor-not-allowed disabled:opacity-70"
               >
-                {projects.map((project) => (
-                  <option key={project.id} value={project.id}>
-                    {project.name}
-                  </option>
-                ))}
+                {projects.length === 0 ? (
+                  <option value="">No projects yet</option>
+                ) : (
+                  projects.map((project) => (
+                    <option key={project.id} value={project.id}>
+                      {project.name}
+                    </option>
+                  ))
+                )}
               </select>
             </label>
           </div>

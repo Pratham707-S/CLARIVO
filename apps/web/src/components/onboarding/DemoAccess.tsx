@@ -57,7 +57,6 @@ export function DemoAccess() {
     const timer = setTimeout(() => setColdStartNotice(true), 4000);
 
     try {
-      await clarivoApi.auth.logout().catch(() => undefined);
       await clarivoApi.demo.enterSandbox("DEVELOPER");
       clearTimeout(timer);
       router.push("/dashboard");
@@ -83,7 +82,6 @@ export function DemoAccess() {
     const timer = setTimeout(() => setColdStartNotice(true), 4000);
 
     try {
-      await clarivoApi.auth.logout().catch(() => undefined);
       await clarivoApi.demo.enterSandbox("CLIENT");
       clearTimeout(timer);
       router.push("/client/intake?newProject=1");

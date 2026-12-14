@@ -171,10 +171,24 @@ export function DashboardWorkspaceClient() {
           setWorkspaceExpanded(true);
         }
       }
-      const [meResult] = await Promise.all([
-        clarivoApi.auth.me(signal),
-        loadWorkspaceData(signal),
-      ]);
+      let meResult: Awaited<ReturnType<typeof clarivoApi.auth.me>>;
+      try {
+        meResult = await clarivoApi.auth.me(signal);
+      } catch (authErr) {
+        const isUnauth = authErr instanceof ClarivoApiError && (authErr.status === 401 || authErr.status === 403);
+        if (
+          isUnauth &&
+          typeof document !== "undefined" &&
+          document.cookie.includes("clarivo_demo_client_csrf=") &&
+          !document.cookie.includes("clarivo_developer_csrf=")
+        ) {
+          await clarivoApi.demo.enterSandbox("DEVELOPER");
+          meResult = await clarivoApi.auth.me(signal);
+        } else {
+          throw authErr;
+        }
+      }
+      await loadWorkspaceData(signal);
       setUser(meResult.user);
       setAuthFailureKind("none");
       setAuthErrorMessage(null);

@@ -3,7 +3,7 @@ import express from "express";
 import request from "supertest";
 import { PrismaClient } from "@prisma/client";
 import { afterAll, describe, expect, it } from "vitest";
-import { loginOrRegisterGoogleUser, registerUser } from "../src/application/auth.js";
+import { registerUser } from "../src/application/auth.js";
 import { loadEnv } from "../src/config/env.js";
 import { billingRouter } from "../src/http/routes/billing.js";
 import { errorHandler } from "../src/http/errors.js";
@@ -47,19 +47,13 @@ describe.skipIf(!enabled)("Razorpay billing PostgreSQL integration", () => {
       role: "DEVELOPER",
       name: "Billing Password QA",
     });
-    const firebaseUser = await loginOrRegisterGoogleUser(
-      prisma,
-      {
-        uid: `billing-google-${tag}`,
-        email: `billing-google-${tag}@example.test`,
-        name: "Billing Google QA",
-        provider: "google.com",
-      },
-      "DEVELOPER",
-    );
-    createdUserIds.push(passwordUser.id, firebaseUser.id);
+    const secondUser = await registerUser(prisma, `billing-second-${tag}@example.test`, "local-only-password", {
+      role: "DEVELOPER",
+      name: "Billing Second QA",
+    });
+    createdUserIds.push(passwordUser.id, secondUser.id);
 
-    for (const user of [passwordUser, firebaseUser]) {
+    for (const user of [passwordUser, secondUser]) {
       let remoteOrder: RazorpayOrder | undefined;
       const paymentId = `pay_${user.id.replaceAll("-", "")}`;
       let remotePayment: RazorpayPayment | undefined;

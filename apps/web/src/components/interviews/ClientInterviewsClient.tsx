@@ -194,8 +194,19 @@ export function ClientInterviewsClient() {
     const controller = new AbortController();
     void (async () => {
       try {
+        let authRes: Awaited<ReturnType<typeof clarivoApi.auth.me>>;
+        try {
+          authRes = await clarivoApi.auth.me(controller.signal);
+        } catch {
+          if (typeof document !== "undefined" && document.cookie.includes("clarivo_demo_client_csrf=")) {
+            await clarivoApi.demo.enterSandbox("DEVELOPER");
+            authRes = await clarivoApi.auth.me(controller.signal);
+          } else {
+            throw new Error("UNAUTHENTICATED");
+          }
+        }
         const [{ user: currentUser }, { projects: projectList }] = await Promise.all([
-          clarivoApi.auth.me(controller.signal),
+          Promise.resolve(authRes),
           clarivoApi.projects.list(controller.signal),
         ]);
         if (controller.signal.aborted) return;
@@ -217,18 +228,21 @@ export function ClientInterviewsClient() {
   }, []);
 
   useEffect(() => {
-    if (!selectedProjectId) {
-      setLoading(false);
+    if (!authChecked || !user || !selectedProjectId) {
+      if (authChecked) setLoading(false);
       return;
     }
     const controller = new AbortController();
     void loadProject(selectedProjectId, controller.signal);
-    const interval = window.setInterval(() => void loadProject(selectedProjectId, undefined, true), 8000);
+    const interval = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+      void loadProject(selectedProjectId, undefined, true);
+    }, 15000);
     return () => {
       controller.abort();
       window.clearInterval(interval);
     };
-  }, [loadProject, selectedProjectId]);
+  }, [authChecked, loadProject, selectedProjectId, user]);
 
   const activeProject = projects.find((project) => project.id === selectedProjectId) ?? null;
   const sessions = useMemo(() => {

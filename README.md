@@ -53,7 +53,7 @@ The API is at [http://localhost:4000](http://localhost:4000); the web portal is 
 ## Optional integrations
 
 - **Gemini analysis:** `GEMINI_API_KEY` (and optional `GEMINI_MODEL`). Required for live AI analysis; deterministic tests use mock providers.
-- **Google Sign-in:** `FIREBASE_WEB_API_KEY`, `FIREBASE_AUTH_DOMAIN`, `FIREBASE_PROJECT_ID`, and server-only `FIREBASE_SERVICE_ACCOUNT_JSON`. Firebase verifies identity only; do not enable Firestore or Realtime Database. Configure authorized domains in Firebase Console. Keep the Admin service-account JSON server-side and rotate credentials through the owner-controlled secret store.
+- **Authentication:** Native email/password authentication with Argon2id password hashing, role-scoped `HttpOnly` session cookies (`DEVELOPER` / `CLIENT`), and CSRF protection. (Legacy Google Sign-in / Firebase integration has been retired from active runtime flows.)
 - **Voice transcription:** `GROQ_API_KEY` and optional `GROQ_STT_MODEL` (default `whisper-large-v3-turbo`).
 - **Telegram:** configure the bot and webhook variables in `.env` only when testing Telegram locally. Do not reuse production webhook credentials in a local test.
 - **Razorpay:** local test checkout is disabled by default. To enable it, set `RAZORPAY_MODE=test`, test-mode `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, and the four `RAZORPAY_TEST_{FREELANCER,AGENCY}_{MONTHLY,YEARLY}_AMOUNT_SUBUNITS` values. The API rejects test billing in production; do not use live credentials for local testing.

@@ -338,6 +338,36 @@ export interface InterviewSessionView {
   updatedAt: string;
 }
 
+const sessionReadInFlight = new Map<string, Promise<unknown>>();
+const sessionReadCache = new Map<string, { value: unknown; expiresAt: number }>();
+
+function clearSessionReadCache() {
+  sessionReadInFlight.clear();
+  sessionReadCache.clear();
+}
+
+function dedupeSessionRead<T>(key: string, fetcher: () => Promise<T>, ttlMs = 2000): Promise<T> {
+  const now = Date.now();
+  const cached = sessionReadCache.get(key);
+  if (cached && cached.expiresAt > now) {
+    return Promise.resolve(cached.value as T);
+  }
+  const existing = sessionReadInFlight.get(key);
+  if (existing) {
+    return existing as Promise<T>;
+  }
+  const promise = fetcher()
+    .then((value) => {
+      sessionReadCache.set(key, { value, expiresAt: Date.now() + ttlMs });
+      return value;
+    })
+    .finally(() => {
+      sessionReadInFlight.delete(key);
+    });
+  sessionReadInFlight.set(key, promise);
+  return promise;
+}
+
 export const clarivoApi = {
   billing: {
     plans: (signal?: AbortSignal) =>
@@ -389,6 +419,7 @@ export const clarivoApi = {
   demo: {
     createDeveloperSession: async () => {
       clearStoredIntakeSession();
+      clearSessionReadCache();
       return apiRequest<DemoDeveloperSessionResult>("/api/v1/demo/developer-session", {
         method: "POST",
         includeCsrf: false,
@@ -396,6 +427,7 @@ export const clarivoApi = {
     },
     enterSandbox: async (role: "DEVELOPER" | "CLIENT", pairToken?: string) => {
       clearStoredIntakeSession();
+      clearSessionReadCache();
       return apiRequest<{
         demo: true;
         role: "DEVELOPER" | "CLIENT";
@@ -412,19 +444,26 @@ export const clarivoApi = {
       apiRequest<{ pairToken: string; projectId: string; expiresAt: string }>("/api/v1/demo/sandbox/pair-link", {
         method: "POST",
       }),
-    active: (projectId?: string | null) =>
-      apiRequest<{
-        active: boolean;
-        role?: "DEVELOPER" | "CLIENT";
-        user?: AuthUser;
-        project?: { id: string; name: string } | null;
-        pairedPath?: string | null;
-      }>(`/api/v1/demo/active${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ""}`),
-    reset: () =>
-      apiRequest<void>("/api/v1/demo/reset", {
+    active: (projectId?: string | null) => {
+      const portalKey =
+        typeof window !== "undefined" ? window.location.pathname.split("/")[1] || "root" : "ssr";
+      return dedupeSessionRead(`demo:active:${portalKey}:${projectId ?? ""}`, () =>
+        apiRequest<{
+          active: boolean;
+          role?: "DEVELOPER" | "CLIENT";
+          user?: AuthUser;
+          project?: { id: string; name: string } | null;
+          pairedPath?: string | null;
+        }>(`/api/v1/demo/active${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ""}`),
+      );
+    },
+    reset: () => {
+      clearSessionReadCache();
+      return apiRequest<void>("/api/v1/demo/reset", {
         method: "POST",
         includeCsrf: false,
-      }),
+      });
+    },
   },
   guest: {
     analyze: (input: GuestAnalysisInput, signal?: AbortSignal) =>
@@ -436,16 +475,9 @@ export const clarivoApi = {
       }),
   },
   auth: {
-    firebaseConfig: () =>
-      apiRequest<{ apiKey: string; authDomain: string; projectId: string }>("/api/v1/auth/firebase/config", {
-        includeCsrf: false,
-      }),
-    firebaseSignIn: (input: { idToken: string; role: "CLIENT" | "DEVELOPER"; name?: string }) =>
-      apiRequest<AuthResponse>("/api/v1/auth/firebase", { method: "POST", body: input, includeCsrf: false }),
-    firebaseLink: (idToken: string) =>
-      apiRequest<{ user: AuthUser; linked: true }>("/api/v1/auth/firebase/link", { method: "POST", body: { idToken } }),
     register: async (input: RegisterCredentialsInput) => {
       clearStoredIntakeSession();
+      clearSessionReadCache();
       return apiRequest<AuthResponse>("/api/v1/auth/register", {
         method: "POST",
         body: input,
@@ -454,6 +486,7 @@ export const clarivoApi = {
     },
     login: async (input: CredentialsInput) => {
       clearStoredIntakeSession();
+      clearSessionReadCache();
       return apiRequest<AuthResponse>("/api/v1/auth/login", {
         method: "POST",
         body: input,
@@ -461,6 +494,7 @@ export const clarivoApi = {
       });
     },
     logout: async () => {
+      clearSessionReadCache();
       try {
         await apiRequest<void>("/api/v1/auth/logout", {
           method: "POST",
@@ -469,7 +503,17 @@ export const clarivoApi = {
         clearStoredIntakeSession();
       }
     },
-    me: (signal?: AbortSignal) => apiRequest<AuthResponse>("/api/v1/auth/me", signal ? { signal } : {}),
+    me: (signal?: AbortSignal, portal?: "developer" | "client") => {
+      const portalKey =
+        portal ??
+        (typeof window !== "undefined" ? window.location.pathname.split("/")[1] || "root" : "ssr");
+      const fetchMe = () =>
+        apiRequest<AuthResponse>("/api/v1/auth/me", {
+          ...(signal ? { signal } : {}),
+          ...(portal ? { headers: { "X-Clarivo-Portal": portal } } : {}),
+        });
+      return signal ? fetchMe() : dedupeSessionRead(`auth:me:${portalKey}`, fetchMe);
+    },
   },
   invitations: {
     exchange: (token: string, exchangeId: string) =>

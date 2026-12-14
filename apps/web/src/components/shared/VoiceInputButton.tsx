@@ -2,37 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Loader2, Mic, RotateCcw, Square, X } from "lucide-react";
-import { resolveRequestUrl } from "@/lib/api/client";
-
-function readRoleCsrfToken(): { portal?: "developer" | "client" | undefined; csrf?: string | undefined } {
-  if (typeof document === "undefined" || typeof window === "undefined") return {};
-  const cookies = document.cookie ? document.cookie.split(";") : [];
-  const read = (name: string): string | undefined => {
-    for (const raw of cookies) {
-      const [k, ...rest] = raw.trim().split("=");
-      if (k === name) return decodeURIComponent(rest.join("="));
-    }
-    return undefined;
-  };
-  const pathname = window.location.pathname;
-  if (pathname.startsWith("/dashboard")) {
-    return {
-      portal: "developer",
-      csrf: read("clarivo_developer_csrf") ?? read("clarivo_demo_dev_csrf") ?? read("clarivo_csrf"),
-    };
-  }
-  if (
-    pathname.startsWith("/client") ||
-    pathname.startsWith("/connect-developer") ||
-    pathname.startsWith("/accept-invite")
-  ) {
-    return {
-      portal: "client",
-      csrf: read("clarivo_client_csrf") ?? read("clarivo_demo_client_csrf") ?? read("clarivo_csrf"),
-    };
-  }
-  return { csrf: read("clarivo_csrf") };
-}
+import { clarivoApi } from "@/lib/api/endpoints";
 
 export interface VoiceInputButtonProps {
   onTranscribed: (text: string) => void;
@@ -95,37 +65,8 @@ export function VoiceInputButton({
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 45_000);
     try {
-      const mimeType = (blob.type || "audio/webm").split(";")[0]?.trim().toLowerCase() || "audio/webm";
-      const { portal, csrf } = readRoleCsrfToken();
-      const headers: Record<string, string> = {
-        "Content-Type": mimeType,
-        "X-Audio-Duration-Ms": String(Math.max(1000, recordedSeconds * 1000)),
-      };
-      if (portal) headers["X-Clarivo-Portal"] = portal;
-      if (csrf) headers["X-CSRF-Token"] = csrf;
-
-      const res = await fetch(resolveRequestUrl("/api/v1/speech/transcriptions"), {
-        method: "POST",
-        credentials: "include",
-        headers,
-        body: blob,
-        signal: controller.signal,
-      });
-
-      if (res.status === 404 || res.status === 501 || res.status === 503) {
-        throw new Error("Voice transcription service is currently unavailable. Please type your message.");
-      }
-      if (!res.ok) {
-        const payload = await res.json().catch(() => null);
-        const msg =
-          payload && typeof payload === "object" && "error" in payload && payload.error && typeof payload.error.message === "string"
-            ? payload.error.message
-            : "Transcription failed. Please retry or type your message.";
-        throw new Error(msg);
-      }
-
-      const data = (await res.json()) as { transcript?: string; text?: string };
-      const text = (data.transcript ?? data.text ?? "").trim();
+      const data = await clarivoApi.speech.transcribe(blob, controller.signal, Math.max(1000, recordedSeconds * 1000));
+      const text = data.transcript.trim();
       if (!text) {
         throw new Error("No speech was detected in the recording.");
       }

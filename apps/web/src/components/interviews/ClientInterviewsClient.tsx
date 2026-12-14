@@ -32,7 +32,7 @@ import { GlassCard, GradientButton } from "@/components/dashboard/glass-primitiv
 import { DASHBOARD_NAV_ITEMS, type DashboardNavId } from "@/components/dashboard/DashboardSidebar";
 import { ConversationWorkspace } from "@/components/portal/ConversationWorkspace";
 import { PortalStatusPill } from "@/components/portal/PortalPrimitives";
-import { setStoredDeveloperProjectId } from "@/lib/developer/selected-project";
+import { pickPreferredDeveloperProjectId, setStoredDeveloperProjectId } from "@/lib/developer/selected-project";
 import {
   clarivoApi,
   type AuthUser,
@@ -168,6 +168,8 @@ export function ClientInterviewsClient() {
       } else {
         setSession(null);
       }
+      setLoading(false);
+      setRefreshing(false);
       const [historyResult, secondaryResults] = await Promise.all([
         targetSessionId ? clarivoApi.projects.interviewHistory(projectId, targetSessionId, signal) : Promise.resolve(null),
         secondaryPromise,
@@ -198,29 +200,40 @@ export function ClientInterviewsClient() {
     const controller = new AbortController();
     void (async () => {
       try {
-        let authRes: Awaited<ReturnType<typeof clarivoApi.auth.me>>;
-        try {
-          authRes = await clarivoApi.auth.me(controller.signal);
-        } catch {
-          if (typeof document !== "undefined" && document.cookie.includes("clarivo_demo_client_csrf=")) {
-            await clarivoApi.demo.enterSandbox("DEVELOPER");
-            authRes = await clarivoApi.auth.me(controller.signal);
-          } else {
-            throw new Error("UNAUTHENTICATED");
-          }
-        }
-        const [{ user: currentUser }, { projects: projectList }] = await Promise.all([
-          Promise.resolve(authRes),
+        const [meSettled, projectsSettled] = await Promise.allSettled([
+          clarivoApi.auth.me(controller.signal),
           clarivoApi.projects.list(controller.signal),
         ]);
+        let authRes: Awaited<ReturnType<typeof clarivoApi.auth.me>>;
+        let projectsRes: Awaited<ReturnType<typeof clarivoApi.projects.list>>;
+        if (meSettled.status === "fulfilled" && projectsSettled.status === "fulfilled") {
+          authRes = meSettled.value;
+          projectsRes = projectsSettled.value;
+        } else if (typeof document !== "undefined" && document.cookie.includes("clarivo_demo_client_csrf=")) {
+          await clarivoApi.demo.enterSandbox("DEVELOPER");
+          [authRes, projectsRes] = await Promise.all([
+            clarivoApi.auth.me(controller.signal),
+            clarivoApi.projects.list(controller.signal),
+          ]);
+        } else if (meSettled.status === "rejected") {
+          throw meSettled.reason;
+        } else if (projectsSettled.status === "rejected") {
+          throw projectsSettled.reason;
+        } else {
+          throw new Error("UNAUTHENTICATED");
+        }
+        const { user: currentUser } = authRes;
+        const { projects: projectList } = projectsRes;
         if (controller.signal.aborted) return;
         setUser(currentUser);
         setProjects(projectList);
         setSelectedProjectId((current) => {
-          if (current && projectList.some((project) => project.id === current)) return current;
-          if (initialProjectId.current && projectList.some((project) => project.id === initialProjectId.current))
-            return initialProjectId.current;
-          return projectList[0]?.id ?? null;
+          const preferred = pickPreferredDeveloperProjectId(projectList, {
+            urlProjectId: initialProjectId.current,
+            currentProjectId: current,
+          });
+          if (preferred) setStoredDeveloperProjectId(preferred);
+          return preferred;
         });
       } catch {
         if (!controller.signal.aborted) setUser(null);

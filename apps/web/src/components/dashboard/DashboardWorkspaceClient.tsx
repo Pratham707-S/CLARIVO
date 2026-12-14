@@ -7,7 +7,11 @@ import { useRouter } from "next/navigation";
 import { clarivoApi, type AuthUser, type ProjectSummary } from "@/lib/api/endpoints";
 import { ClarivoApiError } from "@/lib/api/errors";
 import { redeemDemoPairFromCurrentUrl } from "@/lib/demo/pair-session";
-import { getStoredDeveloperProjectId, setStoredDeveloperProjectId } from "@/lib/developer/selected-project";
+import {
+  getStoredDeveloperProjectId,
+  pickPreferredDeveloperProjectId,
+  setStoredDeveloperProjectId,
+} from "@/lib/developer/selected-project";
 import { projectPortalApi, type ProjectOverviewResponse } from "@/lib/api/portal-endpoints";
 import { DEMO_SESSION_STORAGE_KEY } from "@/components/onboarding/DemoAccess";
 import { useJudgeGuide } from "@/components/judge-guide/JudgeGuideProvider";
@@ -80,21 +84,24 @@ export function DashboardWorkspaceClient() {
     try {
       const { projects: fetchedProjects } = await clarivoApi.projects.list(signal);
       setProjects(fetchedProjects);
+      let resolvedSelectedId: string | null = null;
       setSelectedProjectId((prev) => {
         const urlProjectId =
           typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("projectId") : null;
-        const stored = getStoredDeveloperProjectId();
-        const next =
-          (urlProjectId && fetchedProjects.some((p) => p.id === urlProjectId) ? urlProjectId : null) ??
-          (prev && fetchedProjects.some((p) => p.id === prev) ? prev : null) ??
-          (stored && fetchedProjects.some((p) => p.id === stored) ? stored : null) ??
-          fetchedProjects[0]?.id ??
-          null;
+        const next = pickPreferredDeveloperProjectId(fetchedProjects, {
+          urlProjectId,
+          currentProjectId: prev,
+        });
+        resolvedSelectedId = next;
         if (next) setStoredDeveloperProjectId(next);
         return next;
       });
 
-      const storedId = getStoredDeveloperProjectId();
+      // Unblock the primary dashboard immediately once projects are known; secondary
+      // per-project overview/telegram cards hydrate progressively in the background.
+      setLoadingData(false);
+
+      const storedId = resolvedSelectedId ?? getStoredDeveloperProjectId();
       const targetIds = new Set<string>();
       if (storedId && fetchedProjects.some((p) => p.id === storedId)) {
         targetIds.add(storedId);
@@ -104,7 +111,7 @@ export function DashboardWorkspaceClient() {
         targetIds.add(p.id);
       }
       const targetProjects = fetchedProjects.filter((p) => targetIds.has(p.id));
-      const overviewEntries = await Promise.all(
+      void Promise.all(
         targetProjects.map(async (p) => {
           const [overviewResult, telegramResult] = await Promise.allSettled([
             projectPortalApi.overview(p.id, signal),
@@ -121,21 +128,23 @@ export function DashboardWorkspaceClient() {
             activeTelegramCount,
           };
         }),
-      );
-
-      const nextOverviews: Record<string, ProjectOverviewResponse> = {};
-      const nextTelegramCounts: Record<string, number> = {};
-      // Unblock the primary dashboard immediately once projects are known; secondary
-      // per-project overview/telegram cards hydrate progressively in the background.
-      setLoadingData(false);
-      for (const entry of overviewEntries) {
-        if (entry.overview) {
-          nextOverviews[entry.projectId] = entry.overview;
-        }
-        nextTelegramCounts[entry.projectId] = entry.activeTelegramCount;
-      }
-      setOverviewsByProject(nextOverviews);
-      setTelegramConnectionsByProject(nextTelegramCounts);
+      )
+        .then((overviewEntries) => {
+          if (signal?.aborted) return;
+          const nextOverviews: Record<string, ProjectOverviewResponse> = {};
+          const nextTelegramCounts: Record<string, number> = {};
+          for (const entry of overviewEntries) {
+            if (entry.overview) {
+              nextOverviews[entry.projectId] = entry.overview;
+            }
+            nextTelegramCounts[entry.projectId] = entry.activeTelegramCount;
+          }
+          setOverviewsByProject(nextOverviews);
+          setTelegramConnectionsByProject(nextTelegramCounts);
+        })
+        .catch(() => {
+          // Ignore background overview hydration failure; primary workspace is already interactive.
+        });
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") return;
       if (err instanceof ClarivoApiError && err.status === 403) {
@@ -329,7 +338,7 @@ export function DashboardWorkspaceClient() {
     if (id === "overview") return;
     const match = DASHBOARD_NAV_ITEMS.find((item) => item.id === id);
     if (match) {
-      router.push(match.href);
+      router.push(selectedProjectId ? `${match.href}?projectId=${encodeURIComponent(selectedProjectId)}` : match.href);
     }
   };
 

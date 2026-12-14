@@ -9,7 +9,7 @@ import { DASHBOARD_NAV_ITEMS, type DashboardNavId } from "@/components/dashboard
 import { GlassCard, GradientButton } from "@/components/dashboard/glass-primitives";
 import { clarivoApi, type AuthUser, type ProjectDetail, type ProjectSummary } from "@/lib/api/endpoints";
 import { ClarivoApiError } from "@/lib/api/errors";
-import { getStoredDeveloperProjectId, setStoredDeveloperProjectId } from "@/lib/developer/selected-project";
+import { pickPreferredDeveloperProjectId, setStoredDeveloperProjectId } from "@/lib/developer/selected-project";
 
 export function useDeveloperProjectData() {
   const router = useRouter();
@@ -51,13 +51,10 @@ export function useDeveloperProjectData() {
         setUser(me.user);
         setProjects(result.projects);
         setSelectedProjectId((current) => {
-          const stored = getStoredDeveloperProjectId();
-          const preferred =
-            (queryProjectId && result.projects.some((item) => item.id === queryProjectId) ? queryProjectId : null) ??
-            (current && result.projects.some((item) => item.id === current) ? current : null) ??
-            (stored && result.projects.some((item) => item.id === stored) ? stored : null) ??
-            result.projects[0]?.id ??
-            null;
+          const preferred = pickPreferredDeveloperProjectId(result.projects, {
+            urlProjectId: queryProjectId,
+            currentProjectId: current,
+          });
           if (preferred) setStoredDeveloperProjectId(preferred);
           return preferred;
         });

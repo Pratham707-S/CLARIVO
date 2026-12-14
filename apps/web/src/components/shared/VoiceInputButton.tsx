@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, Mic, RotateCcw, Square, X } from "lucide-react";
 import { clarivoApi } from "@/lib/api/endpoints";
+import { useReducedMotion } from "@/hooks/use-reduced-motion";
 
 export interface VoiceInputButtonProps {
   onTranscribed: (text: string) => void;
@@ -13,32 +14,74 @@ export interface VoiceInputButtonProps {
 
 type VoiceLanguage = "auto" | "english" | "hindi" | "hinglish" | "marathi";
 
+const VOICE_LANGUAGE_LABELS: Record<VoiceLanguage, string> = {
+  auto: "Auto",
+  english: "English",
+  hindi: "Hindi",
+  hinglish: "Hinglish",
+  marathi: "Marathi",
+};
+
+const WAVEFORM_BAR_COUNT = 16;
+const IDLE_BARS = Array.from({ length: WAVEFORM_BAR_COUNT }, () => 0.18);
+
 export function VoiceInputButton({
   onTranscribed,
   disabled = false,
   maxDurationSeconds = 180,
   className = "",
 }: VoiceInputButtonProps) {
+  const reducedMotion = useReducedMotion();
   const [status, setStatus] = useState<"idle" | "recording" | "transcribing" | "error">("idle");
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [lastBlob, setLastBlob] = useState<Blob | null>(null);
   const [language, setLanguage] = useState<VoiceLanguage>("hinglish");
   const [lastLanguage, setLastLanguage] = useState<VoiceLanguage>("hinglish");
+  const [bars, setBars] = useState<number[]>(IDLE_BARS);
 
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const sourceNodeRef = useRef<MediaStreamAudioSourceNode | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const rafRef = useRef<number | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
   const timerRef = useRef<number | null>(null);
   const durationRef = useRef(0);
   const cancelledRef = useRef(false);
   const inFlightRef = useRef(false);
 
-  const cleanupMedia = () => {
+  const cleanupAudioAnalyser = useCallback(() => {
+    if (rafRef.current !== null) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    if (sourceNodeRef.current) {
+      try {
+        sourceNodeRef.current.disconnect();
+      } catch {
+        // Ignore disconnect errors on already-closed nodes.
+      }
+      sourceNodeRef.current = null;
+    }
+    analyserRef.current = null;
+    if (audioCtxRef.current) {
+      const ctx = audioCtxRef.current;
+      audioCtxRef.current = null;
+      if (ctx.state !== "closed") {
+        void ctx.close().catch(() => undefined);
+      }
+    }
+    setBars(IDLE_BARS);
+  }, []);
+
+  const cleanupMedia = useCallback(() => {
     if (timerRef.current !== null) {
       window.clearInterval(timerRef.current);
       timerRef.current = null;
     }
+    cleanupAudioAnalyser();
     if (streamRef.current) {
       for (const track of streamRef.current.getTracks()) {
         track.stop();
@@ -46,14 +89,14 @@ export function VoiceInputButton({
       streamRef.current = null;
     }
     recorderRef.current = null;
-  };
+  }, [cleanupAudioAnalyser]);
 
   useEffect(() => {
     return () => {
       cancelledRef.current = true;
       cleanupMedia();
     };
-  }, []);
+  }, [cleanupMedia]);
 
   const transcribeBlob = async (blob: Blob, recordedSeconds: number, selectedLanguage: VoiceLanguage) => {
     if (inFlightRef.current) return;
@@ -145,6 +188,49 @@ export function VoiceInputButton({
         void transcribeBlob(blob, durationRef.current || 1, language);
       };
 
+      try {
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (AudioCtx) {
+          const audioCtx = new AudioCtx();
+          const source = audioCtx.createMediaStreamSource(stream);
+          const analyser = audioCtx.createAnalyser();
+          analyser.fftSize = 64;
+          analyser.smoothingTimeConstant = 0.72;
+          source.connect(analyser);
+
+          audioCtxRef.current = audioCtx;
+          sourceNodeRef.current = source;
+          analyserRef.current = analyser;
+
+          const bins = new Uint8Array(analyser.frequencyBinCount);
+          let lastSampleAt = 0;
+
+          const sampleWaveform = (now: number) => {
+            if (!analyserRef.current) return;
+            const minIntervalMs = reducedMotion ? 220 : 32;
+            if (now - lastSampleAt >= minIntervalMs) {
+              lastSampleAt = now;
+              analyserRef.current.getByteFrequencyData(bins);
+              setBars((prev) =>
+                prev.map((prevVal, index) => {
+                  const binIndex = Math.min(bins.length - 1, index + 1);
+                  const raw = (bins[binIndex] ?? 0) / 255;
+                  const shaped = Math.min(1, Math.max(0.16, Math.pow(raw, 0.85) * 0.95 + 0.16));
+                  return reducedMotion ? shaped : prevVal * 0.48 + shaped * 0.52;
+                }),
+              );
+            }
+            rafRef.current = window.requestAnimationFrame(sampleWaveform);
+          };
+
+          rafRef.current = window.requestAnimationFrame(sampleWaveform);
+        }
+      } catch {
+        // Proceed without visual waveform if Web Audio API is unavailable.
+      }
+
       recorder.start(250);
       setStatus("recording");
       timerRef.current = window.setInterval(() => {
@@ -215,40 +301,81 @@ export function VoiceInputButton({
       ) : null}
 
       {status === "recording" ? (
-        <div className="inline-flex items-center gap-1.5 rounded-full border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700">
-          <span className="h-2 w-2 animate-pulse rounded-full bg-rose-600" />
-          <span className="tabular-nums">{formattedTime}</span>
-          <button
-            type="button"
-            onClick={stopRecording}
-            aria-label="Stop recording"
-            title="Stop and transcribe"
-            className="cursor-pointer rounded-full bg-rose-600 p-1 text-white hover:bg-rose-700"
-          >
-            <Square className="h-2.5 w-2.5 fill-current" />
-          </button>
-          <button
-            type="button"
-            onClick={cancelRecording}
-            aria-label="Cancel recording"
-            title="Cancel recording"
-            className="cursor-pointer rounded-full p-0.5 text-rose-600 hover:bg-rose-100"
-          >
-            <X className="h-3 w-3" />
-          </button>
+        <div
+          role="status"
+          aria-live="polite"
+          className={`inline-flex max-w-full flex-wrap items-center gap-2 rounded-2xl border border-[#4F46E5]/25 bg-[linear-gradient(135deg,rgba(239,246,255,0.96)_0%,rgba(245,243,255,0.96)_100%)] px-3 py-1.5 text-[11px] font-medium text-[#1E1B4B] shadow-[0_10px_28px_-14px_rgba(79,70,229,0.45)] backdrop-blur-md ${
+            reducedMotion ? "" : "animate-[clarivo-voice-panel-in_200ms_cubic-bezier(0.16,1,0.3,1)] transition-all duration-200 ease-out"
+          }`}
+        >
+          <span className="inline-flex items-center gap-1.5 font-semibold text-[#3730A3]">
+            <span
+              className={`h-2 w-2 rounded-full bg-gradient-to-tr from-[#2563EB] to-[#7C3AED] ${
+                reducedMotion ? "" : "animate-pulse"
+              }`}
+            />
+            <span>Listening to you...</span>
+          </span>
+
+          <div className="flex h-5 items-center gap-[2.5px] px-0.5" aria-hidden="true">
+            {bars.map((level, idx) => (
+              <span
+                key={idx}
+                style={{
+                  transform: `scaleY(${level.toFixed(3)})`,
+                }}
+                className={`h-4 w-[2.5px] origin-center rounded-full bg-gradient-to-t from-[#2563EB] via-[#4F46E5] to-[#7C3AED] ${
+                  reducedMotion ? "" : "transition-transform duration-75 ease-out"
+                }`}
+              />
+            ))}
+          </div>
+
+          <span className="tabular-nums text-[11px] font-semibold text-[#312E81]">
+            {formattedTime}
+          </span>
+
+          <span className="rounded-full border border-[#4F46E5]/20 bg-white/80 px-2 py-0.5 text-[10px] font-semibold text-[#4338CA]">
+            {VOICE_LANGUAGE_LABELS[language]}
+          </span>
+
+          <div className="inline-flex items-center gap-1">
+            <button
+              type="button"
+              onClick={cancelRecording}
+              aria-label="Cancel recording"
+              title="Cancel recording"
+              className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-full border border-slate-200/90 bg-white/85 text-[#475569] transition hover:border-slate-300 hover:bg-white hover:text-[#0F172A]"
+            >
+              <X className="h-3 w-3" />
+            </button>
+            <button
+              type="button"
+              onClick={stopRecording}
+              aria-label="Stop recording"
+              title="Stop and convert to text"
+              className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-full bg-[linear-gradient(135deg,#2563EB_0%,#7C3AED_100%)] text-white shadow-xs transition hover:brightness-110"
+            >
+              <Square className="h-2.5 w-2.5 fill-current" />
+            </button>
+          </div>
         </div>
       ) : null}
 
       {status === "transcribing" ? (
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700">
-          <Loader2 className="h-3 w-3 animate-spin" />
-          <span aria-hidden="true" className="inline-flex h-3 items-center gap-0.5">
-            <span className="h-1.5 w-0.5 animate-pulse rounded-full bg-indigo-500" />
-            <span className="h-3 w-0.5 animate-pulse rounded-full bg-indigo-500 [animation-delay:120ms]" />
-            <span className="h-2 w-0.5 animate-pulse rounded-full bg-indigo-500 [animation-delay:240ms]" />
+        <div
+          role="status"
+          aria-live="polite"
+          className={`inline-flex max-w-full items-center gap-2 rounded-2xl border border-[#4F46E5]/25 bg-[linear-gradient(135deg,rgba(239,246,255,0.96)_0%,rgba(243,232,255,0.94)_100%)] px-3 py-1.5 text-[11px] font-semibold text-[#3730A3] shadow-[0_10px_28px_-14px_rgba(79,70,229,0.38)] backdrop-blur-md ${
+            reducedMotion ? "" : "animate-[clarivo-voice-panel-in_180ms_cubic-bezier(0.16,1,0.3,1)] transition-all duration-200 ease-out"
+          }`}
+        >
+          <Loader2 className={`h-3.5 w-3.5 text-[#4F46E5] ${reducedMotion ? "" : "animate-spin"}`} />
+          <span>Converting to text...</span>
+          <span className="rounded-full border border-[#4F46E5]/20 bg-white/80 px-2 py-0.5 text-[10px] font-semibold text-[#4338CA]">
+            {VOICE_LANGUAGE_LABELS[lastLanguage]}
           </span>
-          <span>Converting to text…</span>
-        </span>
+        </div>
       ) : null}
 
       {status === "error" ? (

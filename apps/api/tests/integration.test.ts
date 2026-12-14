@@ -3,11 +3,9 @@ import request, { type Agent } from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
 import { createPrismaClient } from "../src/infrastructure/prisma.js";
+import { assertSafeDestructiveTestDatabase } from "./test-database-safety.js";
 
-const databaseUrl = process.env.DATABASE_URL ?? "";
-if (!databaseUrl.includes("localhost") && !databaseUrl.includes("127.0.0.1")) {
-  throw new Error("Integration tests require a local PostgreSQL DATABASE_URL.");
-}
+assertSafeDestructiveTestDatabase();
 
 const prisma = createPrismaClient();
 const app = createApp({ prisma });
@@ -40,6 +38,10 @@ beforeAll(async () => {
   await prisma.requirementConflict.deleteMany();
   await prisma.requirementVersion.deleteMany();
   await prisma.requirementEvidence.deleteMany();
+  await prisma.executionTaskDependency.deleteMany();
+  await prisma.executionMilestoneRequirement.deleteMany();
+  await prisma.executionTaskRequirement.deleteMany();
+  await prisma.executionPlanRequirement.deleteMany();
   await prisma.requirement.deleteMany();
   await prisma.clarification.deleteMany();
   await prisma.briefDraft.deleteMany();

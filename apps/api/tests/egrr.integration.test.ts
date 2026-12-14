@@ -4,10 +4,12 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { AnalysisOutput } from "@clarivo/contracts";
 import { createApp } from "../src/app.js";
 import { createPrismaClient } from "../src/infrastructure/prisma.js";
+import { assertSafeDestructiveTestDatabase } from "./test-database-safety.js";
 import { MockAIProvider } from "../src/integrations/ai/mock.js";
 import type { AIAnalysisInput, AIProvider } from "../src/integrations/ai/provider.js";
 
 const prisma = createPrismaClient();
+assertSafeDestructiveTestDatabase();
 const sourceText = "The website must support account login for customers.";
 const output: AnalysisOutput = {
   projectObjective: "Create a customer website.",
@@ -102,6 +104,10 @@ beforeAll(async () => {
   await prisma.requirementConflict.deleteMany();
   await prisma.requirementVersion.deleteMany();
   await prisma.requirementEvidence.deleteMany();
+  await prisma.executionTaskDependency.deleteMany();
+  await prisma.executionMilestoneRequirement.deleteMany();
+  await prisma.executionTaskRequirement.deleteMany();
+  await prisma.executionPlanRequirement.deleteMany();
   await prisma.requirement.deleteMany();
   await prisma.clarification.deleteMany();
   await prisma.briefDraft.deleteMany();
@@ -212,17 +218,29 @@ describe("EGRR core engine", () => {
       .send({ expectedVersion: 1 });
     expect(approved.status).toBe(200);
     expect(approved.body.requirement.approvalStatus).toBe("APPROVED");
-    expect(approved.body.requirement.version).toBe(2);
+    expect(approved.body.requirement.version).toBe(1);
+    expect(await prisma.requirementVersion.count({ where: { requirementId: confirmedId } })).toBe(1);
     const duplicate = await analysisOwner.agent
       .post(`/api/v1/projects/${secondProjectId}/requirements/${confirmedId}/approve`)
       .set("x-csrf-token", analysisOwner.csrf)
       .set("idempotency-key", "approve-duplicate")
       .send({ expectedVersion: 1 });
-    expect(duplicate.status).toBe(409);
+    expect(duplicate.status).toBe(200);
+    expect(duplicate.body.requirement.version).toBe(1);
     const outsiderRead = await outsider.agent.get(
       `/api/v1/projects/${secondProjectId}/requirements/${confirmedId}/history`,
     );
     expect(outsiderRead.status).toBe(404);
+    const revisionEvidence = await analysisOwner.agent
+      .post(`/api/v1/projects/${secondProjectId}/messages`)
+      .set("x-csrf-token", analysisOwner.csrf)
+      .set("idempotency-key", "egrr-password-reset-evidence")
+      .send({
+        content: "The website must support account login and password reset for customers.",
+        channel: "website",
+      });
+    expect(revisionEvidence.status).toBe(201);
+    const revisionEvidenceMessage = revisionEvidence.body.message;
     const revision = await analysisOwner.agent
       .post(`/api/v1/projects/${secondProjectId}/requirements/${confirmedId}/revisions`)
       .set("x-csrf-token", analysisOwner.csrf)
@@ -231,20 +249,19 @@ describe("EGRR core engine", () => {
         classification: "CONFIRMED",
         evidence: [
           {
-            sourceMessageId: (await analysisOwner.agent.get(`/api/v1/projects/${secondProjectId}`)).body.project
-              .messages[0].id,
-            quotation: sourceText,
+            sourceMessageId: revisionEvidenceMessage.id,
+            quotation: revisionEvidenceMessage.content,
             startOffset: 0,
-            endOffset: Array.from(sourceText).length,
+            endOffset: Array.from(revisionEvidenceMessage.content).length,
           },
         ],
         unresolvedDecisions: [],
         changeReason: "Client added password reset.",
-        expectedVersion: 2,
+        expectedVersion: 1,
       });
     expect(revision.status).toBe(201);
     expect(revision.body.requirement.approvalStatus).toBe("PENDING");
-    expect(revision.body.requirement.version).toBe(3);
+    expect(revision.body.requirement.version).toBe(2);
     const dependency = await analysisOwner.agent
       .post(`/api/v1/projects/${secondProjectId}/requirements/${confirmedId}/dependencies`)
       .set("x-csrf-token", analysisOwner.csrf)
@@ -272,7 +289,7 @@ describe("EGRR core engine", () => {
         evidence: [],
         unresolvedDecisions: [],
         changeReason: "stale",
-        expectedVersion: 2,
+        expectedVersion: 1,
       });
     expect(stale.status).toBe(409);
     const clarification = await analysisOwner.agent.get(`/api/v1/projects/${secondProjectId}/clarifications`);
@@ -282,9 +299,7 @@ describe("EGRR core engine", () => {
       .set("x-csrf-token", analysisOwner.csrf)
       .send({
         status: "RESOLVED",
-        answer: "Admin and customer roles are required.",
-        sourceMessageId: (await analysisOwner.agent.get(`/api/v1/projects/${secondProjectId}`)).body.project.messages[0]
-          .id,
+        answer: "Admin and customer roles are required for website access.",
       });
     expect(resolved.status).toBe(200);
     const repeatResolution = await analysisOwner.agent
@@ -295,7 +310,7 @@ describe("EGRR core engine", () => {
     const history = await analysisOwner.agent.get(
       `/api/v1/projects/${secondProjectId}/requirements/${confirmedId}/history`,
     );
-    expect(history.body.versions.map((version: { version: number }) => version.version)).toEqual([1, 2, 3]);
+    expect(history.body.versions.map((version: { version: number }) => version.version)).toEqual([1, 2]);
     expect(
       (await analysisOwner.agent.get(`/api/v1/projects/${secondProjectId}/activity`)).body.activity.length,
     ).toBeGreaterThan(0);

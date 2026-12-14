@@ -1,0 +1,41 @@
+/* ==========================================================================
+   React Bits Star Border Keyframes (Restrained Cyan-Blue & Violet)
+   ========================================================================== */
+
+@keyframes star-movement-bottom {
+  0% {
+    transform: translate(0%, 0%);
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate(-100%, 0%);
+    opacity: 0;
+  }
+}
+
+@keyframes star-movement-top {
+  0% {
+    transform: translate(0%, 0%);
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate(100%, 0%);
+    opacity: 0;
+  }
+}
+
+.clarivo-star-border-bottom {
+  animation: star-movement-bottom 6s linear infinite alternate;
+}
+
+.clarivo-star-border-top {
+  animation: star-movement-top 6s linear infinite alternate;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .clarivo-star-border-bottom,
+  .clarivo-star-border-top {
+    animation: none;
+    opacity: 0.35;
+  }
+}

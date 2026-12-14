@@ -7,6 +7,7 @@ import {
   getSnapshot,
   listSnapshots,
   markdownExport,
+  pdfExport,
   recordAgreementDecision,
 } from "../../application/agreement.js";
 import { evaluateReadiness, latestReadiness } from "../../application/readiness.js";
@@ -124,13 +125,29 @@ export function agreementRouter(dependencies: { prisma: PrismaClient }): Router 
       await projectMembership(dependencies.prisma, projectId, request.user!.id);
       const snapshot = await getSnapshot(dependencies.prisma, projectId, param(request.params.snapshotId));
       const format =
-        request.query.format === "json"
-          ? "json"
-          : request.query.format === "markdown" || !request.query.format
-            ? "markdown"
-            : undefined;
-      if (!format) throw new AppError("INVALID_EXPORT_FORMAT", "Use markdown or json for snapshot export.", 400);
+        request.query.format === "pdf"
+          ? "pdf"
+          : request.query.format === "json"
+            ? "json"
+            : request.query.format === "markdown" || !request.query.format
+              ? "markdown"
+              : undefined;
+      if (!format) throw new AppError("INVALID_EXPORT_FORMAT", "Use pdf, markdown, or json for snapshot export.", 400);
       if (format === "json") return response.json({ snapshot });
+      if (format === "pdf") {
+        const project = await dependencies.prisma.project.findUnique({
+          where: { id: projectId },
+          select: { name: true },
+        });
+        const pdfBytes = pdfExport(snapshot, project?.name ?? "CLARIVO Project");
+        const slug = (project?.name ?? "clarivo-project").toLowerCase().replace(/[^a-z0-9]+/g, "-");
+        response.setHeader("Content-Type", "application/pdf");
+        response.setHeader(
+          "Content-Disposition",
+          `attachment; filename="${slug}-brief-v${snapshot.version}.pdf"`,
+        );
+        return response.send(Buffer.from(pdfBytes));
+      }
       response.type("text/markdown").send(markdownExport(snapshot));
     } catch (error) {
       next(error);

@@ -1,0 +1,111 @@
+/* ==========================================================================
+   CLARIVO Design System Tokens (Light Frosted-Glass Reference Direction)
+   Extracted from the CLARIVO UI reference: icy-white & periwinkle canvas,
+   luminous blue-purple atmospheric waves, translucent white glass surfaces,
+   and deep slate typography.
+   ========================================================================== */
+
+:root {
+  /* Centralized Frosted Minimalism Palette */
+  --clarivo-ink: #111827;
+  --clarivo-ink-soft: #182332;
+  --clarivo-ice-blue: #759fc8;
+  --clarivo-glacier: #b8c9de;
+  --clarivo-frost: #e6eef6;
+  --clarivo-lavender: #a9aec8;
+  --clarivo-background: #f5f7fa;
+  --clarivo-text-primary: #111827;
+  --clarivo-text-secondary: #475569;
+  --clarivo-text-muted: #64748b;
+  --clarivo-border: rgba(170, 183, 197, 0.3);
+  --clarivo-glass: rgba(230, 238, 246, 0.55);
+  --clarivo-shadow: 0 8px 32px rgba(36, 56, 85, 0.08);
+
+  /* Background-Specific Atmospheric Tokens (Separated from Text & Button Tokens) */
+  --bg-wave-sky: #60a5fa;
+  --bg-wave-cyan: #38bdf8;
+  --bg-wave-indigo: #818cf8;
+  --bg-wave-violet: #c084fc;
+  --bg-wave-lavender: #ddd6fe;
+  --bg-wave-ice: #e0f2fe;
+  --color-bg-canvas: #f6f8ff;
+  --color-bg-canvas-alt: #eef2ff;
+  --gradient-canvas: linear-gradient(180deg, #f9faff 0%, #f1f5ff 48%, #f6f7ff 100%);
+  --color-brand-glow-blue: rgba(56, 189, 248, 0.36);
+  --color-brand-glow-indigo: rgba(99, 102, 241, 0.28);
+  --color-brand-glow-violet: rgba(167, 139, 250, 0.3);
+
+  /* Text Colors */
+  --color-text-primary: #111827;
+  --color-text-secondary: #475569;
+  --color-text-muted: #64748b;
+  --color-text-inverse: #ffffff;
+
+  /* Border Colors */
+  --color-border-subtle: rgba(170, 183, 197, 0.26);
+  --color-border-default: rgba(170, 183, 197, 0.36);
+  --color-border-glass: rgba(255, 255, 255, 0.85);
+  --color-border-focus: rgba(117, 159, 200, 0.55);
+
+  /* Semantic Status Colors (Preserved for Meaning) */
+  --color-status-success: #059669;
+  --color-status-warning: #d97706;
+  --color-status-error: #e11d48;
+  --color-status-info: #527fa8;
+
+  /* Gradients */
+  --gradient-brand: linear-gradient(135deg, #182332 0%, #34465b 100%);
+  --gradient-brand-soft: linear-gradient(135deg, rgba(184, 201, 222, 0.22) 0%, rgba(169, 174, 200, 0.2) 100%);
+  --gradient-canvas: linear-gradient(180deg, #fafbfd 0%, #f5f7fa 50%, #f1f5f9 100%);
+  --gradient-glass-sheen: linear-gradient(145deg, rgba(255, 255, 255, 0.78) 0%, rgba(230, 238, 246, 0.52) 100%);
+
+  /* Typography */
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Spacing Scale */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-12: 3rem;
+  --space-16: 4rem;
+  --space-24: 6rem;
+
+  /* Border Radius */
+  --radius-sm: 0.5rem;
+  --radius-md: 0.75rem;
+  --radius-lg: 1rem;
+  --radius-xl: 1.5rem;
+  --radius-2xl: 2rem;
+  --radius-pill: 9999px;
+
+  /* Shadows (Restrained Layered Natural Depth) */
+  --shadow-sm: 0 2px 10px rgba(36, 56, 85, 0.05);
+  --shadow-md: 0 8px 28px rgba(36, 56, 85, 0.07), 0 2px 8px rgba(17, 24, 39, 0.03);
+  --shadow-lg: 0 18px 44px rgba(36, 56, 85, 0.1), 0 4px 12px rgba(17, 24, 39, 0.04);
+  --shadow-glow-brand: 0 8px 28px rgba(117, 159, 200, 0.16), 0 0 40px rgba(169, 174, 200, 0.12);
+
+  /* Animation Durations */
+  --duration-fast: 150ms;
+  --duration-normal: 300ms;
+  --duration-slow: 600ms;
+  --duration-cinematic: 900ms;
+
+  /* Easing Curves */
+  --ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* Z-Index Layers */
+  --z-background: -10;
+  --z-base: 0;
+  --z-elevated: 10;
+  --z-sticky: 20;
+  --z-navbar: 40;
+  --z-overlay: 50;
+  --z-modal: 60;
+  --z-toast: 70;
+}

@@ -1,0 +1,1 @@
+ALTER TABLE "TelegramUpdate" ADD COLUMN "attempts" INTEGER NOT NULL DEFAULT 0;

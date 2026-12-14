@@ -22,6 +22,7 @@ import {
   useDeveloperProjectData,
 } from "@/components/developer/DeveloperProjectPage";
 import { PageGuidance, PageGuidanceTrigger } from "@/components/shared/PageGuidance";
+import { humanizeCode } from "@/lib/utils/humanize";
 import { GlassCard } from "@/components/dashboard/glass-primitives";
 import Link from "next/link";
 import { clarivoApi, type ExecutionPlanVersionSummary, type ProjectAuditEvent } from "@/lib/api/endpoints";
@@ -277,7 +278,7 @@ export function VersionHistoryWorkspaceClient() {
                             v{ver.version} (rev {ver.revision})
                           </span>
                           <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10.5px] font-bold text-[#475569]">
-                            {ver.status.replaceAll("_", " ")}
+                            {humanizeCode(ver.status)}
                           </span>
                           {ver.current ? (
                             <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10.5px] font-bold text-emerald-700">

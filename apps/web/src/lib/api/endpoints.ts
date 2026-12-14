@@ -286,6 +286,7 @@ export interface InterviewTurnView {
   content: string;
   sequence: number;
   createdAt: string;
+  sourceChannel?: string | null;
 }
 
 export interface InterviewSessionView {

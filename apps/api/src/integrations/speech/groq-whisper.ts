@@ -4,11 +4,35 @@ import { SpeechProviderError, type SpeechToTextProvider } from "./provider.js";
 export class GroqWhisperProvider implements SpeechToTextProvider {
   constructor(private readonly env: Pick<Env, "GROQ_API_KEY" | "GROQ_STT_MODEL">) {}
 
-  async transcribe(input: { audio: Buffer; mimeType: string; signal: AbortSignal }) {
+  async transcribe(input: {
+    audio: Buffer;
+    mimeType: string;
+    signal: AbortSignal;
+    language: "auto" | "english" | "hindi" | "hinglish" | "marathi";
+  }) {
     if (!this.env.GROQ_API_KEY) throw new SpeechProviderError("NOT_CONFIGURED");
     const form = new FormData();
     form.append("model", this.env.GROQ_STT_MODEL);
     form.append("response_format", "verbose_json");
+    const whisperLanguage = {
+      auto: undefined,
+      english: "en",
+      hindi: "hi",
+      hinglish: "hi",
+      marathi: "mr",
+    }[input.language];
+    if (whisperLanguage) form.append("language", whisperLanguage);
+    const prompt = {
+      auto: undefined,
+      english: "Transcribe the spoken English accurately in English. Preserve names, technical terms, and numbers.",
+      hindi:
+        "Transcribe the spoken Hindi in Devanagari script. Preserve names, technical terms, and numbers as spoken.",
+      hinglish:
+        "Transcribe Hindi mixed with English as Hinglish using Latin/Roman letters for Hindi words. Never use Urdu/Arabic or Devanagari script. Keep English technical terms, names, and numbers unchanged. Do not translate or summarize.",
+      marathi:
+        "Transcribe the spoken Marathi in Devanagari script. Preserve names, technical terms, and numbers as spoken.",
+    }[input.language];
+    if (prompt) form.append("prompt", prompt);
     const extension =
       {
         "audio/webm": "webm",

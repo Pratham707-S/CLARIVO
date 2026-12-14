@@ -306,7 +306,12 @@ export interface InterviewSessionView {
 
 export const clarivoApi = {
   speech: {
-    transcribe: (audio: Blob, signal?: AbortSignal, durationMs?: number) => {
+    transcribe: (
+      audio: Blob,
+      signal?: AbortSignal,
+      durationMs?: number,
+      language: "auto" | "english" | "hindi" | "hinglish" | "marathi" = "hinglish",
+    ) => {
       const mimeType = audio.type.split(";")[0]?.trim().toLowerCase() || "audio/webm";
       const normalizedAudio = mimeType === audio.type ? audio : new Blob([audio], { type: mimeType });
       return apiRequest<SpeechTranscriptionResponse>("/api/v1/speech/transcriptions", {
@@ -314,6 +319,7 @@ export const clarivoApi = {
         rawBody: normalizedAudio,
         headers: {
           "Content-Type": mimeType,
+          "X-Transcription-Language": language,
           ...(durationMs !== undefined ? { "X-Audio-Duration-Ms": String(durationMs) } : {}),
         },
         ...(signal ? { signal } : {}),

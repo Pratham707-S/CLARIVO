@@ -3,6 +3,7 @@ export interface SpeechToTextProvider {
     audio: Buffer;
     mimeType: string;
     signal: AbortSignal;
+    language: "auto" | "english" | "hindi" | "hinglish" | "marathi";
   }): Promise<{ text: string; language?: string; durationSeconds?: number }>;
 }
 

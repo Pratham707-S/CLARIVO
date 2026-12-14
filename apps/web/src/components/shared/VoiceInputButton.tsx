@@ -11,6 +11,8 @@ export interface VoiceInputButtonProps {
   className?: string;
 }
 
+type VoiceLanguage = "auto" | "english" | "hindi" | "hinglish" | "marathi";
+
 export function VoiceInputButton({
   onTranscribed,
   disabled = false,
@@ -21,6 +23,8 @@ export function VoiceInputButton({
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [lastBlob, setLastBlob] = useState<Blob | null>(null);
+  const [language, setLanguage] = useState<VoiceLanguage>("hinglish");
+  const [lastLanguage, setLastLanguage] = useState<VoiceLanguage>("hinglish");
 
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -51,7 +55,7 @@ export function VoiceInputButton({
     };
   }, []);
 
-  const transcribeBlob = async (blob: Blob, recordedSeconds: number) => {
+  const transcribeBlob = async (blob: Blob, recordedSeconds: number, selectedLanguage: VoiceLanguage) => {
     if (inFlightRef.current) return;
     if (blob.size < 256) {
       setStatus("error");
@@ -65,7 +69,12 @@ export function VoiceInputButton({
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 45_000);
     try {
-      const data = await clarivoApi.speech.transcribe(blob, controller.signal, Math.max(1000, recordedSeconds * 1000));
+      const data = await clarivoApi.speech.transcribe(
+        blob,
+        controller.signal,
+        Math.max(1000, recordedSeconds * 1000),
+        selectedLanguage,
+      );
       const text = data.transcript.trim();
       if (!text) {
         throw new Error("No speech was detected in the recording.");
@@ -132,7 +141,8 @@ export function VoiceInputButton({
           return;
         }
         setLastBlob(blob);
-        void transcribeBlob(blob, durationRef.current || 1);
+        setLastLanguage(language);
+        void transcribeBlob(blob, durationRef.current || 1, language);
       };
 
       recorder.start(250);
@@ -177,12 +187,27 @@ export function VoiceInputButton({
   return (
     <div className={`inline-flex flex-wrap items-center gap-1.5 ${className}`}>
       {status === "idle" ? (
+        <select
+          aria-label="Voice transcription language"
+          value={language}
+          onChange={(event) => setLanguage(event.target.value as VoiceLanguage)}
+          disabled={disabled}
+          className="h-8 max-w-28 rounded-full border border-slate-200/90 bg-white/85 px-2 text-[11px] text-[#526080] outline-none focus:border-[#4F46E5]"
+        >
+          <option value="english">English</option>
+          <option value="hindi">Hindi</option>
+          <option value="hinglish">Hinglish</option>
+          <option value="marathi">Marathi</option>
+          <option value="auto">Auto</option>
+        </select>
+      ) : null}
+      {status === "idle" ? (
         <button
           type="button"
           disabled={disabled}
           onClick={() => void startRecording()}
           aria-label="Start voice input"
-          title="Voice input (English, Hindi, Hinglish · processed via Groq Whisper)"
+          title={`Voice input (${language}) · processed via Groq Whisper`}
           className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-slate-200/90 bg-white/85 text-[#526080] shadow-2xs transition hover:border-[#4F46E5]/40 hover:text-[#4F46E5] disabled:cursor-not-allowed disabled:opacity-50"
         >
           <Mic className="h-3.5 w-3.5" />
@@ -235,7 +260,7 @@ export function VoiceInputButton({
           {lastBlob ? (
             <button
               type="button"
-              onClick={() => void transcribeBlob(lastBlob, durationRef.current || 1)}
+              onClick={() => void transcribeBlob(lastBlob, durationRef.current || 1, lastLanguage)}
               className="inline-flex cursor-pointer items-center gap-1 font-semibold underline"
             >
               <RotateCcw className="h-3 w-3" />

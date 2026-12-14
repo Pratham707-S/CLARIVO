@@ -46,6 +46,11 @@ export function speechRouter(dependencies: {
         if (durationMs > MAX_DURATION_SECONDS * 1000)
           throw new AppError("STT_DURATION_EXCEEDED", "Recordings must be three minutes or shorter.", 413);
       }
+      const requestedLanguage = request.header("x-transcription-language") ?? "hinglish";
+      const supportedLanguages = ["auto", "english", "hindi", "hinglish", "marathi"] as const;
+      if (!supportedLanguages.includes(requestedLanguage as (typeof supportedLanguages)[number])) {
+        throw new AppError("STT_INVALID_LANGUAGE", "Choose a supported transcription language.", 400);
+      }
       const now = Date.now();
       for (const [id, state] of attempts) if (state.resetAt <= now) attempts.delete(id);
       const userId = request.user!.id;
@@ -56,7 +61,12 @@ export function speechRouter(dependencies: {
       const audio = await readBoundedAudio(request);
       if (audio.length === 0)
         throw new AppError("STT_EMPTY_AUDIO", "The recording is empty. Record a short message and try again.", 422);
-      const result = await dependencies.provider.transcribe({ audio, mimeType, signal: controller.signal });
+      const result = await dependencies.provider.transcribe({
+        audio,
+        mimeType,
+        signal: controller.signal,
+        language: requestedLanguage as (typeof supportedLanguages)[number],
+      });
       if (controller.signal.aborted)
         throw new AppError("STT_TIMEOUT", "Transcription took too long. Try a shorter recording.", 504);
       if (result.durationSeconds !== undefined && result.durationSeconds > MAX_DURATION_SECONDS)

@@ -20,6 +20,7 @@ describe("Groq speech transcription API contract", () => {
       const headers = new Headers(init?.headers);
       expect(headers.get("Content-Type")).toBe("audio/webm");
       expect(headers.get("X-Audio-Duration-Ms")).toBe("4200");
+      expect(headers.get("X-Transcription-Language")).toBe("hinglish");
       expect(headers.get("X-Clarivo-Portal")).toBe("client");
       expect(headers.get("X-CSRF-Token")).toBe("client-csrf-token");
       return new Response(
@@ -97,7 +98,7 @@ describe("Groq speech transcription API contract", () => {
       });
       vi.stubGlobal("fetch", fetchMock);
 
-      const result = await clarivoApi.speech.transcribe(audio, undefined, 6000);
+      const result = await clarivoApi.speech.transcribe(audio, undefined, 6000, "hindi");
 
       expect(result.transcript).toBe("test transcription");
       expect(requests.map((request) => request.method)).toEqual(["POST", "GET", "POST"]);
@@ -106,6 +107,7 @@ describe("Groq speech transcription API contract", () => {
       expect(requests[1]?.url).toContain("/api/v1/auth/csrf");
       expect(requests[2]?.url).toContain("/api/v1/speech/transcriptions");
       expect(requests[0]?.csrf).toMatch(/^old-/);
+      expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get("X-Transcription-Language")).toBe("hindi");
       expect(requests[2]?.csrf).toBe("session-matched-token");
       expect(fetchMock).toHaveBeenCalledTimes(3);
     },

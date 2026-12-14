@@ -9,11 +9,13 @@ const prisma = createPrismaClient();
 let duration = 12;
 let transcript = "Customers can book an appointment.";
 let seenMime = "";
+let seenLanguage = "";
 let providerFailure: SpeechProviderError | null = null;
 const provider: SpeechToTextProvider = {
   async transcribe(input) {
     if (providerFailure) throw providerFailure;
     seenMime = input.mimeType;
+    seenLanguage = input.language;
     return { text: transcript, language: "en", durationSeconds: duration };
   },
 };
@@ -48,11 +50,13 @@ describe("speech transcription endpoint", () => {
         .set("Cookie", cookie)
         .set("X-Clarivo-Portal", role.toLowerCase())
         .set("X-CSRF-Token", csrf)
+        .set("X-Transcription-Language", role === "CLIENT" ? "hinglish" : "english")
         .set("Content-Type", "audio/webm")
         .send(Buffer.from("valid-audio-fixture"));
       expect(response.status).toBe(200);
       expect(response.body).toEqual({ transcript, language: "en", editable: true, autoSubmitted: false });
       expect(seenMime).toBe("audio/webm");
+      expect(seenLanguage).toBe(role === "CLIENT" ? "hinglish" : "english");
     }
     const demo = await request(app).post("/api/v1/demo/sandbox/enter").send({ role: "CLIENT" });
     expect(demo.status).toBe(200);

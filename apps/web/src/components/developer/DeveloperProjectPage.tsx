@@ -70,6 +70,30 @@ export function useDeveloperProjectData() {
     return () => controller.abort();
   }, [queryProjectId]);
 
+  const refreshProjectsAndSelect = useCallback(
+    async (preferredId?: string) => {
+      try {
+        const result = await clarivoApi.projects.list();
+        setProjects(result.projects);
+        const nextId =
+          (preferredId && result.projects.some((item) => item.id === preferredId) ? preferredId : null) ??
+          selectedProjectId ??
+          result.projects[0]?.id ??
+          null;
+        if (nextId) {
+          setSelectedProjectId(nextId);
+          setStoredDeveloperProjectId(nextId);
+          if (typeof window !== "undefined") {
+            router.replace(`${window.location.pathname}?projectId=${encodeURIComponent(nextId)}`);
+          }
+        }
+      } catch {
+        // Ignore transient refresh failure; existing project list remains visible.
+      }
+    },
+    [router, selectedProjectId],
+  );
+
   useEffect(() => {
     if (!selectedProjectId) {
       setProject(null);
@@ -77,7 +101,10 @@ export function useDeveloperProjectData() {
       return;
     }
     void loadProject(selectedProjectId);
-    const timer = window.setInterval(() => void loadProject(selectedProjectId, true), 15000);
+    const timer = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+      void loadProject(selectedProjectId, true);
+    }, 15000);
     return () => window.clearInterval(timer);
   }, [loadProject, selectedProjectId]);
 
@@ -115,6 +142,7 @@ export function useDeveloperProjectData() {
     error,
     loadProject,
     selectProject,
+    refreshProjectsAndSelect,
     navigate,
     logout,
   };

@@ -59,7 +59,10 @@ export function ProjectConversationPanel({
     setError(null);
     if (!projectId) return;
     void loadMessages(false);
-    const interval = window.setInterval(() => void loadMessages(true), 15_000);
+    const interval = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+      void loadMessages(true);
+    }, 15_000);
     return () => window.clearInterval(interval);
   }, [loadMessages, projectId]);
 

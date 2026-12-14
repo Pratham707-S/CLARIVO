@@ -125,6 +125,9 @@ export function DashboardWorkspaceClient() {
 
       const nextOverviews: Record<string, ProjectOverviewResponse> = {};
       const nextTelegramCounts: Record<string, number> = {};
+      // Unblock the primary dashboard immediately once projects are known; secondary
+      // per-project overview/telegram cards hydrate progressively in the background.
+      setLoadingData(false);
       for (const entry of overviewEntries) {
         if (entry.overview) {
           nextOverviews[entry.projectId] = entry.overview;
@@ -171,9 +174,11 @@ export function DashboardWorkspaceClient() {
           setWorkspaceExpanded(true);
         }
       }
+      const mePromise = clarivoApi.auth.me(signal);
+      const workspacePromise = loadWorkspaceData(signal);
       let meResult: Awaited<ReturnType<typeof clarivoApi.auth.me>>;
       try {
-        meResult = await clarivoApi.auth.me(signal);
+        meResult = await mePromise;
       } catch (authErr) {
         const isUnauth = authErr instanceof ClarivoApiError && (authErr.status === 401 || authErr.status === 403);
         if (
@@ -184,11 +189,12 @@ export function DashboardWorkspaceClient() {
         ) {
           await clarivoApi.demo.enterSandbox("DEVELOPER");
           meResult = await clarivoApi.auth.me(signal);
+          await loadWorkspaceData(signal);
         } else {
           throw authErr;
         }
       }
-      await loadWorkspaceData(signal);
+      await workspacePromise;
       setUser(meResult.user);
       setAuthFailureKind("none");
       setAuthErrorMessage(null);
@@ -585,7 +591,16 @@ export function DashboardWorkspaceClient() {
           requirementChanges={requirementChanges}
           selectedProjectId={selectedProjectId}
           pendingRequestsSlot={
-            <DeveloperConnectionRequestsPanel compactPendingOnly onChanged={() => loadWorkspaceData()} />
+            <DeveloperConnectionRequestsPanel
+              compactPendingOnly
+              onChanged={(acceptedProjectId) => {
+                if (acceptedProjectId) {
+                  setSelectedProjectId(acceptedProjectId);
+                  setStoredDeveloperProjectId(acceptedProjectId);
+                }
+                return loadWorkspaceData();
+              }}
+            />
           }
           onSelectProject={(id) => {
             setSelectedProjectId(id);

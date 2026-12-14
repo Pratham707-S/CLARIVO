@@ -7,6 +7,7 @@ import {
   EmptyProjectState,
   LoadingState,
   PageHeader,
+  ProjectSelector,
   useDeveloperProjectData,
 } from "@/components/developer/DeveloperProjectPage";
 import { DeveloperConnectionRequestsPanel } from "@/components/dashboard/DeveloperConnectionRequestsPanel";
@@ -25,7 +26,14 @@ export function ClientsCollaborationWorkspaceClient() {
           title="Clients & Collaboration"
           subtitle="Manage incoming client connection requests, private client lookup, and project access."
           actions={
-            <PageGuidanceTrigger open={guidanceOpen} onToggle={() => setGuidanceOpen((prev) => !prev)} />
+            <div className="flex flex-wrap items-center gap-2">
+              <PageGuidanceTrigger open={guidanceOpen} onToggle={() => setGuidanceOpen((prev) => !prev)} />
+              <ProjectSelector
+                projects={data.projects}
+                selectedProjectId={data.selectedProjectId}
+                onChange={data.selectProject}
+              />
+            </div>
           }
         />
 
@@ -53,12 +61,16 @@ export function ClientsCollaborationWorkspaceClient() {
           <LoadingState text="Loading collaboration workspace..." />
         ) : (
           <>
-            <DeveloperConnectionRequestsPanel onChanged={() => data.router.refresh()} />
+            <DeveloperConnectionRequestsPanel
+              onChanged={(acceptedProjectId) => data.refreshProjectsAndSelect(acceptedProjectId)}
+            />
             {data.selectedProjectId && data.user ? (
               <ProjectConversationPanel
                 projectId={data.selectedProjectId}
                 currentUserId={data.user.id}
                 currentRole="DEVELOPER"
+                title={`Project Conversation${data.project?.name ? ` · ${data.project.name}` : ""}`}
+                subtitle="Direct messages synced to this exact project across Developer and Client portals."
               />
             ) : (
               <EmptyProjectState />

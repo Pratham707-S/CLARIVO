@@ -9,7 +9,7 @@ export function DeveloperConnectionRequestsPanel({
   onChanged,
   compactPendingOnly = false,
 }: {
-  onChanged?: () => Promise<void> | void;
+  onChanged?: (acceptedProjectId?: string) => Promise<void> | void;
   compactPendingOnly?: boolean;
 } = {}) {
   const [requests, setRequests] = useState<
@@ -73,7 +73,8 @@ export function DeveloperConnectionRequestsPanel({
   }, [load]);
 
   async function decide(id: string, decision: "ACCEPTED" | "DECLINED") {
-    const targetName = requests.find((r) => r.id === id)?.project.name ?? "Client project";
+    const targetProject = requests.find((r) => r.id === id)?.project;
+    const targetName = targetProject?.name ?? "Client project";
     setWorking(id);
     setError(null);
     try {
@@ -82,7 +83,7 @@ export function DeveloperConnectionRequestsPanel({
         setJustAcceptedName(targetName);
       }
       await load();
-      await onChanged?.();
+      await onChanged?.(decision === "ACCEPTED" ? targetProject?.id : undefined);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to update this request.");
     } finally {

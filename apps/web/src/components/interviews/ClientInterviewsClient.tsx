@@ -138,18 +138,17 @@ export function ClientInterviewsClient() {
     else setLoading(true);
     setError(null);
     try {
-      const [overviewResult, requirementsResult, clarificationsResult, activeResult, reportResult] = await Promise.all([
-        projectPortalApi.overview(projectId, signal),
+      const secondaryPromise = Promise.allSettled([
         clarivoApi.projects.requirements(projectId, signal),
         clarivoApi.projects.clarifications(projectId, signal),
-        clarivoApi.projects.activeInterview(projectId, signal),
         projectPortalApi.report(projectId, signal),
+      ]);
+      const [overviewResult, activeResult] = await Promise.all([
+        projectPortalApi.overview(projectId, signal),
+        clarivoApi.projects.activeInterview(projectId, signal),
       ]);
       if (signal?.aborted || sequence !== requestSequence.current) return;
       setOverview(overviewResult);
-      setRequirements(requirementsResult.requirements);
-      setClarifications(clarificationsResult.clarifications);
-      setReport(reportResult);
       const fallbackOverviewSession = overviewResult.interviews[0] ?? null;
       const targetSessionId = activeResult.session?.id ?? fallbackOverviewSession?.id ?? null;
       if (activeResult.session) {
@@ -169,12 +168,17 @@ export function ClientInterviewsClient() {
       } else {
         setSession(null);
       }
-      if (targetSessionId) {
-        const historyResult = await clarivoApi.projects.interviewHistory(projectId, targetSessionId, signal);
-        if (!signal?.aborted && sequence === requestSequence.current) setHistory({ turns: historyResult.turns });
-      } else {
-        setHistory(null);
-      }
+      const [historyResult, secondaryResults] = await Promise.all([
+        targetSessionId ? clarivoApi.projects.interviewHistory(projectId, targetSessionId, signal) : Promise.resolve(null),
+        secondaryPromise,
+      ]);
+      if (signal?.aborted || sequence !== requestSequence.current) return;
+      if (historyResult) setHistory({ turns: historyResult.turns });
+      else setHistory(null);
+      const [requirementsResult, clarificationsResult, reportResult] = secondaryResults;
+      if (requirementsResult.status === "fulfilled") setRequirements(requirementsResult.value.requirements);
+      if (clarificationsResult.status === "fulfilled") setClarifications(clarificationsResult.value.clarifications);
+      if (reportResult.status === "fulfilled") setReport(reportResult.value);
     } catch (cause) {
       if (signal?.aborted || sequence !== requestSequence.current) return;
       setError(

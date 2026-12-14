@@ -159,7 +159,7 @@ export function ClientDeveloperConnectionPanel({
     if (!pending) return;
     let alive = true;
     void clarivoApi.demo
-      .active()
+      .active(projectId)
       .then((res) => {
         if (alive && res.active && res.pairedPath) {
           setDemoPairedPath(res.pairedPath);
@@ -169,7 +169,7 @@ export function ClientDeveloperConnectionPanel({
     return () => {
       alive = false;
     };
-  }, [pending]);
+  }, [pending, projectId]);
 
   useEffect(() => {
     if (!contactOpen || !accepted || !projectId) return;
@@ -285,9 +285,9 @@ export function ClientDeveloperConnectionPanel({
           setContactOpen(true);
           setError(null);
         }}
-        className="text-sm font-semibold text-indigo-700 underline"
+        className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#2563EB] to-[#7047EB] px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:brightness-105"
       >
-        Contact Developer
+        Message Developer
       </button>
     </div>
   ) : incomingPending ? (
@@ -615,7 +615,7 @@ export function ClientDeveloperConnectionPanel({
             role="dialog"
             aria-modal="true"
             aria-labelledby="contact-developer-title"
-            className="flex max-h-[80vh] w-full max-w-xl flex-col rounded-3xl border border-white bg-white/95 p-5 shadow-2xl"
+            className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-3xl border border-white bg-white/95 p-5 shadow-2xl"
           >
             <div className="flex items-start justify-between gap-3">
               <div>

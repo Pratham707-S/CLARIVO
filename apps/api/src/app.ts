@@ -41,6 +41,7 @@ export function createApp(
     new GroqWhisperProvider(
       env,
       provider.transcribeSpeechAudio ? (input) => provider.transcribeSpeechAudio!(input) : undefined,
+      provider.transliterateSpeechText ? (input) => provider.transliterateSpeechText!(input) : undefined,
     );
   const app = express();
   app.locals.prisma = prisma;

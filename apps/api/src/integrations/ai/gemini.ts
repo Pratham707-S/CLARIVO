@@ -496,6 +496,21 @@ export class GeminiProvider implements AIProvider {
     return transcript;
   }
 
+  async transliterateSpeechText(input: { text: string }): Promise<string> {
+    if (!this.client) throw new AIProviderError("AI_NOT_CONFIGURED", "Speech transliteration is not configured.");
+    const response = await withTimeout(
+      this.client.models.generateContent({
+        model: this.env.GEMINI_MODEL,
+        contents: `Transliterate this transcript only: rewrite Devanagari Hindi words using Latin/Roman letters (common Hinglish spelling). Do not translate or paraphrase. Leave existing English words, names, technical terms, and numbers unchanged. Return only the transliterated text.\n\nTranscript:\n${input.text.slice(0, 6000)}`,
+        config: { temperature: 0, maxOutputTokens: 2048 },
+      }),
+      Math.min(this.env.GEMINI_TIMEOUT_MS, 15000),
+    );
+    const transcript = response.text?.trim() ?? "";
+    if (!transcript) throw new AIProviderError("INVALID_AI_OUTPUT", "Speech transliteration returned no text.");
+    return transcript;
+  }
+
   async projectTitle(idea: string): Promise<string> {
     if (!this.client) throw new AIProviderError("AI_NOT_CONFIGURED", "AI title generation is not configured.");
     const response = await withTimeout(

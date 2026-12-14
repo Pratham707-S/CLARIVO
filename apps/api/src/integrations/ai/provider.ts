@@ -84,6 +84,7 @@ export interface AIProvider {
     mimeType: string;
     language: "english" | "hindi" | "hinglish" | "marathi";
   }): Promise<string>;
+  transliterateSpeechText?(input: { text: string }): Promise<string>;
 }
 
 export class AIProviderError extends Error {

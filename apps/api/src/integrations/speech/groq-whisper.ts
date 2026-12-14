@@ -9,6 +9,7 @@ export class GroqWhisperProvider implements SpeechToTextProvider {
       mimeType: string;
       language: "english" | "hindi" | "hinglish" | "marathi";
     }) => Promise<string>,
+    private readonly transliterator?: (input: { text: string }) => Promise<string>,
   ) {}
 
   async transcribe(input: {
@@ -78,7 +79,14 @@ export class GroqWhisperProvider implements SpeechToTextProvider {
       return { text: "", ...(typeof record.language === "string" ? { language: record.language } : {}) };
     const detectedLanguage = typeof record.language === "string" ? record.language : undefined;
     let transcript = record.text;
-    if (needsLanguageFallback(input.language, detectedLanguage) && this.fallback) {
+    if (input.language === "hinglish" && /[\u0900-\u097f]/u.test(transcript) && this.transliterator) {
+      try {
+        const candidate = (await this.transliterator({ text: transcript })).trim();
+        transcript = isValidFallbackScript(candidate, "hinglish") ? candidate : romanizeDevanagari(transcript);
+      } catch {
+        transcript = romanizeDevanagari(transcript);
+      }
+    } else if (needsLanguageFallback(input.language, detectedLanguage) && this.fallback) {
       try {
         const candidate = (
           await this.fallback({
@@ -87,7 +95,16 @@ export class GroqWhisperProvider implements SpeechToTextProvider {
             language: input.language,
           })
         ).trim();
-        if (isValidFallbackScript(candidate, input.language)) transcript = candidate;
+        if (isValidFallbackScript(candidate, input.language)) {
+          transcript = candidate;
+        } else if (input.language === "hinglish" && /[\u0900-\u097f]/u.test(candidate) && this.transliterator) {
+          try {
+            const romanized = (await this.transliterator({ text: candidate })).trim();
+            transcript = isValidFallbackScript(romanized, "hinglish") ? romanized : romanizeDevanagari(candidate);
+          } catch {
+            transcript = romanizeDevanagari(candidate);
+          }
+        }
       } catch {
         // Keep Whisper output if the optional language fallback fails.
       }
@@ -126,4 +143,87 @@ function isValidFallbackScript(text: string, language: "english" | "hindi" | "hi
   if (language === "hindi" || language === "marathi") return hasDevanagari && !hasArabic;
   if (language === "hinglish") return !hasDevanagari && !hasArabic && /[a-z]/i.test(text);
   return !hasArabic;
+}
+
+function romanizeDevanagari(text: string): string {
+  const independent: Record<string, string> = {
+    अ: "a",
+    आ: "aa",
+    इ: "i",
+    ई: "ee",
+    उ: "u",
+    ऊ: "oo",
+    ऋ: "ri",
+    ए: "e",
+    ऐ: "ai",
+    ओ: "o",
+    औ: "au",
+  };
+  const consonants: Record<string, string> = {
+    क: "k",
+    ख: "kh",
+    ग: "g",
+    घ: "gh",
+    ङ: "ng",
+    च: "ch",
+    छ: "chh",
+    ज: "j",
+    झ: "jh",
+    ञ: "ny",
+    ट: "t",
+    ठ: "th",
+    ड: "d",
+    ढ: "dh",
+    ण: "n",
+    त: "t",
+    थ: "th",
+    द: "d",
+    ध: "dh",
+    न: "n",
+    प: "p",
+    फ: "ph",
+    ब: "b",
+    भ: "bh",
+    म: "m",
+    य: "y",
+    र: "r",
+    ल: "l",
+    व: "v",
+    श: "sh",
+    ष: "sh",
+    स: "s",
+    ह: "h",
+    क़: "q",
+    ख़: "kh",
+    ग़: "gh",
+    ज़: "z",
+    फ़: "f",
+    ड़: "r",
+    ढ़: "rh",
+    ळ: "l",
+    ऱ: "r",
+  };
+  const matras: Record<string, string> = {
+    "ा": "aa",
+    "ि": "i",
+    "ी": "ee",
+    "ु": "u",
+    "ू": "oo",
+    "ृ": "ri",
+    "े": "e",
+    "ै": "ai",
+    "ो": "o",
+    "ौ": "au",
+  };
+  let output = "";
+  for (const character of text.normalize("NFC")) {
+    if (consonants[character]) output += `${consonants[character]}a`;
+    else if (independent[character]) output += independent[character];
+    else if (matras[character]) output = output.replace(/a$/u, "") + matras[character];
+    else if (character === "्") output = output.replace(/a$/u, "");
+    else if (character === "ं" || character === "ँ") output += "n";
+    else if (character === "ः") output += "h";
+    else output += character;
+  }
+  return output.replace(/([a-z]+)a(?=\s|[.,!?;:]|$)/giu, "$1");
 }

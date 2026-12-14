@@ -131,4 +131,59 @@ describe("Groq Whisper provider", () => {
     );
     expect((await wrongScriptFallback.transcribe(input)).text).toBe("Hello, how are you?");
   });
+
+  it("transliterates Devanagari output for Hinglish without translating it", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ text: "Hello, आजकल तुम लोग कैसे हो?", language: "Hindi", duration: 3 }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+      ),
+    );
+    const audioFallback = vi.fn(async () => "unused");
+    const transliterator = vi.fn(async () => "Hello, aajkal tum log kaise ho?");
+    const provider = new GroqWhisperProvider(
+      { GROQ_API_KEY: "test-only-key", GROQ_STT_MODEL: "whisper-large-v3-turbo" },
+      audioFallback,
+      transliterator,
+    );
+    const result = await provider.transcribe({
+      audio: Buffer.from("audio"),
+      mimeType: "audio/webm",
+      signal: new AbortController().signal,
+      language: "hinglish",
+    });
+    expect(audioFallback).not.toHaveBeenCalled();
+    expect(transliterator).toHaveBeenCalledWith({ text: "Hello, आजकल तुम लोग कैसे हो?" });
+    expect(result.text).toBe("Hello, aajkal tum log kaise ho?");
+  });
+
+  it("still returns Roman script if Gemini transliteration fails or returns Devanagari", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ text: "आजकल तुम लोग कैसे हो?", language: "Hindi", duration: 3 }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+      ),
+    );
+    const provider = new GroqWhisperProvider(
+      { GROQ_API_KEY: "test-only-key", GROQ_STT_MODEL: "whisper-large-v3-turbo" },
+      undefined,
+      async () => "आजकल तुम लोग कैसे हो?",
+    );
+    const result = await provider.transcribe({
+      audio: Buffer.from("audio"),
+      mimeType: "audio/webm",
+      signal: new AbortController().signal,
+      language: "hinglish",
+    });
+    expect(result.text).toBe("aajakal tum log kaise ho?");
+    expect(result.text).not.toMatch(/[\u0900-\u097f]/u);
+  });
 });

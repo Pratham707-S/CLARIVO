@@ -332,7 +332,12 @@ export const AnalysisOutputSchema = z.object({
     .max(100),
   clientResponsibilities: z.array(z.string().max(500)).max(100),
   scopeAmbiguities: z.array(z.string().max(500)).max(100),
-  intelligence: RequirementIntelligenceSchema.default({}),
+  intelligence: RequirementIntelligenceSchema.default({
+    contradictions: [],
+    dependencies: [],
+    scopeImpacts: [],
+    facts: [],
+  }),
   briefDraft: z.object({
     objective: z.string().max(2000).nullable(),
     scope: z.array(z.string().max(500)).max(100),
@@ -614,7 +619,8 @@ export const ExecutionPlanEditSchema = ExecutionPlanGeneratedBaseSchema.extend({
   expectedRevision: z.number().int().positive(),
 }).superRefine((value, ctx) => {
   const parsed = ExecutionPlanGeneratedSchema.safeParse(value);
-  if (!parsed.success) for (const issue of parsed.error.issues) ctx.addIssue(issue);
+  if (!parsed.success)
+    for (const issue of parsed.error.issues) ctx.addIssue({ code: "custom", path: issue.path, message: issue.message });
 });
 export type ExecutionPlanGenerated = z.infer<typeof ExecutionPlanGeneratedSchema>;
 export const ExecutionPlanStatusSchema = z.enum(["DRAFT", "DRAFT_INCOMPLETE", "APPROVED", "REJECTED", "STALE"]);

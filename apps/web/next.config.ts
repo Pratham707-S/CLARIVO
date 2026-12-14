@@ -12,8 +12,12 @@ const nextConfig: NextConfig = {
       { source: "/login", headers: sensitiveHeaders },
       { source: "/signup", headers: sensitiveHeaders },
       { source: "/accept-invite", headers: sensitiveHeaders },
+      { source: "/connect-developer", headers: sensitiveHeaders },
+      { source: "/client/intake", headers: sensitiveHeaders },
       { source: "/api/v1/auth/:path*", headers: sensitiveHeaders },
       { source: "/api/v1/invitations/:path*", headers: sensitiveHeaders },
+      { source: "/api/v1/developer/connections/:path*", headers: sensitiveHeaders },
+      { source: "/api/v1/public/intake/:path*", headers: sensitiveHeaders },
     ];
   },
   images: {

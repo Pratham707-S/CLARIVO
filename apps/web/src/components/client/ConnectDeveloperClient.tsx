@@ -1,17 +1,23 @@
 "use client";
 
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { DashboardBackground } from "@/components/dashboard/DashboardBackground";
 import { GradientButton } from "@/components/dashboard/glass-primitives";
 import { clarivoApi } from "@/lib/api/endpoints";
 import type { AuthUser } from "@/lib/api/endpoints";
 import { ClarivoApiError } from "@/lib/api/errors";
+import {
+  clearSecureLinkExchange,
+  readSecureLinkExchange,
+  saveSecureLinkExchange,
+} from "@/lib/client/invitation-security";
 
 export function ConnectDeveloperClient() {
   const router = useRouter();
   const params = useSearchParams();
-  const token = params.get("token") ?? "";
+  const initialToken = useRef(params.get("token")?.trim() ?? "");
+  const exchangeStarted = useRef(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [status, setStatus] = useState<string | null>(null);
@@ -20,38 +26,53 @@ export function ConnectDeveloperClient() {
   const [submitting, setSubmitting] = useState(false);
   const [connectedDeveloper, setConnectedDeveloper] = useState<AuthUser | null>(null);
   const [accepted, setAccepted] = useState(false);
+  const [exchangeId, setExchangeId] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!token) {
-      const projectId = params.get("projectId");
-      router.replace(
-        projectId
-          ? `/client/connect-developer?projectId=${encodeURIComponent(projectId)}`
-          : "/client/connect-developer",
-      );
+    if (exchangeStarted.current) return;
+    exchangeStarted.current = true;
+    const token = initialToken.current || new URLSearchParams(window.location.hash.slice(1)).get("token")?.trim() || "";
+    initialToken.current = "";
+    if (token) {
+      window.history.replaceState(window.history.state, "", "/connect-developer");
+    }
+    const context = token
+      ? { exchangeId: window.crypto.randomUUID(), expiresAt: Date.now() + 15 * 60 * 1000 }
+      : readSecureLinkExchange(window.sessionStorage, "connection");
+    if (!context) {
+      setError("This connection link is missing or expired. Reopen the original link to continue.");
+      setLoading(false);
       return;
     }
-    void clarivoApi.connections
-      .inspectDeveloperLink(token)
+    setExchangeId(context.exchangeId);
+    if (token) saveSecureLinkExchange(window.sessionStorage, "connection", context.exchangeId, context.expiresAt);
+    void (
+      token
+        ? clarivoApi.connections.exchangeDeveloperLink(token, context.exchangeId)
+        : clarivoApi.connections.inspectDeveloperLink(context.exchangeId)
+    )
       .then(() => setStatus("This secure link is ready. Connect your account to this developer."))
-      .catch((cause) =>
-        setError(cause instanceof ClarivoApiError ? cause.message : "This connection link is invalid or revoked."),
-      )
+      .catch((cause) => {
+        clearSecureLinkExchange(window.sessionStorage, "connection");
+        setError(cause instanceof ClarivoApiError ? cause.message : "This connection link is invalid or revoked.");
+      })
       .finally(() => setLoading(false));
-  }, [token]);
+  }, []);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     setSubmitting(true);
     setError(null);
     try {
-      const result = await clarivoApi.connections.acceptDeveloperLink(token, email, password);
+      if (!exchangeId) throw new Error("The secure connection session expired. Reopen the original link.");
+      const result = await clarivoApi.connections.acceptDeveloperLink(exchangeId, email, password);
+      clearSecureLinkExchange(window.sessionStorage, "connection");
       setAccepted(true);
       setConnectedDeveloper(result.developer);
       setStatus("Connected successfully. Checking your client workspace…");
 
       // Remove the one-time credential from browser history as soon as acceptance succeeds.
-      window.history.replaceState(null, "", "/connect-developer");
+      window.history.replaceState(window.history.state, "", "/connect-developer");
 
       // Confirm that the response cookies established the client session before navigating.
       const [{ user }, { projects }] = await Promise.all([

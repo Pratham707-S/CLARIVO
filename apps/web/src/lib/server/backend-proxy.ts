@@ -8,6 +8,8 @@ const FORWARDED_REQUEST_HEADERS = [
   "idempotency-key",
   "x-clarivo-intake-session",
   "x-clarivo-invitation-exchange",
+  "x-clarivo-connection-exchange",
+  "x-clarivo-intake-link-exchange",
   "x-clarivo-portal",
 ];
 

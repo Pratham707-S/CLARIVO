@@ -39,7 +39,7 @@ const VerifyPaymentSchema = z.object({
 const WebhookBodySchema = z
   .object({
     event: z.string().min(1).max(128),
-    payload: z.record(z.unknown()),
+    payload: z.record(z.string(), z.unknown()),
   })
   .passthrough();
 const WebhookOrderSchema = z.object({ id: z.string().regex(/^order_[a-zA-Z0-9]+$/) }).passthrough();

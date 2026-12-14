@@ -4,6 +4,7 @@ import { createApp } from "../src/app.js";
 import { createPrismaClient } from "../src/infrastructure/prisma.js";
 import { MockAIProvider } from "../src/integrations/ai/mock.js";
 import { assertSafeDestructiveTestDatabase } from "./test-database-safety.js";
+import { createHash, randomUUID } from "node:crypto";
 
 const prisma = createPrismaClient();
 const app = createApp({
@@ -112,6 +113,41 @@ describe("project portal role isolation", () => {
     ).toBe(403);
   });
 
+  it("exchanges public intake tokens into short-lived HttpOnly state and rejects tampering or expiry", async () => {
+    const suffix = randomUUID();
+    const developer = await register(`intake-exchange-${suffix}@test.invalid`);
+    const linkResponse = await request(app)
+      .post("/api/v1/intake-links")
+      .set("Cookie", developer.cookie)
+      .set("X-CSRF-Token", developer.csrf)
+      .send({ expiresInHours: 1 });
+    expect(linkResponse.status).toBe(201);
+    const token = linkResponse.body.token as string;
+    const exchangeId = randomUUID();
+    const exchange = await request(app).post("/api/v1/public/intake/exchange").send({ token, exchangeId });
+    expect(exchange.status).toBe(200);
+    expect(exchange.headers["cache-control"]).toContain("no-store");
+    expect(exchange.headers["referrer-policy"]).toBe("no-referrer");
+    expect(exchange.body).not.toHaveProperty("token");
+    const cookie = (exchange.headers["set-cookie"] as string[])[0]!;
+    expect(cookie).toContain("HttpOnly");
+    expect(cookie).toContain("SameSite=Lax");
+    expect(cookie).toContain("Max-Age=900");
+    expect(cookie).toContain("Path=/api/v1/public/intake");
+
+    const tampered = await request(app)
+      .post("/api/v1/public/intake/exchange")
+      .send({ token: `${token}tampered`, exchangeId: randomUUID() });
+    expect(tampered.status).toBe(403);
+
+    await prisma.intakeLink.update({
+      where: { tokenHash: createHash("sha256").update(token).digest("hex") },
+      data: { expiresAt: new Date(Date.now() - 1_000) },
+    });
+    const expired = await request(app).post("/api/v1/public/intake/exchange").send({ token, exchangeId: randomUUID() });
+    expect(expired.status).toBe(403);
+  });
+
   it("claims a public intake session for a registered client while blocking role downgrade and replay hijacking", async () => {
     const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     const developer = await register(`claim-developer-${suffix}@test.invalid`);
@@ -135,10 +171,17 @@ describe("project portal role isolation", () => {
     expect(linkRes.status).toBe(201);
     const token = linkRes.body.token as string;
 
+    const exchangeId = randomUUID();
+    const exchange = await request(app).post("/api/v1/public/intake/exchange").send({ token, exchangeId });
+    expect(exchange.status).toBe(200);
+    const exchangeCookie = (exchange.headers["set-cookie"] as string[])[0]!.split(";")[0]!;
     const startRes = await request(app)
-      .post(`/api/v1/public/intake/${token}/start`)
+      .post("/api/v1/public/intake/start")
+      .set("Cookie", exchangeCookie)
+      .set("X-Clarivo-Intake-Link-Exchange", exchangeId)
       .set("Idempotency-Key", `claim-intake-start-${suffix}`)
       .send({
+        exchangeId,
         projectName: "Claimable Intake Project",
         content: "We need an online store for custom furniture with delivery tracking.",
       });

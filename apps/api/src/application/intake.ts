@@ -598,6 +598,11 @@ async function findValidLink(prisma: PrismaClient, token: string) {
   return link;
 }
 
+export async function inspectIntakeLink(prisma: PrismaClient, token: string) {
+  const link = await findValidLink(prisma, token);
+  return { expiresAt: link.expiresAt };
+}
+
 export async function findSession(prisma: PrismaClient, sessionId: string, sessionToken: string) {
   const session = await prisma.intakeSession.findFirst({
     where: {

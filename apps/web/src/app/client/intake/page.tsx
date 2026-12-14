@@ -43,6 +43,11 @@ import {
   saveStoredIntakeSession,
   type StoredIntakeMessage,
 } from "@/lib/client/intake-session-store";
+import {
+  clearSecureLinkExchange,
+  readSecureLinkExchange,
+  saveSecureLinkExchange,
+} from "@/lib/client/invitation-security";
 
 const EXAMPLE_IDEAS = [
   {
@@ -86,9 +91,12 @@ function IntakeContent() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const pendingStartKeyRef = useRef<{ signature: string; key: string } | null>(null);
+  const tokenExchangeStarted = useRef(false);
   const authResolutionRef = useRef<Promise<AuthUser | null> | null>(null);
 
   const [linkToken, setLinkToken] = useState(urlToken);
+  const [intakeExchangeId, setIntakeExchangeId] = useState<string | null>(null);
+  const [linkExchangeLoading, setLinkExchangeLoading] = useState(false);
   const [showTokenRecovery, setShowTokenRecovery] = useState(false);
   const [projectName, setProjectName] = useState("");
   const [description, setDescription] = useState("");
@@ -120,9 +128,42 @@ function IntakeContent() {
   const parallaxRightY = useTransform(smoothY, [-1, 1], [6, -6]);
 
   useEffect(() => {
-    if (urlToken) {
-      setLinkToken(urlToken);
+    if (tokenExchangeStarted.current) return;
+    tokenExchangeStarted.current = true;
+    const inboundToken = urlToken || new URLSearchParams(window.location.hash.slice(1)).get("token")?.trim() || "";
+    if (inboundToken) {
+      const safeUrl = new URL(window.location.href);
+      safeUrl.searchParams.delete("token");
+      window.history.replaceState(window.history.state, "", `${safeUrl.pathname}${safeUrl.search}${safeUrl.hash}`);
+      setLinkToken("");
       setShowTokenRecovery(false);
+      const exchangeId = window.crypto.randomUUID();
+      const expiresAt = Date.now() + 15 * 60 * 1000;
+      saveSecureLinkExchange(window.sessionStorage, "intake", exchangeId, expiresAt);
+      setIntakeExchangeId(exchangeId);
+      setLinkExchangeLoading(true);
+      void publicIntakeApi
+        .exchange(inboundToken, exchangeId)
+        .then((result) => {
+          const serverExpiry = result.expiresAt ? Date.parse(result.expiresAt) : expiresAt;
+          saveSecureLinkExchange(
+            window.sessionStorage,
+            "intake",
+            exchangeId,
+            Math.min(expiresAt, Number.isFinite(serverExpiry) ? serverExpiry : expiresAt),
+          );
+        })
+        .catch((cause) => {
+          clearSecureLinkExchange(window.sessionStorage, "intake");
+          setIntakeExchangeId(null);
+          setShowTokenRecovery(true);
+          setError({
+            message: cause instanceof ClarivoApiError ? cause.message : "This intake link is invalid or expired.",
+          });
+        })
+        .finally(() => setLinkExchangeLoading(false));
+    } else {
+      setIntakeExchangeId(readSecureLinkExchange(window.sessionStorage, "intake")?.exchangeId ?? null);
     }
     const existing = loadStoredIntakeSession();
     if (existing && !startNewProject && (!queryProjectId || existing.projectId === queryProjectId)) {
@@ -209,6 +250,10 @@ function IntakeContent() {
     setSelectedChannel("website");
 
     const trimmedToken = linkToken.trim();
+    if (linkExchangeLoading) {
+      setError({ message: "Your secure intake link is being verified. Please wait a moment and try again." });
+      return;
+    }
     const attachmentText = attachments
       .map((a) =>
         a.contentSnippet ? `\n\n[Attached: ${a.name}]\n${a.contentSnippet}` : `\n\n[Attached file: ${a.name}]`,
@@ -227,7 +272,9 @@ function IntakeContent() {
       }
     }
 
-    if (!trimmedToken && currentAuthUser?.role !== "CLIENT") {
+    let currentExchangeId =
+      intakeExchangeId ?? readSecureLinkExchange(window.sessionStorage, "intake")?.exchangeId ?? null;
+    if (!trimmedToken && !currentExchangeId && currentAuthUser?.role !== "CLIENT") {
       setShowTokenRecovery(true);
       setError({
         message: "Sign in as a Client to start a private project, or paste an authorized invitation link.",
@@ -243,7 +290,7 @@ function IntakeContent() {
     }
 
     setSubmitting(true);
-    const signature = `${trimmedToken}::${combinedDesc}`;
+    const signature = `${currentExchangeId ?? (trimmedToken ? "authorized-link" : "client-project")}::${combinedDesc}`;
     const idempotencyKey =
       pendingStartKeyRef.current?.signature === signature
         ? pendingStartKeyRef.current.key
@@ -253,7 +300,20 @@ function IntakeContent() {
     try {
       let response: PublicIntakeResponsePayload;
       let sessionToken: string | undefined;
-      if (currentAuthUser?.role === "CLIENT" && !trimmedToken && activeProjectId && projectChoice === "existing") {
+      if (trimmedToken) {
+        currentExchangeId = window.crypto.randomUUID();
+        saveSecureLinkExchange(window.sessionStorage, "intake", currentExchangeId);
+        await publicIntakeApi.exchange(trimmedToken, currentExchangeId);
+        setIntakeExchangeId(currentExchangeId);
+        setLinkToken("");
+      }
+      if (
+        currentAuthUser?.role === "CLIENT" &&
+        !trimmedToken &&
+        !currentExchangeId &&
+        activeProjectId &&
+        projectChoice === "existing"
+      ) {
         // Reuse only after the client explicitly chooses this exact project.
         const active = await clientAuthenticatedApi.activeInterview(activeProjectId);
         const interviewSession =
@@ -268,7 +328,7 @@ function IntakeContent() {
           createIdempotencyKey("intake-message"),
         );
         setActiveProjectId(activeProjectId);
-      } else if (currentAuthUser?.role === "CLIENT" && !trimmedToken) {
+      } else if (currentAuthUser?.role === "CLIENT" && !trimmedToken && !currentExchangeId) {
         if (activeProjectId && projectChoice !== "new") {
           setError({ message: "Choose whether to continue in the selected project or start a new project." });
           return;
@@ -293,13 +353,16 @@ function IntakeContent() {
         );
         setActiveProjectId(project.id);
       } else {
+        if (!currentExchangeId) throw new Error("Open your authorized intake link again to continue.");
         const payload = (await publicIntakeApi.start(
-          trimmedToken,
+          currentExchangeId,
           { projectName: resolvedName, content: combinedDesc, titleMode: projectName.trim() ? "MANUAL" : "AUTO" },
           idempotencyKey,
         )) as PublicIntakeStartPayload;
         response = payload.response;
         sessionToken = payload.sessionToken;
+        clearSecureLinkExchange(window.sessionStorage, "intake");
+        setIntakeExchangeId(null);
       }
       pendingStartKeyRef.current = null;
 
@@ -337,8 +400,7 @@ function IntakeContent() {
       ];
 
       saveStoredIntakeSession({
-        mode: currentAuthUser?.role === "CLIENT" && !trimmedToken ? "authenticated" : "public",
-        ...(trimmedToken ? { linkToken: trimmedToken } : {}),
+        mode: currentAuthUser?.role === "CLIENT" && !trimmedToken && !currentExchangeId ? "authenticated" : "public",
         ...(sessionToken ? { sessionToken } : {}),
         sessionId: response.session.id,
         projectId: response.session.projectId,
@@ -355,7 +417,16 @@ function IntakeContent() {
       router.push(`/client/interview${resolvedProjectId ? `?projectId=${encodeURIComponent(resolvedProjectId)}` : ""}`);
     } catch (err) {
       if (err instanceof ClarivoApiError) {
-        if (err.code === "INTAKE_LINK_INVALID" || err.status === 403) {
+        if (err.code === "TOKEN_EXCHANGE_REQUIRED" || err.code === "TOKEN_EXCHANGE_EXPIRED") {
+          clearSecureLinkExchange(window.sessionStorage, "intake");
+          setIntakeExchangeId(null);
+          setShowTokenRecovery(true);
+          setError({
+            code: err.code,
+            message:
+              "This secure intake link has expired. Reopen the original link or ask your developer for a new one.",
+          });
+        } else if (err.code === "INTAKE_LINK_INVALID" || err.status === 403) {
           setShowTokenRecovery(true);
           setError({
             code: err.code,
@@ -423,9 +494,14 @@ function IntakeContent() {
       router.push(`/client/interview?projectId=${encodeURIComponent(activeProjectId)}`);
       return;
     }
-    if (description.trim().length >= 20 && linkToken.trim()) {
+    if (description.trim().length >= 20 && (linkToken.trim() || intakeExchangeId)) {
       void startWebsiteDiscovery();
-    } else if (!linkToken.trim() && authUser?.role !== "CLIENT" && description.trim().length >= 20) {
+    } else if (
+      !linkToken.trim() &&
+      !intakeExchangeId &&
+      authUser?.role !== "CLIENT" &&
+      description.trim().length >= 20
+    ) {
       setShowTokenRecovery(true);
       setError({
         message: "Sign in as a Client to start a private project, or paste an authorized invitation link.",
@@ -477,8 +553,21 @@ function IntakeContent() {
         return;
       }
 
+      if (linkExchangeLoading) {
+        setTelegramNotice("Your secure intake link is still being verified. Please try again in a moment.");
+        return;
+      }
+      let activeExchangeId =
+        intakeExchangeId ?? readSecureLinkExchange(window.sessionStorage, "intake")?.exchangeId ?? null;
       const activeToken = linkToken.trim();
-      if (!activeToken) {
+      if (activeToken) {
+        activeExchangeId = window.crypto.randomUUID();
+        saveSecureLinkExchange(window.sessionStorage, "intake", activeExchangeId);
+        await publicIntakeApi.exchange(activeToken, activeExchangeId);
+        setIntakeExchangeId(activeExchangeId);
+        setLinkToken("");
+      }
+      if (!activeExchangeId) {
         setShowTokenRecovery(true);
         setTelegramNotice(
           "To connect this project on Telegram, please open your invite link or paste your project intake token above first.",
@@ -489,13 +578,12 @@ function IntakeContent() {
       const resolvedProjectName =
         projectName.trim() || deriveProjectName(description.trim() || "Telegram Discovery Project");
       const res = await publicIntakeApi.telegramLinkFromToken(
-        activeToken,
+        activeExchangeId,
         createIdempotencyKey("tg-intake"),
         resolvedProjectName,
       );
       saveStoredIntakeSession({
         mode: "public",
-        linkToken: activeToken,
         sessionToken: res.sessionToken,
         sessionId: res.session.id,
         projectId: res.project.id,
@@ -516,6 +604,8 @@ function IntakeContent() {
           : [],
         updatedAt: new Date().toISOString(),
       });
+      clearSecureLinkExchange(window.sessionStorage, "intake");
+      setIntakeExchangeId(null);
       setTelegramDeepLinkUrl(res.telegram.deepLink);
       window.open(res.telegram.deepLink, "_blank", "noopener,noreferrer");
     } catch (err) {

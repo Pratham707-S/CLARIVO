@@ -21,6 +21,7 @@ describe("finalization contracts", () => {
     ).toEqual({
       projectName: "Store",
       content: "Build a small online clothing store.",
+      titleMode: "MANUAL",
     });
   });
 

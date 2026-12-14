@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { z } from "zod";
 import type { PrismaClient } from "@prisma/client";
 import {
   AcceptDeveloperConnectionSchema,
@@ -34,6 +35,15 @@ import {
   searchDevelopers,
 } from "../../application/client-collaboration.js";
 import { AppError } from "../errors.js";
+import {
+  clearTokenExchangeCookie,
+  readTokenExchangeCookie,
+  requireTokenExchangeId,
+  setTokenExchangeCookie,
+} from "../token-exchange.js";
+
+const CONNECTION_EXCHANGE_PREFIX = "clarivo_connection_exchange_";
+const CONNECTION_EXCHANGE_PATH = "/api/v1/developer/connections";
 
 export function connectionsRouter(dependencies: {
   prisma: PrismaClient;
@@ -41,6 +51,11 @@ export function connectionsRouter(dependencies: {
   excludedDirectoryUserIds?: string[];
 }): Router {
   const router = Router();
+  router.use((_request, response, next) => {
+    response.setHeader("Referrer-Policy", "no-referrer");
+    response.setHeader("Cache-Control", "no-store, max-age=0");
+    next();
+  });
 
   router.get("/api/v1/developer/workspace/discoverability", requireAuth(), async (request, response, next) => {
     try {
@@ -314,7 +329,7 @@ export function connectionsRouter(dependencies: {
   router.post("/api/v1/developer/connections/link", requireAuth(), requireCsrf, async (request, response, next) => {
     try {
       const result = await createDeveloperOnboardingLink(dependencies.prisma, request.user!.id);
-      response.status(201).json({ url: `/connect-developer?token=${encodeURIComponent(result.token)}` });
+      response.status(201).json({ url: `/connect-developer#token=${encodeURIComponent(result.token)}` });
     } catch (error) {
       next(error);
     }
@@ -334,21 +349,44 @@ export function connectionsRouter(dependencies: {
     },
   );
 
-  router.get("/api/v1/developer/connections/:token", async (request, response, next) => {
+  router.post("/api/v1/developer/connections/exchange", async (request, response, next) => {
     try {
-      const token = String(request.params.token);
-      response.json({ connection: await inspectDeveloperOnboardingLink(dependencies.prisma, token) });
+      const body = parseBody(
+        z.object({ token: z.string().min(1).max(512), exchangeId: z.string().uuid() }),
+        request.body,
+      );
+      const connection = await inspectDeveloperOnboardingLink(dependencies.prisma, body.token);
+      setTokenExchangeCookie(response, {
+        prefix: CONNECTION_EXCHANGE_PREFIX,
+        exchangeId: body.exchangeId,
+        token: body.token,
+        path: CONNECTION_EXCHANGE_PATH,
+        secure: dependencies.secureCookies,
+      });
+      response.json({ exchangeId: body.exchangeId, connection });
     } catch (error) {
       next(error);
     }
   });
 
-  router.post("/api/v1/developer/connections/:token/accept", async (request, response, next) => {
+  router.get("/api/v1/developer/connections/current", async (request, response, next) => {
     try {
-      const body = parseBody(AcceptDeveloperConnectionSchema, request.body);
+      const exchangeId = requireTokenExchangeId(request.header("x-clarivo-connection-exchange"));
+      const token = readTokenExchangeCookie(request, { prefix: CONNECTION_EXCHANGE_PREFIX, exchangeId });
+      response.json({ exchangeId, connection: await inspectDeveloperOnboardingLink(dependencies.prisma, token) });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post("/api/v1/developer/connections/accept", async (request, response, next) => {
+    try {
+      const body = parseBody(AcceptDeveloperConnectionSchema.extend({ exchangeId: z.string().uuid() }), request.body);
+      const exchangeId = requireTokenExchangeId(request.header("x-clarivo-connection-exchange") ?? body.exchangeId);
+      const token = readTokenExchangeCookie(request, { prefix: CONNECTION_EXCHANGE_PREFIX, exchangeId });
       const result = await acceptDeveloperOnboardingLink(
         dependencies.prisma,
-        String(request.params.token),
+        token,
         body.email,
         body.password,
         body.projectId,
@@ -361,6 +399,12 @@ export function connectionsRouter(dependencies: {
         randomBytes(32).toString("base64url"),
         dependencies.secureCookies,
       );
+      clearTokenExchangeCookie(response, {
+        prefix: CONNECTION_EXCHANGE_PREFIX,
+        exchangeId,
+        path: CONNECTION_EXCHANGE_PATH,
+        secure: dependencies.secureCookies,
+      });
       response.status(201).json({ user: result.user, developer: result.developer });
     } catch (error) {
       next(error);

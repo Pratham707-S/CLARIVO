@@ -3,6 +3,7 @@ import request from "supertest";
 import { createApp } from "../src/app.js";
 import { createPrismaClient } from "../src/infrastructure/prisma.js";
 import { assertSafeDestructiveTestDatabase } from "./test-database-safety.js";
+import { randomUUID } from "node:crypto";
 
 const prisma = createPrismaClient();
 const app = createApp({ prisma });
@@ -22,6 +23,21 @@ async function register(email: string, role?: "DEVELOPER" | "CLIENT") {
   expect(response.status).toBe(201);
   const cookies = cookieHeader(response);
   return { cookies, csrf: csrf(cookies) };
+}
+
+async function exchangeConnection(token: string) {
+  const exchangeId = randomUUID();
+  const response = await request(app).post("/api/v1/developer/connections/exchange").send({ token, exchangeId });
+  expect(response.status).toBe(200);
+  return { exchangeId, cookie: (response.headers["set-cookie"] as string[])[0]!.split(";")[0]! };
+}
+
+function acceptConnection(exchange: { exchangeId: string; cookie: string }, body: Record<string, unknown>) {
+  return request(app)
+    .post("/api/v1/developer/connections/accept")
+    .set("Cookie", exchange.cookie)
+    .set("X-Clarivo-Connection-Exchange", exchange.exchangeId)
+    .send({ ...body, exchangeId: exchange.exchangeId });
 }
 
 describe("persistent developer-client connections", () => {
@@ -63,7 +79,7 @@ describe("persistent developer-client connections", () => {
       .set("X-CSRF-Token", developer.csrf)
       .send();
     expect(linkResponse.status).toBe(201);
-    const token = new URL(`http://localhost${linkResponse.body.url}`).searchParams.get("token");
+    const token = new URLSearchParams(new URL(`http://localhost${linkResponse.body.url}`).hash.slice(1)).get("token");
     expect(token).toBeTruthy();
 
     await register("client@connection.test", "CLIENT");
@@ -82,14 +98,13 @@ describe("persistent developer-client connections", () => {
     });
     const existingProjectId = clientProject.id;
 
-    const accepted = await request(app)
-      .post(`/api/v1/developer/connections/${encodeURIComponent(token!)}/accept`)
-      .send({
-        email: "client@connection.test",
-        password: "connection-test-password",
-        projectId: existingProjectId,
-        consentToShareProject: true,
-      });
+    const exchange = await exchangeConnection(token!);
+    const accepted = await acceptConnection(exchange, {
+      email: "client@connection.test",
+      password: "connection-test-password",
+      projectId: existingProjectId,
+      consentToShareProject: true,
+    });
     expect(accepted.status).toBe(201);
 
     const existingMemberships = await prisma.projectMember.findMany({ where: { projectId: existingProjectId } });
@@ -126,9 +141,10 @@ describe("persistent developer-client connections", () => {
       futureProject.body.project.id,
     );
 
-    const duplicate = await request(app)
-      .post(`/api/v1/developer/connections/${encodeURIComponent(token!)}/accept`)
-      .send({ email: "client@connection.test", password: "connection-test-password" });
+    const duplicate = await acceptConnection(await exchangeConnection(token!), {
+      email: "client@connection.test",
+      password: "connection-test-password",
+    });
     expect(duplicate.status).toBe(201);
     expect(
       await prisma.developerClientConnection.count({
@@ -142,7 +158,9 @@ describe("persistent developer-client connections", () => {
       .set("X-CSRF-Token", developer.csrf)
       .send();
     expect(revoked.status).toBe(204);
-    const inspectRevoked = await request(app).get(`/api/v1/developer/connections/${encodeURIComponent(token!)}`);
+    const inspectRevoked = await request(app)
+      .post("/api/v1/developer/connections/exchange")
+      .send({ token, exchangeId: randomUUID() });
     expect(inspectRevoked.status).toBe(410);
   });
 
@@ -161,10 +179,11 @@ describe("persistent developer-client connections", () => {
       .set("X-CSRF-Token", developer.csrf)
       .send();
     expect(link.status).toBe(201);
-    const token = new URL(`http://localhost${link.body.url}`).searchParams.get("token");
-    const accepted = await request(app)
-      .post(`/api/v1/developer/connections/${encodeURIComponent(token!)}/accept`)
-      .send({ email: "brand-new-client@connection.test", password: "connection-test-password" });
+    const token = new URLSearchParams(new URL(`http://localhost${link.body.url}`).hash.slice(1)).get("token");
+    const accepted = await acceptConnection(await exchangeConnection(token!), {
+      email: "brand-new-client@connection.test",
+      password: "connection-test-password",
+    });
     expect(accepted.status).toBe(201);
     expect((await prisma.user.findUniqueOrThrow({ where: { email: "brand-new-client@connection.test" } })).role).toBe(
       "CLIENT",
@@ -179,6 +198,64 @@ describe("persistent developer-client connections", () => {
         (member) => member.role,
       ),
     ).toEqual(["OWNER"]);
+  });
+
+  it("exchanges connection bearer tokens for tab-scoped HttpOnly cookies and rejects tampering", async () => {
+    const developer = await register("connection-exchange-security@connection.test");
+    const link = await request(app)
+      .post("/api/v1/developer/connections/link")
+      .set("Cookie", developer.cookies)
+      .set("X-CSRF-Token", developer.csrf)
+      .send();
+    const token = new URLSearchParams(new URL(`http://localhost${link.body.url}`).hash.slice(1)).get("token");
+    const exchangeId = randomUUID();
+    const exchange = await request(app).post("/api/v1/developer/connections/exchange").send({ token, exchangeId });
+    expect(exchange.status).toBe(200);
+    expect(exchange.headers["cache-control"]).toContain("no-store");
+    expect(exchange.headers["referrer-policy"]).toBe("no-referrer");
+    expect(exchange.body).not.toHaveProperty("token");
+    const setCookie = (exchange.headers["set-cookie"] as string[])[0]!;
+    expect(setCookie).toContain("HttpOnly");
+    expect(setCookie).toContain("SameSite=Lax");
+    expect(setCookie).toContain("Max-Age=900");
+    expect(setCookie).toContain("Path=/api/v1/developer/connections");
+    const cookie = setCookie.split(";")[0]!;
+    const current = await request(app)
+      .get("/api/v1/developer/connections/current")
+      .set("Cookie", cookie)
+      .set("X-Clarivo-Connection-Exchange", exchangeId);
+    expect(current.status).toBe(200);
+    const replay = await request(app)
+      .post("/api/v1/developer/connections/exchange")
+      .send({ token: `${token}tampered`, exchangeId: randomUUID() });
+    expect(replay.status).toBe(410);
+    const missingCookie = await request(app)
+      .get("/api/v1/developer/connections/current")
+      .set("X-Clarivo-Connection-Exchange", exchangeId);
+    expect(missingCookie.status).toBe(401);
+  });
+
+  it("allows concurrent link acceptance without duplicate client accounts or relationships", async () => {
+    const developer = await register("concurrent-link-developer@connection.test");
+    const link = await request(app)
+      .post("/api/v1/developer/connections/link")
+      .set("Cookie", developer.cookies)
+      .set("X-CSRF-Token", developer.csrf)
+      .send();
+    const token = new URLSearchParams(new URL(`http://localhost${link.body.url}`).hash.slice(1)).get("token")!;
+    const [first, second] = await Promise.all([exchangeConnection(token), exchangeConnection(token)]);
+    const accepts = await Promise.all([
+      acceptConnection(first, { email: "concurrent-client@connection.test", password: "connection-test-password" }),
+      acceptConnection(second, { email: "concurrent-client@connection.test", password: "connection-test-password" }),
+    ]);
+    expect(accepts.map((result) => result.status).sort()).toEqual([201, 201]);
+    const client = await prisma.user.findUniqueOrThrow({ where: { email: "concurrent-client@connection.test" } });
+    expect(await prisma.user.count({ where: { email: client.email } })).toBe(1);
+    expect(
+      await prisma.developerClientConnection.count({
+        where: { developerId: accepts[0]!.body.developer.id, clientId: client.id },
+      }),
+    ).toBe(1);
   });
 
   it("does not expose a connected project to an unrelated developer", async () => {

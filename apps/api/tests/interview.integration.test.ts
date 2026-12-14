@@ -6,6 +6,7 @@ import { createPrismaClient } from "../src/infrastructure/prisma.js";
 import { assertSafeDestructiveTestDatabase } from "./test-database-safety.js";
 import type { AIAnalysisInput, AIInterviewInput, AIProvider } from "../src/integrations/ai/provider.js";
 import type { AnalysisOutput, InterviewInterpretation } from "@clarivo/contracts";
+import { randomUUID } from "node:crypto";
 
 const prisma = createPrismaClient();
 
@@ -514,10 +515,22 @@ describe("adaptive client interview", () => {
       },
     });
 
+    const intakeExchangeId = randomUUID();
+    const intakeExchange = await request(app)
+      .post("/api/v1/public/intake/exchange")
+      .send({ token: linkRes.body.token, exchangeId: intakeExchangeId });
+    expect(intakeExchange.status).toBe(200);
+    const intakeCookie = (intakeExchange.headers["set-cookie"] as string[])[0]!.split(";")[0]!;
     const startRes = await request(app)
-      .post(`/api/v1/public/intake/${linkRes.body.token}/start`)
+      .post("/api/v1/public/intake/start")
+      .set("Cookie", intakeCookie)
+      .set("X-Clarivo-Intake-Link-Exchange", intakeExchangeId)
       .set("idempotency-key", `${suffix}-start`)
-      .send({ projectName: "Clinic Clarification Sync", content: "We need a clinic booking platform." });
+      .send({
+        exchangeId: intakeExchangeId,
+        projectName: "Clinic Clarification Sync",
+        content: "We need a clinic booking platform.",
+      });
     expect(startRes.status).toBe(201);
     const sessionId = startRes.body.response.session.id as string;
     const sessionToken = startRes.body.sessionToken as string;

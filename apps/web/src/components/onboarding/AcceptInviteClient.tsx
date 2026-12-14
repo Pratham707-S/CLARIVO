@@ -35,7 +35,7 @@ export function AcceptInviteClient() {
   useEffect(() => {
     if (initializationStarted.current) return;
     initializationStarted.current = true;
-    const token = initialToken.current;
+    const token = initialToken.current || new URLSearchParams(window.location.hash.slice(1)).get("token")?.trim() || "";
     if (token) {
       // The emailed invitation link is a bearer credential. Remove it from the
       // address bar/history before making any follow-up request or rendering links.

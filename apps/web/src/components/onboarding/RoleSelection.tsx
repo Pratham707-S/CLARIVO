@@ -41,9 +41,10 @@ export function RoleSelection() {
   }
 
   async function handleContinueClient() {
-    const urlToken = searchParams.get("token")?.trim();
+    const urlToken =
+      searchParams.get("token")?.trim() || new URLSearchParams(window.location.hash.slice(1)).get("token")?.trim();
     if (urlToken) {
-      router.push(`/client/intake?token=${encodeURIComponent(urlToken)}`);
+      router.push(`/client/intake#token=${encodeURIComponent(urlToken)}`);
       return;
     }
 

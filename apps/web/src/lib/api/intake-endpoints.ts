@@ -7,16 +7,20 @@ export type PublicIntakeMessageInput = (typeof PublicIntakeMessageSchema)["_outp
 export type CompleteInterviewInput = (typeof CompleteInterviewSchema)["_output"];
 
 export const publicIntakeApi = {
-  start: (linkToken: string, input: PublicIntakeStartInput, idempotencyKey: string) =>
-    apiRequest<{ sessionToken: string; response: unknown }>(
-      `/api/v1/public/intake/${encodeURIComponent(linkToken)}/start`,
-      {
-        method: "POST",
-        body: input,
-        idempotencyKey,
-        includeCsrf: false,
-      },
-    ),
+  exchange: (token: string, exchangeId: string) =>
+    apiRequest<{ exchangeId: string; expiresAt: string | null }>("/api/v1/public/intake/exchange", {
+      method: "POST",
+      body: { token, exchangeId },
+      includeCsrf: false,
+    }),
+  start: (exchangeId: string, input: PublicIntakeStartInput, idempotencyKey: string) =>
+    apiRequest<{ sessionToken: string; response: unknown }>("/api/v1/public/intake/start", {
+      method: "POST",
+      body: { ...input, exchangeId },
+      headers: { "X-Clarivo-Intake-Link-Exchange": exchangeId },
+      idempotencyKey,
+      includeCsrf: false,
+    }),
   session: (sessionId: string, sessionToken: string) =>
     apiRequest<{
       session: InterviewSessionView;
@@ -27,13 +31,10 @@ export const publicIntakeApi = {
       includeCsrf: false,
     }),
   clientView: (sessionId: string, sessionToken: string) =>
-    apiRequest<ClientViewResponse>(
-      `/api/v1/public/intake/sessions/${encodeURIComponent(sessionId)}/client-view`,
-      {
-        headers: { "X-Clarivo-Intake-Session": sessionToken },
-        includeCsrf: false,
-      },
-    ),
+    apiRequest<ClientViewResponse>(`/api/v1/public/intake/sessions/${encodeURIComponent(sessionId)}/client-view`, {
+      headers: { "X-Clarivo-Intake-Session": sessionToken },
+      includeCsrf: false,
+    }),
   answerClarification: (sessionId: string, sessionToken: string, clarificationId: string, answer: string) =>
     apiRequest<unknown>(
       `/api/v1/public/intake/sessions/${encodeURIComponent(sessionId)}/clarifications/${encodeURIComponent(clarificationId)}`,
@@ -78,15 +79,16 @@ export const publicIntakeApi = {
       body: redirectTo ? { redirectTo } : {},
       headers: { "X-Clarivo-Intake-Session": sessionToken },
     }),
-  telegramLinkFromToken: (linkToken: string, idempotencyKey: string, projectName?: string) =>
+  telegramLinkFromToken: (exchangeId: string, idempotencyKey: string, projectName?: string) =>
     apiRequest<{
       sessionToken: string;
       project: { id: string; name?: string };
       session: InterviewSessionView;
       telegram: { token: string; expiresAt: string; botUsername: string; deepLink: string };
-    }>(`/api/v1/public/intake/${encodeURIComponent(linkToken)}/telegram-link`, {
+    }>("/api/v1/public/intake/telegram-link", {
       method: "POST",
       body: projectName ? { projectName } : {},
+      headers: { "X-Clarivo-Intake-Link-Exchange": exchangeId },
       idempotencyKey,
       includeCsrf: false,
     }),

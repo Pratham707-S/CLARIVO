@@ -520,31 +520,35 @@ export const clarivoApi = {
       }),
     createDeveloperLink: () => apiRequest<{ url: string }>("/api/v1/developer/connections/link", { method: "POST" }),
     revokeDeveloperLink: () => apiRequest<void>("/api/v1/developer/connections/link/revoke", { method: "POST" }),
-    inspectDeveloperLink: (token: string) =>
-      apiRequest<{ connection: { developerId: string; status: string } }>(
-        `/api/v1/developer/connections/${encodeURIComponent(token)}`,
-        { includeCsrf: false },
+    exchangeDeveloperLink: (token: string, exchangeId: string) =>
+      apiRequest<{ exchangeId: string; connection: { developerId: string; status: string } }>(
+        "/api/v1/developer/connections/exchange",
+        { method: "POST", body: { token, exchangeId }, includeCsrf: false },
+      ),
+    inspectDeveloperLink: (exchangeId: string) =>
+      apiRequest<{ exchangeId: string; connection: { developerId: string; status: string } }>(
+        "/api/v1/developer/connections/current",
+        { headers: { "X-Clarivo-Connection-Exchange": exchangeId }, includeCsrf: false },
       ),
     acceptDeveloperLink: (
-      token: string,
+      exchangeId: string,
       email: string,
       password: string,
       projectId?: string,
       consentToShareProject?: boolean,
     ) =>
-      apiRequest<{ user: AuthUser; developer: AuthUser }>(
-        `/api/v1/developer/connections/${encodeURIComponent(token)}/accept`,
-        {
-          method: "POST",
-          body: {
-            email,
-            password,
-            ...(projectId ? { projectId } : {}),
-            ...(consentToShareProject ? { consentToShareProject } : {}),
-          },
-          includeCsrf: false,
+      apiRequest<{ user: AuthUser; developer: AuthUser }>("/api/v1/developer/connections/accept", {
+        method: "POST",
+        body: {
+          email,
+          password,
+          exchangeId,
+          ...(projectId ? { projectId } : {}),
+          ...(consentToShareProject ? { consentToShareProject } : {}),
         },
-      ),
+        headers: { "X-Clarivo-Connection-Exchange": exchangeId },
+        includeCsrf: false,
+      }),
     clientDeveloperConnections: () =>
       apiRequest<{
         connections: Array<{

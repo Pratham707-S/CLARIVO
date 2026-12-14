@@ -63,7 +63,7 @@ export function createApp(
       response.setHeader("Vary", "Origin");
       response.setHeader(
         "Access-Control-Allow-Headers",
-        "Content-Type, X-CSRF-Token, Idempotency-Key, X-Clarivo-Portal, X-Clarivo-Invitation-Exchange, X-Audio-Duration-Ms, X-Transcription-Language",
+        "Content-Type, X-CSRF-Token, Idempotency-Key, X-Clarivo-Portal, X-Clarivo-Invitation-Exchange, X-Clarivo-Connection-Exchange, X-Clarivo-Intake-Link-Exchange, X-Audio-Duration-Ms, X-Transcription-Language",
       );
       response.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
     }
@@ -95,7 +95,9 @@ export function createApp(
   app.use(interviewRouter({ prisma, provider, model: env.GEMINI_MODEL }));
   app.use(agreementRouter({ prisma }));
   app.use(telegramRouter({ prisma, env, provider }));
-  app.use(intakeRouter({ prisma, provider, model: env.GEMINI_MODEL, env }));
+  app.use(
+    intakeRouter({ prisma, provider, model: env.GEMINI_MODEL, env, secureCookies: env.NODE_ENV === "production" }),
+  );
   app.use(reportsRouter({ prisma }));
   app.use((_request, response) =>
     response.status(404).json({

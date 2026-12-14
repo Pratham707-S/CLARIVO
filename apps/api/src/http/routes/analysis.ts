@@ -17,7 +17,10 @@ import { AppError } from "../errors.js";
 import { parseBody } from "../validation.js";
 import { enterGuestAnalysis } from "../guest-rate-limit.js";
 
-const briefUpdateSchema = z.object({ content: z.record(z.unknown()), version: z.number().int().positive() });
+const briefUpdateSchema = z.object({
+  content: z.record(z.string(), z.unknown()),
+  version: z.number().int().positive(),
+});
 
 export function analysisRouter(dependencies: { prisma: PrismaClient; provider: AIProvider; model: string }): Router {
   const router = Router();

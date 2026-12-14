@@ -112,7 +112,7 @@ export function invitationsRouter(dependencies: { prisma: PrismaClient; secureCo
         });
         response.status(201).json({
           member: null,
-          invitation: { ...invitation, url: `/accept-invite?token=${encodeURIComponent(invitation.token)}` },
+          invitation: { ...invitation, url: `/accept-invite#token=${encodeURIComponent(invitation.token)}` },
         });
       } catch (error) {
         next(error);

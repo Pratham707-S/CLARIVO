@@ -98,6 +98,10 @@ export function loadStoredIntakeSession(): StoredIntakeSession | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as StoredIntakeSession;
     if (!parsed || !parsed.sessionId || !parsed.projectId) return null;
+    if (parsed.linkToken) {
+      delete parsed.linkToken;
+      window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(parsed));
+    }
     return parsed;
   } catch {
     return null;

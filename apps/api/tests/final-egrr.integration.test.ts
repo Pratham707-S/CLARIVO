@@ -190,8 +190,9 @@ describe("final EGRR persistence verification", () => {
     expect(current.version).toBe(2);
     expect(current.approvalStatus).toBe("PENDING");
     expect(current.validationStatus).toBe("VALID");
-    expect(current.evidence[0].quotation).toBe(responseText);
-    expect(current.evidence[0].sourceMessageId).not.toBe(source.body.message.id);
+    const revisionEvidence = current.evidence.find((item: { quotation: string }) => item.quotation === responseText);
+    expect(revisionEvidence).toBeDefined();
+    expect(revisionEvidence?.sourceMessageId).not.toBe(source.body.message.id);
 
     const duplicateRevision = await owner.agent
       .post(`/api/v1/projects/${projectId}/requirements/${requirementId}/revisions`)

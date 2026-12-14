@@ -296,7 +296,7 @@ export function ClientInterviewsClient() {
     try {
       const result = await clarivoApi.projects.createIntakeLink(selectedProjectId, 72);
       setIntakeLink({
-        url: `${window.location.origin}/client/intake?token=${encodeURIComponent(result.token)}`,
+        url: `${window.location.origin}/client/intake#token=${encodeURIComponent(result.token)}`,
         expiresAt: result.expiresAt,
       });
     } catch (cause) {
@@ -372,7 +372,10 @@ export function ClientInterviewsClient() {
       onLogout={() => void handleLogout()}
     >
       <div className="flex min-h-0 flex-1 flex-col gap-3">
-        <GlassCard strong className="flex shrink-0 flex-col justify-between gap-3 px-4 py-3 sm:flex-row sm:items-center sm:px-5">
+        <GlassCard
+          strong
+          className="flex shrink-0 flex-col justify-between gap-3 px-4 py-3 sm:flex-row sm:items-center sm:px-5"
+        >
           <div className="flex min-w-0 items-center gap-3">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-[#DBEAFE]/80 text-[#2563EB]">
               <MessageCircle className="h-4.5 w-4.5" />
@@ -457,12 +460,19 @@ export function ClientInterviewsClient() {
           }
           primaryAction={
             selectedProjectId
-              ? { href: `/dashboard/requirements?projectId=${encodeURIComponent(selectedProjectId)}`, label: "Review Requirements" }
+              ? {
+                  href: `/dashboard/requirements?projectId=${encodeURIComponent(selectedProjectId)}`,
+                  label: "Review Requirements",
+                }
               : { href: "/dashboard", label: "Go to Overview" }
           }
           secondaryAction={
             demoCtx.isDemo && demoCtx.pairedPath
-              ? { href: demoCtx.pairedPath.replace("/client/intake?", "/client/interview?"), label: "Open Paired Client Interview", externalTab: true }
+              ? {
+                  href: demoCtx.pairedPath.replace("/client/intake?", "/client/interview?"),
+                  label: "Open Paired Client Interview",
+                  externalTab: true,
+                }
               : null
           }
         />
@@ -494,11 +504,7 @@ export function ClientInterviewsClient() {
             <p className="mt-2 text-sm text-[#526080]">Create a project before starting a client interview.</p>
           </GlassCard>
         ) : showDirectChat ? (
-          <ProjectConversationPanel
-            projectId={activeProject.id}
-            currentUserId={user.id}
-            currentRole="DEVELOPER"
-          />
+          <ProjectConversationPanel projectId={activeProject.id} currentUserId={user.id} currentRole="DEVELOPER" />
         ) : loading ? (
           <PageMessage>Loading persisted interview records…</PageMessage>
         ) : (
@@ -592,7 +598,11 @@ export function ClientInterviewsClient() {
                       {activeProject.name} — {session ? statusLabel(session.status) : "Waiting for Session"}
                     </h2>
                     {session ? (
-                      <PortalStatusPill tone={session.status === "COMPLETED" ? "emerald" : session.status === "PAUSED" ? "amber" : "blue"}>
+                      <PortalStatusPill
+                        tone={
+                          session.status === "COMPLETED" ? "emerald" : session.status === "PAUSED" ? "amber" : "blue"
+                        }
+                      >
                         {statusLabel(session.status)}
                       </PortalStatusPill>
                     ) : null}
@@ -681,9 +691,7 @@ export function ClientInterviewsClient() {
 
                 <section className="space-y-2 border-t border-white/80 pt-3">
                   <div className="flex items-center justify-between">
-                    <h3 className="text-[12.5px] font-bold text-[#0F172A]">
-                      Requirements ({requirements.length})
-                    </h3>
+                    <h3 className="text-[12.5px] font-bold text-[#0F172A]">Requirements ({requirements.length})</h3>
                     <Link
                       href={`/dashboard/requirements?projectId=${encodeURIComponent(activeProject.id)}`}
                       className="text-[11.5px] font-semibold text-[#4F46E5] hover:underline"

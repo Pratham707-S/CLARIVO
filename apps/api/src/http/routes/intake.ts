@@ -18,6 +18,7 @@ import {
   findSession,
   getPublicIntakeClientView,
   getPublicIntakeSession,
+  inspectIntakeLink,
   revokeIntakeLink,
   startPublicIntake,
   skipPublicIntakeQuestion,
@@ -31,14 +32,29 @@ import { requireAuth, requireCsrf } from "../auth.js";
 import { AppError } from "../errors.js";
 import { parseBody } from "../validation.js";
 import type { AIProvider } from "../../integrations/ai/provider.js";
+import {
+  clearTokenExchangeCookie,
+  readTokenExchangeCookie,
+  requireTokenExchangeId,
+  setTokenExchangeCookie,
+} from "../token-exchange.js";
+
+const INTAKE_EXCHANGE_PREFIX = "clarivo_intake_exchange_";
+const INTAKE_EXCHANGE_PATH = "/api/v1/public/intake";
 
 export function intakeRouter(dependencies: {
   prisma: PrismaClient;
   provider: AIProvider;
   model: string;
+  secureCookies: boolean;
   env?: Pick<Env, "TELEGRAM_BOT_TOKEN" | "TELEGRAM_MODE" | "TELEGRAM_WEBHOOK_URL" | "TELEGRAM_API_TIMEOUT_MS">;
 }): Router {
   const router = Router();
+  router.use((_request, response, next) => {
+    response.setHeader("Referrer-Policy", "no-referrer");
+    response.setHeader("Cache-Control", "no-store, max-age=0");
+    next();
+  });
 
   router.post(
     "/api/v1/projects/:projectId/intake-links",
@@ -103,21 +119,49 @@ export function intakeRouter(dependencies: {
     },
   );
 
-  router.post("/api/v1/public/intake/:token/start", async (request, response, next) => {
+  router.post("/api/v1/public/intake/exchange", async (request, response, next) => {
     try {
-      const body = parseBody(PublicIntakeStartSchema, request.body);
-      const key = requiredKey(request.header("idempotency-key"));
-      response.status(201).json(
-        await startPublicIntake(dependencies.prisma, {
-          token: param(request.params.token),
-          projectName: body.projectName,
-          titleMode: body.titleMode,
-          content: body.content,
-          idempotencyKey: key,
-          provider: dependencies.provider,
-          model: dependencies.model,
-        }),
+      const exchange = parseBody(
+        z.object({ token: z.string().min(1).max(512), exchangeId: z.string().uuid() }),
+        request.body,
       );
+      const link = await inspectIntakeLink(dependencies.prisma, exchange.token);
+      setTokenExchangeCookie(response, {
+        prefix: INTAKE_EXCHANGE_PREFIX,
+        exchangeId: exchange.exchangeId,
+        token: exchange.token,
+        ...(link.expiresAt ? { expiresAt: link.expiresAt } : {}),
+        path: INTAKE_EXCHANGE_PATH,
+        secure: dependencies.secureCookies,
+      });
+      response.json({ exchangeId: exchange.exchangeId, expiresAt: link.expiresAt });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post("/api/v1/public/intake/start", async (request, response, next) => {
+    try {
+      const body = parseBody(PublicIntakeStartSchema.extend({ exchangeId: z.string().uuid() }), request.body);
+      const exchangeId = requireTokenExchangeId(request.header("x-clarivo-intake-link-exchange") ?? body.exchangeId);
+      const token = readTokenExchangeCookie(request, { prefix: INTAKE_EXCHANGE_PREFIX, exchangeId });
+      const key = requiredKey(request.header("idempotency-key"));
+      const result = await startPublicIntake(dependencies.prisma, {
+        token,
+        projectName: body.projectName,
+        titleMode: body.titleMode,
+        content: body.content,
+        idempotencyKey: key,
+        provider: dependencies.provider,
+        model: dependencies.model,
+      });
+      clearTokenExchangeCookie(response, {
+        prefix: INTAKE_EXCHANGE_PREFIX,
+        exchangeId,
+        path: INTAKE_EXCHANGE_PATH,
+        secure: dependencies.secureCookies,
+      });
+      response.status(201).json(result);
     } catch (error) {
       next(error);
     }
@@ -221,15 +265,17 @@ export function intakeRouter(dependencies: {
     }
   });
 
-  router.post("/api/v1/public/intake/:token/telegram-link", async (request, response, next) => {
+  router.post("/api/v1/public/intake/telegram-link", async (request, response, next) => {
     try {
+      const exchangeId = requireTokenExchangeId(request.header("x-clarivo-intake-link-exchange"));
+      const token = readTokenExchangeCookie(request, { prefix: INTAKE_EXCHANGE_PREFIX, exchangeId });
       const key = requiredKey(request.header("idempotency-key"));
       const body = parseBody(
         z.object({ projectName: z.string().min(1).max(120).optional() }).default({}),
         request.body ?? {},
       );
       const result = await createPublicIntakeTelegramLinkFromToken(dependencies.prisma, {
-        token: param(request.params.token),
+        token,
         ...(body.projectName ? { projectName: body.projectName } : {}),
         idempotencyKey: key,
       });
@@ -241,6 +287,12 @@ export function intakeRouter(dependencies: {
           botUsername,
           deepLink: `https://t.me/${encodeURIComponent(botUsername)}?start=${encodeURIComponent(result.telegram.token)}`,
         },
+      });
+      clearTokenExchangeCookie(response, {
+        prefix: INTAKE_EXCHANGE_PREFIX,
+        exchangeId,
+        path: INTAKE_EXCHANGE_PATH,
+        secure: dependencies.secureCookies,
       });
     } catch (error) {
       next(error);

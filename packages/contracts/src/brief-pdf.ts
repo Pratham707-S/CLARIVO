@@ -213,29 +213,41 @@ function paginate(lines: PdfLine[], firstPage: boolean): string[][] {
   let operations: string[] = [];
   let y = firstPage ? 638 : 706;
   const bottom = 64;
+  const pageStart = () => (firstPage && pages.length === 0 ? 638 : 706);
   const startPage = () => {
     operations = [];
-    y = firstPage && pages.length === 0 ? 638 : 706;
+    y = pageStart();
   };
-  for (const line of lines) {
-    if (line.kind === "spacer") {
-      y -= 11;
-      continue;
-    }
-    const maxChars = line.kind === "title" ? 45 : 88;
-    const wrapped = wrapText(line.text, maxChars);
-    const height =
-      line.kind === "title"
-        ? 26
-        : line.kind === "section"
-          ? 26
-          : line.kind === "subtitle"
-            ? 18
-            : wrapped.length * 14 + 3;
+  const textHeight = (line: PdfLine) => wrapText(line.text, line.kind === "title" ? 45 : 88).length * 13 + 13;
+  const ensurePage = (height: number) => {
     if (y - height < bottom && operations.length > 0) {
       pages.push(operations);
       startPage();
     }
+  };
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index]!;
+    if (line.kind === "spacer") {
+      y -= 11;
+      continue;
+    }
+
+    if (line.kind === "section") {
+      const nextContent = lines.slice(index + 1).find((candidate) => candidate.kind !== "spacer");
+      const nextHeight = nextContent ? textHeight(nextContent) : 0;
+      const availablePageHeight = pageStart() - bottom;
+      const keepTogetherHeight = 27 + Math.min(nextHeight, availablePageHeight - 27);
+      ensurePage(keepTogetherHeight);
+    } else if (line.kind === "text") {
+      const wrapped = wrapText(line.text, 88);
+      const blockHeight = wrapped.length * 13 + 13;
+      const availablePageHeight = pageStart() - bottom;
+      ensurePage(Math.min(blockHeight, availablePageHeight));
+    } else {
+      ensurePage(line.kind === "title" ? 27 : 19);
+    }
+
     if (line.kind === "title") {
       operations.push(textOp(line.text, "F2", 21, LEFT, y, "0.10 0.13 0.28"));
       y -= 27;
@@ -248,11 +260,23 @@ function paginate(lines: PdfLine[], firstPage: boolean): string[][] {
       operations.push(textOp(line.text, "F2", 10, LEFT + 5, y + 1, "0.16 0.19 0.34"));
       y -= 27;
     } else {
-      for (const wrappedLine of wrapped) {
-        operations.push(textOp(wrappedLine, "F1", 9, LEFT + (line.text.startsWith("- ") ? 7 : 0), y, "0.20 0.24 0.36"));
-        y -= 13;
+      const wrapped = wrapText(line.text, 88);
+      const lineCapacity = Math.max(1, Math.floor((y - bottom - 13) / 13));
+      for (let offset = 0; offset < wrapped.length; offset += lineCapacity) {
+        const chunk = wrapped.slice(offset, offset + lineCapacity);
+        for (const wrappedLine of chunk) {
+          operations.push(
+            textOp(wrappedLine, "F1", 9, LEFT + (line.text.startsWith("- ") ? 7 : 0), y, "0.20 0.24 0.36"),
+          );
+          y -= 13;
+        }
+        if (offset + lineCapacity < wrapped.length) {
+          y -= 13;
+          pages.push(operations);
+          startPage();
+        }
       }
-      y -= 3;
+      y -= 13;
     }
   }
   if (operations.length || pages.length === 0) pages.push(operations);
